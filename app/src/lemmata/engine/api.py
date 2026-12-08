@@ -1,5 +1,6 @@
 """Engine facade: the only module server.py and cli.py import (data-model 13)."""
 import copy
+from collections import Counter
 import time
 import secrets
 from datetime import datetime, timedelta
@@ -31,6 +32,8 @@ from . import setup as setupmod
 from . import since as sincemod
 from . import study as studymod
 from . import survey as surveymod
+from . import taxcheck as taxmod
+from . import csur as csurmod
 from . import board as boardmod
 from . import todo as todomod
 from . import trail as trailmod
@@ -869,13 +872,14 @@ class Engine:
         changes = surveymod.compare(base_files, head_files, lplaces, list(models))
         head_places = [p for f in sorted(head_files) for p in surveymod.places_of(f, head_files[f])]
         list_rows, mentions = surveymod.list_check(models, datasets, head_places)
+        surveyed = sorted(k for k, v in mentions.items() if v)
         for r in list_rows:
             if r.get("source") == "list" and r["path"] in repo_of:
                 r["repo"], r["path"] = repo_of[r["path"]]
             elif r.get("source") == "list":
                 r["repo"] = next((v[0] for k, v in repo_of.items() if v[1] == r["path"]), None)
         core = {"paper_repo": paper["id"], "versions": versions, "base": base, "dirty": dirty, "changes": changes, "list_rows": list_rows,
-                "head_files": head_files, "head_places": head_places, "models_list": sorted(models),
+                "head_files": head_files, "head_places": head_places, "models_list": sorted(models), "surveyed": surveyed,
                 "models": len(models), "mentioned": sum(1 for v in mentions.values() if v), "datasets": len(datasets),
                 "list_files": sorted({v[1] for v in repo_of.values()}), "tex_files": len(head_files),
                 "places": len(head_places)}
@@ -998,6 +1002,73 @@ class Engine:
                 "counts": {"claims": len(claims), "changed": sum(1 for c in claims if c["state"] == "changed"),
                            "taxonomy": sum(1 for r in tax_rows if r["shown"] != "left"),
                            "axes": len((conf or {}).get("taxonomy", [])), "proposed": len((m["proposed"] or {}).get("claims", []))}}
+
+    # ---- is the taxonomy sound? (S39): rules on the confirmed map, coverage by year, recent work you may have missed
+    def _taxo_ctx(self):
+        core, st = self._survey_core()
+        if core is None:
+            raise BadRequest("this project has no paper yet")
+        m = surveymod.load_map(self.hub)
+        conf = m["confirmed"]
+        bib = list(getattr(self._ensure()["G"], "bib_entries", None) or [])
+        models = [mm for ax in (conf or {}).get("taxonomy", []) for c in ax["categories"] for mm in c["models"]]
+        keys = taxmod.model_keys(list(dict.fromkeys(models)), core["head_places"]) if conf else {}
+        return core, st, conf, bib, keys
+
+    def survey_taxonomy(self):
+        """Whether the confirmed taxonomy is sound, how its categories are covered by year, and what recent work it may miss."""
+        core, st, conf, bib, keys = self._taxo_ctx()
+        if not conf:
+            venue = taxmod.venue_rows(core["head_files"], core["head_places"], None, {})
+            surveymod.apply_marks(venue, taxmod.load_marks(self.hub)["marks"])
+            return {"schema": "lemmata.survey.taxonomy/1", "state": "no_map", "rows": [], "venue": {"name": taxmod.VENUES["csur"], "rows": venue}, "coverage": [], "missed": None,
+                    "online": self.online, "paper_repo": core["paper_repo"], "counts": {"rows": 0, "venue": sum(1 for r in venue if r["shown"] != "left"), "missed": 0}}
+        years = taxmod.years_of(bib)
+        cov = taxmod.coverage(conf, keys, years)
+        rows = taxmod.soundness(conf, core["head_places"], core.get("surveyed") or []) + taxmod.coverage_rows(cov, time.gmtime().tm_year)
+        venue = taxmod.venue_rows(core["head_files"], core["head_places"], conf, years)       # S39: ACM Computing Surveys, the target venue
+        missed = copy.deepcopy(taxmod.load_missed(self.hub))
+        mrows = missed["rows"] if missed else []
+        surveymod.apply_marks(rows + venue + mrows, taxmod.load_marks(self.hub)["marks"])      # kept apart: confirming a version does not clear them
+        open_ = lambda rs: sum(1 for r in rs if r["shown"] != "left")
+        return {"schema": "lemmata.survey.taxonomy/1", "state": "ok", "rows": rows, "venue": {"name": taxmod.VENUES["csur"], "rows": venue}, "coverage": cov, "missed": missed, "online": self.online,
+                "paper_repo": core["paper_repo"], "linked": len(keys), "models": len({mm for ax in conf["taxonomy"] for c in ax["categories"] for mm in c["models"]}),
+                "counts": {"rows": open_(rows), "venue": open_(venue), "missed": open_(mrows), "by_kind": dict(sorted(Counter(r["kind"] for r in rows if r["shown"] != "left").items()))}}
+
+    def survey_missed_look(self, get=None):
+        """Ask OpenAlex, now, which recent papers cite several surveyed papers and are not in the bibliography."""
+        if not self.online:
+            raise BadRequest("online lookup is off for this project; turn it on in Settings to look for recent work")
+        core, st, conf, bib, keys = self._taxo_ctx()
+        if not bib:
+            raise BadRequest("the paper has no bibliography Lemmata can read")
+        rec = taxmod.look(bib, self._ensure()["cache"], list(keys.values()), datetime.now().date(), **({"get": get} if get else {}))
+        rec["at"] = now_iso()
+        self.hub.write_json(taxmod.MISSED_STORE, rec)
+        return self.survey_taxonomy()
+
+    def survey_roadmap(self):
+        """S39: the road to an ACM Computing Surveys submission, item by item, each with its source and its state."""
+        core, st = self._survey_core()
+        if core is None:
+            raise BadRequest("this project has no paper yet")
+        taxo = self.survey_taxonomy()
+        sv = self.survey()
+        conf = surveymod.load_map(self.hub)["confirmed"]
+        has_list = bool(core.get("list_files"))
+        return csurmod.roadmap(core["head_files"], core["head_places"], conf, taxo, sv["counts"], self.findings()["findings"],
+                               sv["list"]["rows"] if has_list else None, taxmod.load_marks(self.hub)["marks"])
+
+    def survey_taxonomy_act(self, action, row=None, state=None):
+        """look (ask OpenAlex now) | mark (a row fixed, leave as is, or open again)."""
+        if action == "look":
+            return self.survey_missed_look()
+        if action == "mark":
+            mk = taxmod.load_marks(self.hub)
+            surveymod.mark(mk, row, state, now_iso())
+            self.hub.write_json(taxmod.MARKS_STORE, mk)
+            return self.survey_taxonomy()
+        raise BadRequest("action must be look or mark")
 
     def survey_act(self, action, rev=None, row=None, state=None):
         """baseline (compare with this version) | mark (a row fixed, leave or open) | confirm (this version is right)."""
