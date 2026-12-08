@@ -1,7 +1,7 @@
 ---
 type: adr
 owner_agent: lead
-status: proposed (2026-12-08); built in S40 on the founder's request, needs his yes
+status: accepted (founder, project thread 2026-12-08 17:26 UTC: 'Yes, accept and merge')
 sources:
   - "founder in the project thread, 2026-12-08 17:14 UTC: 'For the is it ready for ACM computing surveys, I want this option to be made by the user so this changes depending on the venue that the user is targeting. So, this can be are you ready for KDD? NeurIPS research tract or benchmark track? or much more, and the app Lemmata uses llm to search and defines this further.'"
   - "ADR-006-public-multi-user-site.md (no model on the hub) ; ADR-007-project-map-two-phases.md (agent proposes, rules check, researcher confirms) ; ADR-013-survey-papers.md"
@@ -10,7 +10,7 @@ last_reviewed: 2026-12-08
 ---
 # ADR-014: Ready for the venue you target: a profile your own agent researches, rules check, you confirm
 
-Status: **proposed**, 2026-12-08.
+Status: **accepted**, 2026-12-08 (the founder chose "Yes, accept and merge" in the project thread).
 
 ## Context
 S39 built a roadmap to ACM Computing Surveys. Juhyeong wants the target to be his choice per project (KDD, NeurIPS main

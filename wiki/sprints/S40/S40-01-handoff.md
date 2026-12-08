@@ -1,7 +1,7 @@
 ---
 type: handoff
 owner_agent: lead
-status: built on branch s40-venue-readiness (from next at 7b9dc15); needs QA and Juhyeong (ADR-014 proposed)
+status: built on branch s40-venue-readiness (from next at 7b9dc15); ADR-014 accepted by Juhyeong 2026-12-08; merged into next on his choice
 sources:
   - "founder in the project thread, 2026-12-08 17:14 UTC, quoted in ../../decisions/ADR-014-venue-readiness.md"
   - "../S39/S39-01-handoff.md"
