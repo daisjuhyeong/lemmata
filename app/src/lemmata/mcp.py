@@ -992,6 +992,49 @@ def t_propose_survey_map(ctx, args):
     return "\n".join(lines), {"counts": d["counts"], "report": d["report"]}, "Nothing to narrow."
 
 
+def t_venue_brief(ctx, args):
+    """S40: how to research the target venue and propose its profile, the checks a profile may use, and what the paper holds."""
+    pid, eng = _project(ctx, args)
+    b = eng.venue_brief()
+    a = b["asked"] or {}
+    head = [b["guide"], "",
+            ("The researcher targets: %s%s." % (a.get("venue"), (" (" + a["track"] + ")") if a.get("track") else "")) if a.get("venue") else
+            "The researcher has not named a venue in Lemmata yet: ask them which venue and track.",
+            "Kind of paper in Lemmata: %s." % b["study"],
+            "Rule checks a profile item may use (check.name and its parameters):"]
+    head += ["- %s %s: %s" % (k, json.dumps(v["params"]) if v["params"] else "", v["does"]) for k, v in b["checks"].items()]
+    head += ["Lemmata's own checks (check.name = \"lemmata:<id>\"):"] + ["- lemmata:%s: %s" % (k, v) for k, v in b["lemmata_checks"].items()]
+    head += ["The paper now: document class %s; packages: %s; headings: %s." % (b["paper"]["documentclass"] or "?", ", ".join(b["paper"]["packages"]) or "none",
+             " | ".join(b["paper"]["headings"]) or "none")]
+    if b["confirmed"]:
+        head.append("A profile is confirmed for %s%s; a new proposal waits for the researcher." % (b["confirmed"]["venue"], (" (" + b["confirmed"]["track"] + ")") if b["confirmed"].get("track") else ""))
+    head.append('Format: {"venue": "...", "track": "...", "year": 2026, "deadline": "YYYY-MM-DD", "sources": [{"url", "title", "says"}], '
+                '"steps": [{"id", "title", "items": [{"id", "label", "requirement", "source", "check": {"name": "...", ...}}]}]}')
+    return "\n".join(head), {k: v for k, v in b.items() if k != "guide"}, "Research the venue on the web, then call propose_venue."
+
+
+def t_propose_venue(ctx, args):
+    pid, eng = _project(ctx, args)
+    if not isinstance(args.get("profile"), dict):
+        raise _Fail("Argument 'profile' must be an object. Call venue_brief for the format.")
+    lock = getattr(ctx, "write_lock", None)
+    if lock is not None:
+        with lock:
+            d = eng.propose_venue(args["profile"], "agent")
+    else:
+        d = eng.propose_venue(args["profile"], "agent")
+    p = d["proposed"] or {}
+    n = sum(len(s["items"]) for s in p.get("steps", []))
+    rep = d["report"]
+    lines = ["Proposed: %s%s, %d steps, %d items, %d sources." % (p.get("venue"), (" (" + p["track"] + ")") if p.get("track") else "", len(p.get("steps", [])), n, len(p.get("sources", [])))]
+    if rep:
+        lines.append("What the checker said (%d):" % len(rep))
+        lines += ["- %s %s: %s" % (r["level"], r["where"], r["why"]) for r in rep[:40]]
+    lines.append("This is a proposal. Fix what was dropped and propose again if needed. Only the researcher can confirm it, on the "
+                 "Ready to submit? page of Lemmata. Tell them it is ready.")
+    return "\n".join(lines), {"report": rep}, "Nothing to narrow."
+
+
 def t_propose_numbers(ctx, args):
     pid, eng = _project(ctx, args)
     if not isinstance(args.get("numbers"), list):
@@ -1369,6 +1412,18 @@ TOOLS = [
                     "models). Lemmata checks every quote, cite key and model name against the paper, drops what it cannot find, and "
                     "stores the rest as a proposal the researcher confirms. It never edits the paper.",
      "inputSchema": _schema({"project": _PROJECT_PROP, "map": {"type": "object", "description": "The survey map."}}, ["project", "map"]),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
+    {"name": "venue_brief", "fn": t_venue_brief, "title": "Venue readiness: how to research the target venue", "max_text": 60000,
+     "description": "The guide for researching the venue and track the researcher targets (call for papers, author and reviewer guidelines, "
+                    "style files, checklists) and proposing a readiness profile: steps of requirements, each with its source URL and how "
+                    "Lemmata checks it on the LaTeX. Also lists the checks available and what the paper holds now. Only call it when the "
+                    "user asked you to research a venue's requirements for Lemmata.",
+     "inputSchema": _schema({"project": _PROJECT_PROP}, ["project"]),
+     "annotations": dict(_RO)},
+    {"name": "propose_venue", "fn": t_propose_venue, "title": "Propose a venue readiness profile",
+     "description": "Submit the venue profile in the format given by venue_brief. Lemmata drops items without an https source, turns unknown "
+                    "checks into items the researcher checks, and stores the rest as a proposal the researcher confirms.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "profile": {"type": "object", "description": "The venue profile."}}, ["project", "profile"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
     {"name": "propose_numbers", "fn": t_propose_numbers, "title": "Propose key numbers",
      "description": "Submit a list of key numbers in the format given by key_numbers(brief=true): for each, the claim, the result file, how "

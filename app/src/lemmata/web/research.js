@@ -5,7 +5,7 @@
 'use strict';
 const RX = { tree: null, view: 'tree', sel: null, t: 1, playing: null, claims: null, timeline: null, ledger: null, tasks: null, loaded: false, error: null, open: {}, filter: 'all', tlFilter: 'all', exFilter: 'all',
   ask: { q: '', busy: false, res: null, history: [] }, hub: null, digest: null };
-const RX_TABS = { digest: ['', 'Digest'], review: ['◎', 'Review'], notation: ['𝑥', 'Notation'], claims: ['◆', 'Claims'], timeline: ['⚑', 'Timeline'], experiments: ['▦', 'Experiments'], setup: ['⊞', 'Setup'], tasks: ['☑', 'Tasks'], ask: ['?', 'Ask'], faq: ['?', 'FAQ'], numbers: ['#', 'Key numbers'], survey: ['≠', 'Changes to apply'], csur: ['✓', 'Ready for CSUR?'], baselines: ['≡', 'Baselines'], settings: ['', 'Settings'], latex: ['', 'LaTeX'] };
+const RX_TABS = { digest: ['', 'Digest'], review: ['◎', 'Review'], notation: ['𝑥', 'Notation'], claims: ['◆', 'Claims'], timeline: ['⚑', 'Timeline'], experiments: ['▦', 'Experiments'], setup: ['⊞', 'Setup'], tasks: ['☑', 'Tasks'], ask: ['?', 'Ask'], faq: ['?', 'FAQ'], numbers: ['#', 'Key numbers'], survey: ['≠', 'Changes to apply'], ready: ['✓', 'Ready to submit?'], baselines: ['≡', 'Baselines'], settings: ['', 'Settings'], latex: ['', 'LaTeX'] };
 const RX_VIEW_TAB = { claims: 'claims', inbox: 'changes', timeline: 'timeline', ask: 'ask' };
 const RX_STATUS = { supported: ['✓', 'Supported', 'fine'], partial: ['◐', 'Partly supported', 'look'], unsupported: ['✕', 'Not supported', 'fix'] };
 // One kind of item, a claim, moving through stages. The stage classes reuse the status colours.
@@ -17,9 +17,9 @@ function rxStageChip(c) { const k = RX_STAGE[c.stage] ? c.stage : 'hypothesis', 
 function rxScopeTag(c) { const s = RX_SCOPE[c.scope]; return s ? h('span', { class: 'tag', title: s[1] }, s[0]) : null; }
 /* S36 (ADR-012): every page starts with the question it answers and one line that answers it from counts the hub already
    returns. A zero is said in words. Standing explanations sit behind a "?" in their own section. */
-const RX_Q = { csur: 'Is it ready for ACM Computing Surveys?', svmap: 'What does the survey claim?', survey: 'What else must change?', digest: 'What needs you today?', experiments: 'Is each claim backed?', setup: 'What was used?', review: 'What disagrees?', history: 'What did you do, and when?' };
+const RX_Q = { ready: 'Is it ready to submit?', svmap: 'What does the survey claim?', survey: 'What else must change?', digest: 'What needs you today?', experiments: 'Is each claim backed?', setup: 'What was used?', review: 'What disagrees?', history: 'What did you do, and when?' };
 const rxB = n => h('b', null, String(n));
-const RX_SHORT = { csur: 'CSUR', svmap: 'Thesis', survey: 'Changes', digest: 'Home', experiments: 'Thesis', setup: 'Setup', review: 'Review', history: 'Trail' };
+const RX_SHORT = { ready: 'Ready?', svmap: 'Thesis', survey: 'Changes', digest: 'Home', experiments: 'Thesis', setup: 'Setup', review: 'Review', history: 'Trail' };
 // The VS Code tab keeps its one-word title and no answer line (vscode.css and the extension's tests know it); the website gets the question and the answer.
 function rxPageHead(question, ...answer) {
   if (EMBED) return h('h1', { class: 'ptitle' }, RX_SHORT[Object.keys(RX_Q).find(k => RX_Q[k] === question)] || question);
@@ -102,14 +102,15 @@ async function rxLoad() {
     try { numbers = await apiGet('/api/numbers'); } catch (e) { /* the page says so */ }
     let baselines = null; try { baselines = await apiGet('/api/baselines'); } catch (e) { /* S30: older hubs and snapshots have no Baselines page */ }
     let latex = null; try { latex = await apiGet('/api/latex'); } catch (e) { /* S31: same for the LaTeX page */ }
-    let survey = null, svmap = null, csur = null, taxo = null;
+    let survey = null, svmap = null, taxo = null, venue = null;
+    try { venue = await apiGet('/api/readiness'); } catch (e) { /* S40: older hubs have no readiness page */ }
     if (study && study.kind === 'survey') {
       try { survey = await apiGet('/api/survey'); } catch (e) { /* S37: older hubs have no survey check */ }
       try { svmap = await apiGet('/api/survey/map'); } catch (e) { /* S37: older hubs have no survey map */ }
-      try { csur = await apiGet('/api/survey/roadmap'); taxo = await apiGet('/api/survey/taxonomy'); } catch (e) { /* S39: older hubs have no roadmap */ }
+      try { taxo = await apiGet('/api/survey/taxonomy'); } catch (e) { /* S39: older hubs have no taxonomy checks */ }
     }
     if (!READONLY) { try { RX.plans = await apiGet('/api/plans'); } catch (e) { RX.plans = null; } }
-    Object.assign(RX, { claims, timeline, ledger, tasks, tree, notation, experiments, map, setup, todo, trail, hf, study, numbers, baselines, latex, survey, svmap, csur, taxo, loaded: true, error: null });
+    Object.assign(RX, { claims, timeline, ledger, tasks, tree, notation, experiments, map, setup, todo, trail, hf, study, numbers, baselines, latex, survey, svmap, taxo, venue, loaded: true, error: null });
   } catch (e) { RX.loaded = true; RX.error = e.status === 501 ? 'Not available on sample data.' : e.message; }
 }
 async function rxRefresh(render) { await rxLoad(); if (render !== false) { renderLeft(); renderPage(true); renderStatus(); } }
@@ -1212,11 +1213,11 @@ function pageDigest() {      // Home (S24 step 8, S36): the tab key stays 'diges
         : [rxB(mc.claims), mc.claims === 1 ? ' claim' : ' claims', ', ' + plural(mc.axes, 'taxonomy axis', 'taxonomy axes') + '. ', mc.changed ? [rxB(mc.changed), mc.changed === 1 ? ' claim rests on a sentence that changed. ' : ' claims rest on sentences that changed. '] : '',
           mc.taxonomy ? [rxB(mc.taxonomy), mc.taxonomy === 1 ? ' place puts a model in another category.' : ' places put a model in another category.'] : (mc.changed ? '' : 'Everything is in step.')]),
       h('span', { class: 'hm-act' }, h('button', { class: 'btn sm', onclick: () => openTab('experiments') }, 'Claims and taxonomy'))));
-    const CR = RX.csur;      // S39: the road to ACM Computing Surveys, and the one thing to do next
-    if (CR) root.append(h('div', { class: 'hm-row sv-home' }, h('span', { class: 'hm-turn' }, h('i', { class: 'hm-sd ' + (CR.counts.open ? 'err' : CR.counts.you ? 'warn' : 'ok'), 'aria-hidden': 'true' }), CR.counts.open ? 'to do' : CR.counts.you ? 'you check' : 'ready'),
-      h('span', { class: 'hm-line' }, [rxB(CR.counts.done + CR.counts.na), ' of ' + CR.counts.total + ' steps toward ' + CR.venue + ' are done.', CR.next ? [' Next: ', h('b', null, CR.next.label), '.'] : ' Nothing left that Lemmata can check.']),
-      h('span', { class: 'hm-act' }, h('button', { class: 'btn sm', onclick: () => openTab('csur') }, 'Ready for CSUR?'))));
   }
+  const VR = RX.venue && RX.venue.roadmap ? RX.venue : null;      // S39-S40: the road to the venue you target, and the one thing to do next
+  if (VR) { const cc = VR.roadmap.counts; root.append(h('div', { class: 'hm-row sv-home' }, h('span', { class: 'hm-turn' }, h('i', { class: 'hm-sd ' + (cc.open ? 'err' : cc.you ? 'warn' : 'ok'), 'aria-hidden': 'true' }), cc.open ? 'to do' : cc.you ? 'you check' : 'ready'),
+    h('span', { class: 'hm-line' }, [rxB(cc.done + cc.na), ' of ' + cc.total + ' steps toward ' + vnTitle(VR.profile) + ' are done.', VR.roadmap.next ? [' Next: ', h('b', null, VR.roadmap.next.label), '.'] : ' Nothing left that Lemmata can check.']),
+    h('span', { class: 'hm-act' }, h('button', { class: 'btn sm', onclick: () => openTab('ready') }, 'Ready to submit?')))); }
   if (RX.hmTodo && RX.todo) root.append(rxSection('To do', RX.todo.counts.total, null, rxTodoList(0), h('div', { class: 'btnrow' }, h('button', { class: 'linkbtn small', onclick: () => openTab('tasks') }, 'Add feedback'))));
   // Needs you: only what the researcher can settle
   const shown = RX.hmAll ? needs : needs.slice(0, NY_MORE);
@@ -2822,22 +2823,26 @@ function pageSvMap() {
     D.confirmed && !D.proposed ? [' ', h('button', { class: 'linkbtn small', onclick: () => modal('Forget the confirmed map', h('p', null, 'The claims and taxonomy you confirmed are removed from Lemmata. The paper is not touched.'), [{ label: 'Cancel' }, { label: 'Forget', fn: () => smAct({ action: 'forget' }, 'Forgotten.') }]) }, 'Forget the confirmed map')] : null));
   return root;
 }
-/* S39: is the survey ready for ACM Computing Surveys? Founder (chat 2026-12-08): "Fully comprehend what is required and
-   somewhat guide a roadmap so that Lemmata can guide the user to follow what is needed for submitting computing survey level
-   paper." Seven steps; every item says where the requirement comes from, and whether Lemmata checked it or only you can. */
+/* S39-S40: is the paper ready for the venue you target? S39 built it for ACM Computing Surveys; founder (chat 2026-12-08):
+   "I want this option to be made by the user so this changes depending on the venue that the user is targeting ... KDD?
+   NeurIPS research track or benchmark track? ... Lemmata uses llm to search and defines this further." The hub runs no model
+   (ADR-006): your own agent reads the venue's pages and proposes a profile (venue_brief, propose_venue), rules check it, you
+   confirm, and rules evaluate it on the LaTeX at every scan. Every item links to where the requirement comes from. */
 const CR_ST = { done: ['ok', 'done'], open: ['err', 'to do'], you: ['warn', 'you check'], na: ['', 'does not apply'] };
 const CR_TAXO = { unplaced: 'not placed', twice: 'placed twice', empty: 'empty category', single: 'one model', not_shown: 'prose only', outside: 'outside the taxonomy', uncited: 'no citation',
   stale: 'nothing recent', abstract_long: 'abstract', abstract_first_person: 'abstract', abstract_cite: 'abstract', no_perspective: 'perspective', trend_narrow: 'trend', no_related_surveys: 'earlier surveys', missed: 'not cited' };
-async function crAct(body, msg) {
-  const r = await rxPost('/api/survey/taxonomy', body, msg);
-  if (r) { RX.taxo = r; try { RX.csur = await apiGet('/api/survey/roadmap'); } catch (e) { /* keep */ } renderLeft(); renderPage(true); }
-}
+const VN_PROMPT = (name, v, t) => 'Use the Lemmata MCP server for the project "' + name + '". I am targeting ' + (v || '<venue>') + (t ? ' (' + t + ')' : '') + '. Call venue_brief and follow its guide: ' +
+  'read this year’s call for papers, author and formatting guidelines, reviewer guidelines and checklist for that venue and track on the web, then propose a readiness profile with propose_venue, ' +
+  'every item with the venue’s own words and its source URL, checked by rules wherever the LaTeX can show it. If the checker drops anything, fix it and propose again. Tell me when it is ready to confirm in Lemmata.';
+async function vnRefresh() { try { RX.venue = await apiGet('/api/readiness'); } catch (e) { /* keep */ } if (rxSurvey()) { try { RX.taxo = await apiGet('/api/survey/taxonomy'); } catch (e) { /* keep */ } } renderLeft(); renderPage(true); }
+async function vnAct(body, msg) { const r = await rxPost('/api/readiness', body, msg); if (r) { RX.venue = r; await vnRefresh(); } }
+async function crAct(body, msg) { const r = await rxPost('/api/survey/taxonomy', body, msg); if (r) { RX.taxo = r; await vnRefresh(); } }
 function crMark(key, mark, labels) {
   if (READONLY) return null;
   const [doneL, naL] = labels || ['Done', 'Does not apply'];
-  return mark ? h('button', { class: 'linkbtn small', onclick: () => crAct({ action: 'mark', row: key, state: 'open' }, 'Open again.') }, 'Undo')
-    : [h('button', { class: 'linkbtn small', onclick: () => crAct({ action: 'mark', row: key, state: 'fixed' }, 'Marked.') }, doneL), ' ',
-       h('button', { class: 'linkbtn small', onclick: () => crAct({ action: 'mark', row: key, state: 'leave' }, 'Left as is.') }, naL)];
+  return mark ? h('button', { class: 'linkbtn small', onclick: () => vnAct({ action: 'mark', row: key, state: 'open' }, 'Open again.') }, 'Undo')
+    : [h('button', { class: 'linkbtn small', onclick: () => vnAct({ action: 'mark', row: key, state: 'fixed' }, 'Marked.') }, doneL), ' ',
+       h('button', { class: 'linkbtn small', onclick: () => vnAct({ action: 'mark', row: key, state: 'leave' }, 'Left as is.') }, naL)];
 }
 function crRow(r) {
   const repo = (RX.survey && RX.survey.paper_repo) || 'paper';
@@ -2858,31 +2863,66 @@ function crCoverage(T) {
 }
 function crItem(it) {
   const st = CR_ST[it.state] || CR_ST.open;
-  const T = RX.taxo, kids = [];
-  if (it.id === 'recent' && T && !READONLY) kids.push(h('div', { class: 'btnrow' }, T.online ? h('button', { class: 'btn sm', onclick: async ev => { ev.target.disabled = true; ev.target.textContent = 'Looking… (a minute or two)'; await crAct({ action: 'look' }, 'Looked on OpenAlex.'); } },
+  const T = RX.taxo, kids = [], lid = (it.check || '').split(':')[1];
+  if (lid === 'recent' && T && !READONLY) kids.push(h('div', { class: 'btnrow' }, T.online ? h('button', { class: 'btn sm', onclick: async ev => { ev.target.disabled = true; ev.target.textContent = 'Looking… (a minute or two)'; await crAct({ action: 'look' }, 'Looked on OpenAlex.'); } },
     T.missed ? 'Look again' : 'Look for recent work') : null, h('span', { class: 'muted small' }, T.online ? ' Asks OpenAlex who cited your surveyed papers in the last 18 months. Titles and DOIs go out, nothing else.' : '')));
-  if (it.id === 'stale') kids.push(crCoverage(T));
+  if (lid === 'stale') kids.push(crCoverage(T));
+  const repo = (RX.survey && RX.survey.paper_repo) || 'paper';
   return h('div', { class: 'cr-item' }, h('div', { class: 'hm-row' }, h('span', { class: 'hm-turn' }, h('i', { class: 'hm-sd ' + st[0], 'aria-hidden': 'true' }), st[1]),
-      h('span', { class: 'hm-line' }, h('div', null, it.label), h('div', { class: 'muted small' }, it.why, ' ', h('a', { href: it.source, target: '_blank', rel: 'noopener', class: 'small' }, 'source'))),
+      h('span', { class: 'hm-line' }, h('div', null, it.label),
+        it.requirement ? h('div', { class: 'small serif cr-req' }, '“' + it.requirement + '”') : null,
+        h('div', { class: 'muted small' }, it.where ? [rxWhere(it.where, repo), ' · '] : null, it.why, ' ', h('a', { href: it.source, target: '_blank', rel: 'noopener', class: 'small' }, 'source'))),
       h('span', { class: 'hm-act' }, it.state === 'you' || it.state === 'na' || it.mark ? crMark(it.key, it.mark) : null)),
     it.rows && it.rows.length ? h('div', { class: 'cr-rows' }, it.rows.map(crRow)) : null, kids);
 }
-function pageCsur() {
-  const nr = rxNotReady('Ready for CSUR?'); if (nr) return nr;
+function vnTitle(p) { return p ? p.venue + (p.track ? ' (' + p.track + ')' : '') : null; }
+function vnPicker(D) {
+  if (READONLY) return null;
+  const name = S.project ? S.project.name : 'this project', a = D.asked || {};
+  const vIn = h('input', { class: 'rx-map-in', placeholder: 'Venue, e.g. KDD 2026, NeurIPS 2026', value: a.venue || '', 'aria-label': 'Venue' });
+  const tIn = h('input', { class: 'rx-map-in', placeholder: 'Track, e.g. Research, Datasets and Benchmarks', value: a.track || '', 'aria-label': 'Track' });
+  const go = async () => {
+    if (!vIn.value.trim()) { toast('Name the venue first.'); return; }
+    await vnAct({ action: 'ask', venue: vIn.value, track: tIn.value }, null);
+    copyText(VN_PROMPT(name, vIn.value.trim(), tIn.value.trim()));
+  };
+  return h('div', { class: 'vn-pick' }, h('div', { class: 'small' }, h('b', null, 'Target another venue. '), h('span', { class: 'muted' }, 'Name it and its track, then paste the prompt into Claude Code. Your agent reads the venue’s own pages and proposes the steps; Lemmata checks every item has a source and a check it can run; you confirm. No AI runs on the hub.')),
+    h('div', { class: 'vn-row' }, vIn, tIn, h('button', { class: 'btn sm primary', onclick: go }, 'Copy prompt for Claude Code')),
+    h('div', { class: 'muted small' }, 'Ready-made: ', D.presets.map(p => h('button', { class: 'linkbtn small', onclick: () => vnAct({ action: 'preset', preset: p.id }, 'Now targeting ' + p.venue + '.') }, p.venue + ' (' + p.track + ')')),
+      D.state === 'confirmed' ? [' · ', h('button', { class: 'linkbtn small', onclick: () => vnAct({ action: 'forget' }, 'Forgotten.') }, 'Forget this venue')] : null));
+}
+function vnSteps(steps, live) {
+  return steps.map((s, i) => rxSection((i + 1) + '. ' + s.title, live ? s.done + '/' + s.total : s.items.length, null,
+    live ? s.items.map(crItem) : s.items.map(it => h('div', { class: 'hm-row' }, h('span', { class: 'hm-turn' }, h('span', { class: 'tag' }, (it.check || {}).name || 'you')),
+      h('span', { class: 'hm-line' }, h('div', null, it.label), it.requirement ? h('div', { class: 'small serif cr-req' }, '“' + it.requirement + '”') : null,
+        h('div', { class: 'muted small' }, h('a', { href: it.source, target: '_blank', rel: 'noopener' }, it.source))), h('span', { class: 'hm-act' })))));
+}
+function pageReady() {
+  const nr = rxNotReady('Ready to submit?'); if (nr) return nr;
   S.outline = [];
-  const D = RX.csur;
-  if (!D) return doc(rxPageHead(RX_Q.csur, 'Not available on this hub yet.'), rxStudyLine());
-  const c = D.counts;
-  const root = doc(rxPageHead(RX_Q.csur, [rxB(c.done + c.na), ' of ' + c.total + ' done. ', c.open ? [rxB(c.open), ' to do, '] : '', c.you ? [rxB(c.you), ' only you can check.'] : '',
-    D.next ? [' Next: ', h('b', null, D.next.label), '.'] : '']), rxBehindNote(), rxStudyLine());
+  const D = RX.venue;
+  if (!D) return doc(rxPageHead(RX_Q.ready, 'Not available on this hub yet.'), rxStudyLine());
+  const R = D.roadmap, c = R ? R.counts : null, title = vnTitle(D.profile);
+  const root = doc(rxPageHead(title ? 'Is it ready for ' + title + '?' : RX_Q.ready, R ? [rxB(c.done + c.na), ' of ' + c.total + ' done. ', c.open ? [rxB(c.open), ' to do, '] : '', c.you ? [rxB(c.you), ' only you can check.'] : '',
+    R.next ? [' Next: ', h('b', null, R.next.label), '.'] : '', D.state === 'default' ? ' (The default for a survey; target another venue below.)' : ''] : 'Name the venue you target. Your own agent researches what it requires; Lemmata checks the paper against it.'), rxBehindNote(), rxStudyLine());
   root.classList.add('wide');
-  D.steps.forEach((s, i) => root.append(rxSection((i + 1) + '. ' + s.title, s.done + '/' + s.total, null, s.items.map(crItem))));
-  root.append(h('details', { class: 'details' }, h('summary', null, 'Where these come from'),
-    D.sources.map(x => h('div', { class: 'small' }, h('a', { href: x.url, target: '_blank', rel: 'noopener' }, x.title), ': ', h('span', { class: 'muted' }, x.says))),
-    h('div', { class: 'muted small' }, 'Read on 2026-12-08. Items marked “not a written CSUR rule” are common reviewer practice. Lemmata checks the LaTeX by rules; it does not compile the paper or judge the writing.')));
+  if (D.proposed) {
+    const dropped = (D.report || []).filter(r => r.level === 'dropped'), notes = (D.report || []).filter(r => r.level !== 'dropped');
+    const n = D.proposed.steps.reduce((a, s) => a + s.items.length, 0);
+    root.append(h('div', { class: 'flag nb-prop' }, h('b', null, vnTitle(D.proposed) + ': ' + plural(n, 'item') + ' proposed'), ' by ' + (D.proposed_by || 'agent') + (D.proposed_at ? ', ' + dmon(D.proposed_at) + ' ' + D.proposed_at.slice(11, 16) : '') + '. Read it below; nothing counts until you confirm. ',
+      READONLY ? null : [h('button', { class: 'btn sm primary', onclick: () => vnAct({ action: 'confirm' }, 'Confirmed.') }, 'Confirm'), ' ', h('button', { class: 'btn sm', onclick: () => vnAct({ action: 'discard' }, 'Proposal discarded.') }, 'Discard')]));
+    if (dropped.length || notes.length) root.append(h('details', { class: 'details' }, h('summary', null, 'What the checker said (' + dropped.length + ' dropped, ' + notes.length + ' notes)'),
+      dropped.map(r => h('div', { class: 'rx-warn' }, '✕ ' + r.where + ': ' + r.why)), notes.map(r => h('div', { class: 'muted small' }, '! ' + r.where + ': ' + r.why))));
+    root.append(h('details', { class: 'details', open: true }, h('summary', null, 'The proposed steps'), vnSteps(D.proposed.steps, false)));
+  }
+  root.append(vnPicker(D));
+  if (R) R.steps.forEach((s, i) => root.append(rxSection((i + 1) + '. ' + s.title, s.done + '/' + s.total, null, s.items.map(crItem))));
+  if (D.profile && D.profile.sources && D.profile.sources.length) root.append(h('details', { class: 'details' }, h('summary', null, 'Where these come from'),
+    D.profile.sources.map(x => h('div', { class: 'small' }, h('a', { href: x.url, target: '_blank', rel: 'noopener' }, x.title), x.says ? [': ', h('span', { class: 'muted' }, x.says)] : null)),
+    h('div', { class: 'muted small' }, 'Items that say “not a written rule” are common reviewer practice. Lemmata checks the LaTeX by rules; it does not compile the paper or judge the writing.')));
   return root;
 }
-const RX_PAGES = { csur: pageCsur, survey: pageSurvey, svmap: pageSvMap, latex: pageLatex, settings: pageSettings, baselines: pageBaselines, numbers: pageNumbers, digest: pageDigest, review: pageReview, notation: pageNotation, claims: pageClaims, timeline: pageTimeline, experiments: () => (rxSurvey() ? pageSvMap() : pageExperiments()), setup: pageSetup, history: pageTrail, trail: pageTrail, tasks: pageTasks, ask: pageAsk, faq: pageFaq };
+const RX_PAGES = { ready: pageReady, survey: pageSurvey, svmap: pageSvMap, latex: pageLatex, settings: pageSettings, baselines: pageBaselines, numbers: pageNumbers, digest: pageDigest, review: pageReview, notation: pageNotation, claims: pageClaims, timeline: pageTimeline, experiments: () => (rxSurvey() ? pageSvMap() : pageExperiments()), setup: pageSetup, history: pageTrail, trail: pageTrail, tasks: pageTasks, ask: pageAsk, faq: pageFaq };
 /* First visit to a project: open on the start view chosen on the Projects page (or assigned for the comparison). */
 async function rxStartView() {
   if (!HUB_ON || READONLY) return;
