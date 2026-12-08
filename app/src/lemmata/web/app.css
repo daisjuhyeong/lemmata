@@ -1202,3 +1202,11 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 .cm-x.x-ahead .cm-xv { color:var(--success); } .cm-x.x-behind .cm-xv { color:var(--error); }
 .cm-xd { padding:4px 6px 14px; }
 @container app (max-width: 700px) { .hm-goal-t { font-size:24px; } }
+/* S39: Ready for CSUR? */
+.cr-item { border-bottom:1px solid var(--border); padding-bottom:var(--s-2); }
+.cr-item:last-child { border-bottom:0; }
+.cr-item .hm-line { display:grid; gap:2px; }
+.cr-rows { margin-left:var(--s-6, 24px); }
+.cr-cov { margin:var(--s-2) 0 var(--s-3) var(--s-6, 24px); overflow-x:auto; }
+.cr-cov h4 { margin:var(--s-2) 0; font-size:var(--fs-13, 13px); }
+.cr-cov td.num, .cr-cov th.num { text-align:right; }
