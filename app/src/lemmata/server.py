@@ -369,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/project": eng.project, "/graph": eng.graph, "/findings": eng.findings, "/alarms": eng.alarms,
                 "/checkpoints": eng.checkpoints, "/triage": eng.triage,
                 "/claims": need("claims"), "/timeline": need("timeline"), "/ledger": need("ledger"), "/tasks": need("tasks"), "/tree": need("tree"), "/notation": need("notation"), "/experiments": need("experiments"), "/setup": need("setup"), "/todo": need("todo"), "/map": need("project_map"), "/brief": need("brief"), "/runs": need("runs"), "/plans": need("plans"), "/bench": need("bench"), "/hypothesis": need("hypothesis"),
-                "/study": need("study"), "/survey": need("survey"), "/survey/map": need("survey_map"), "/survey/taxonomy": need("survey_taxonomy"), "/survey/roadmap": need("survey_roadmap"), "/survey/brief": lambda: need("survey_brief")(q.get("page") or 1), "/numbers": need("numbers"), "/numbers/brief": need("numbers_brief"),
+                "/study": need("study"), "/survey": need("survey"), "/survey/map": need("survey_map"), "/survey/taxonomy": need("survey_taxonomy"), "/survey/roadmap": need("survey_roadmap"), "/readiness": need("venue"), "/readiness/brief": need("venue_brief"), "/survey/brief": lambda: need("survey_brief")(q.get("page") or 1), "/numbers": need("numbers"), "/numbers/brief": need("numbers_brief"),
                 "/baselines": need("baselines"), "/baselines/brief": need("baselines_brief"), "/latex": need("latex")}
         if method == "GET":
             # engine reads wait for a running (re)scan: a half-built scan state must never be served
@@ -463,7 +463,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method_not_allowed", "use POST")
             raise ApiError(404, "not_found", "unknown route")
         # POST
-        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/numbers", "/baselines", "/latex", "/bench")
+        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/numbers", "/baselines", "/latex", "/bench")
         if r not in ("/scan", "/checkpoints", "/triage", "/links/decide", "/ask", "/runs") + RESEARCH:
             if r in gets or r in ("/events", "/analyze", "/export", "/file", "/raw"):
                 raise ApiError(405, "method_not_allowed", "use GET")
@@ -498,6 +498,10 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get("map") is not None:
                         return self._json(need("propose_survey_map")(body["map"], "you"), 201)
                     return self._json(need("survey_map_act")(txt("action", True)))
+                if r == "/readiness":     # S40: name the venue, take a ready-made profile, propose / confirm / discard / forget one, mark an item
+                    if body.get("profile") is not None:
+                        return self._json(need("propose_venue")(body["profile"], "you"), 201)
+                    return self._json(need("venue_act")(txt("action", True), txt("preset"), txt("venue"), txt("track"), txt("row"), txt("state")))
                 if r == "/survey/taxonomy":   # S39: look for recent work on OpenAlex now, or mark a taxonomy row
                     return self._json(need("survey_taxonomy_act")(txt("action", True), txt("row"), txt("state")))
                 if r == "/survey":       # S37: compare with a version, mark a row fixed or leave as is, or confirm this version

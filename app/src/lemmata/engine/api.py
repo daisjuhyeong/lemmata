@@ -1,5 +1,6 @@
 """Engine facade: the only module server.py and cli.py import (data-model 13)."""
 import copy
+import re
 from collections import Counter
 import time
 import secrets
@@ -34,6 +35,7 @@ from . import study as studymod
 from . import survey as surveymod
 from . import taxcheck as taxmod
 from . import csur as csurmod
+from . import venue as venuemod
 from . import board as boardmod
 from . import todo as todomod
 from . import trail as trailmod
@@ -1058,6 +1060,98 @@ class Engine:
         has_list = bool(core.get("list_files"))
         return csurmod.roadmap(core["head_files"], core["head_places"], conf, taxo, sv["counts"], self.findings()["findings"],
                                sv["list"]["rows"] if has_list else None, taxmod.load_marks(self.hub)["marks"])
+
+    # ---- ready for the venue you target (S40, ADR-014 proposed): a profile your own agent researches, rules evaluate
+    def _paper_tex(self):
+        s = self._ensure()
+        paper = next((r for r in s["repos"] if r["role"] == "paper"), None)
+        if paper is None:
+            return {}, []
+        files = surveymod.Source(paper["abs_path"]).tex_files(None)
+        return files, [p for f in sorted(files) for p in surveymod.places_of(f, files[f])]
+
+    def _lemmata_items(self, files, places):
+        """Lemmata's own checks, by id: the survey roadmap for a survey, the paper-only part of it otherwise."""
+        if self.study()["kind"] == "survey":
+            try:
+                rm = self.survey_roadmap()
+            except BadRequest:
+                rm = None
+            if rm:
+                return {i["id"]: i for st in rm["steps"] for i in st["items"]}
+        rm = csurmod.roadmap(files, places, None, {}, {}, self.findings()["findings"], None, taxmod.load_marks(self.hub)["marks"])
+        keep = ("refs", "labels", "open", "related")
+        return {i["id"]: i for st in rm["steps"] for i in st["items"] if i["id"] in keep}
+
+    def venue(self):
+        """The venue profile (confirmed, proposed, or the default for a survey) and the roadmap it gives on the paper now."""
+        v = venuemod.load(self.hub)
+        kind = self.study()["kind"]
+        prof, how = v["confirmed"], "confirmed"
+        if not prof and kind == "survey":
+            prof, how = venuemod.csur_profile(), "default"
+        out = {"schema": venuemod.SCHEMA, "state": how if prof else "none", "kind": kind, "asked": v["asked"], "profile": prof,
+               "confirmed_at": v["confirmed_at"], "proposed": v["proposed"], "proposed_by": v["proposed_by"], "proposed_at": v["proposed_at"],
+               "report": v["report"] or [], "presets": [{"id": "csur", "venue": "ACM Computing Surveys", "track": "Long survey"}],
+               "checks": {k: d for k, (d, _p) in venuemod.CHECKS.items()}, "roadmap": None}
+        if prof:
+            files, places = self._paper_tex()
+            items = self._lemmata_items(files, places)
+            out["roadmap"] = venuemod.evaluate(prof, files, places, items, taxmod.load_marks(self.hub)["marks"])
+        return out
+
+    def venue_brief(self):
+        """What the researcher's agent reads before researching the venue and proposing a profile."""
+        v = venuemod.load(self.hub)
+        files, places = self._paper_tex()
+        allc = "\n".join(files.values())
+        cls = re.search(r"\\documentclass\s*(\[[^\]]*\])?\s*\{([^}]*)\}", allc)
+        return {"schema": venuemod.SCHEMA, "guide": venuemod.GUIDE, "asked": v["asked"], "study": self.study()["kind"],
+                "checks": {k: {"does": d, "params": {pk: pt.__name__ for pk, pt in pp.items()}} for k, (d, pp) in venuemod.CHECKS.items()},
+                "lemmata_checks": venuemod.LEMMATA,
+                "paper": {"documentclass": (cls.group(2) + (cls.group(1) or "")) if cls else None,
+                          "packages": sorted({p.strip() for m in re.finditer(r"\\usepackage\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}", allc) for p in m.group(1).split(",")})[:80],
+                          "headings": [p["plain"][:100] for p in places if p["kind"] == "heading"][:80]},
+                "confirmed": v["confirmed"], "proposed": v["proposed"]}
+
+    def propose_venue(self, doc, by=None):
+        clean, report = venuemod.clean(doc)
+        v = venuemod.load(self.hub)
+        v.update(proposed=clean, report=report, proposed_by=(by or "agent")[:60], proposed_at=now_iso())
+        self.hub.write_json(venuemod.STORE, v)
+        return self.venue()
+
+    def venue_act(self, action, preset=None, venue=None, track=None, row=None, state=None):
+        """ask (name the venue and track) | preset | confirm | discard | forget | mark."""
+        v = venuemod.load(self.hub)
+        if action == "ask":
+            name = venuemod._s(venue, 120)
+            if not name:
+                raise BadRequest("name the venue")
+            v["asked"] = {"venue": name, "track": venuemod._s(track, 120), "at": now_iso()}
+        elif action == "preset":
+            if preset not in venuemod.PRESETS:
+                raise BadRequest("preset must be one of %s" % ", ".join(venuemod.PRESETS))
+            v.update(confirmed=venuemod.PRESETS[preset](), confirmed_at=now_iso())
+        elif action == "confirm":
+            if not v["proposed"]:
+                raise BadRequest("nothing is proposed")
+            v.update(confirmed=v["proposed"], confirmed_at=now_iso(), proposed=None, report=None)
+        elif action == "discard":
+            if not v["proposed"]:
+                raise BadRequest("nothing is proposed")
+            v.update(proposed=None, report=None)
+        elif action == "forget":
+            v.update(confirmed=None, confirmed_at=None)
+        elif action == "mark":
+            mk = taxmod.load_marks(self.hub)
+            surveymod.mark(mk, row, state, now_iso())
+            self.hub.write_json(taxmod.MARKS_STORE, mk)
+            return self.venue()
+        else:
+            raise BadRequest("action must be ask, preset, confirm, discard, forget or mark")
+        self.hub.write_json(venuemod.STORE, v)
+        return self.venue()
 
     def survey_taxonomy_act(self, action, row=None, state=None):
         """look (ask OpenAlex now) | mark (a row fixed, leave as is, or open again)."""
