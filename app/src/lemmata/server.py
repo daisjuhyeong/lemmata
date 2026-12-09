@@ -334,6 +334,36 @@ class Handler(BaseHTTPRequestHandler):
                 "why": None if b else "Claude Code is not installed on this computer. Install it and sign in, or copy the prompt instead.",
                 "job": research.job(self.app.engine) if getattr(self.app.engine, "hub", None) is not None else None}
 
+    def _agent_info(self):
+        out = self._research_info()
+        out.pop("job", None)
+        out["jobs"] = research.jobs(self.app.engine) if getattr(self.app.engine, "hub", None) is not None else {}
+        out["tasks"] = {k: v[0] for k, v in research.TASKS.items()}
+        return out
+
+    def _agent_url(self):
+        host = self.server.server_address[0]
+        host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+        host = "[%s]" % host if ":" in host else host
+        return "http://%s:%d%s/api/agent/mcp" % (host, self.server.server_address[1], ("/p/" + self.pid) if getattr(self, "pid", None) else "")
+
+    def _agent_mcp(self):
+        h = self.headers.get("Authorization") or ""
+        n = parse_length(self.headers.get("Content-Length"), default=0)
+        if n > 2 * 1024 * 1024:
+            raise ApiError(413, "too_large", "request body over 2 MB")
+        raw = self.rfile.read(n).decode("utf-8", "replace") if n else ""
+        out = research.mcp_endpoint(raw, h[7:].strip() if h.lower().startswith("bearer ") else None, getattr(self, "pid", None))
+        if out is None:
+            raise ApiError(401, "unauthorized", "unknown job")
+        status, body = out
+        if not body:
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        return self._send(status, body.encode("utf-8"), "application/json; charset=utf-8")
+
     # --- static
     def _static(self, path, root=None):
         rel = "index.html" if path in ("", "/") else path.lstrip("/")
@@ -381,7 +411,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/project": eng.project, "/graph": eng.graph, "/findings": eng.findings, "/alarms": eng.alarms,
                 "/checkpoints": eng.checkpoints, "/triage": eng.triage,
                 "/claims": need("claims"), "/timeline": need("timeline"), "/ledger": need("ledger"), "/tasks": need("tasks"), "/tree": need("tree"), "/notation": need("notation"), "/experiments": need("experiments"), "/setup": need("setup"), "/todo": need("todo"), "/map": need("project_map"), "/brief": need("brief"), "/runs": need("runs"), "/plans": need("plans"), "/bench": need("bench"), "/hypothesis": need("hypothesis"),
-                "/study": need("study"), "/survey": need("survey"), "/survey/map": need("survey_map"), "/survey/taxonomy": need("survey_taxonomy"), "/survey/roadmap": need("survey_roadmap"), "/readiness": lambda: dict(need("venue")(), research=self._research_info()), "/readiness/brief": need("venue_brief"), "/survey/brief": lambda: need("survey_brief")(q.get("page") or 1), "/numbers": need("numbers"), "/numbers/brief": need("numbers_brief"),
+                "/study": need("study"), "/survey": need("survey"), "/survey/map": need("survey_map"), "/survey/taxonomy": need("survey_taxonomy"), "/survey/roadmap": need("survey_roadmap"), "/readiness": lambda: dict(need("venue")(), research=self._research_info()), "/agent": self._agent_info, "/readiness/brief": need("venue_brief"), "/survey/brief": lambda: need("survey_brief")(q.get("page") or 1), "/numbers": need("numbers"), "/numbers/brief": need("numbers_brief"),
                 "/baselines": need("baselines"), "/baselines/brief": need("baselines_brief"), "/latex": need("latex")}
         if method == "GET":
             # engine reads wait for a running (re)scan: a half-built scan state must never be served
@@ -475,11 +505,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method_not_allowed", "use POST")
             raise ApiError(404, "not_found", "unknown route")
         # POST
-        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/numbers", "/baselines", "/latex", "/bench")
+        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/latex", "/bench")
         if r not in ("/scan", "/checkpoints", "/triage", "/links/decide", "/ask", "/runs") + RESEARCH:
             if r in gets or r in ("/events", "/analyze", "/export", "/file", "/raw"):
                 raise ApiError(405, "method_not_allowed", "use GET")
             raise ApiError(404, "not_found", "unknown route")
+        if r == "/agent/mcp":       # S42: Lemmata's tools for a running Claude Code job (its one-time token is the only key)
+            return self._agent_mcp()
         body = self._body()
         if r == "/ask":
             with self.app.lock:
@@ -487,6 +519,18 @@ class Handler(BaseHTTPRequestHandler):
         if r == "/runs":     # run manifests from the VS Code extension or a coding agent's hook (no code, data or weights)
             with self.app.lock:
                 return self._json(need("add_runs")(body.get("runs"), getattr(self, "triage_by", None)), 201)
+        if r == "/agent/run":       # S42: Claude does one proposal step now (survey map, baselines, key numbers, map, plan, LaTeX)
+            if getattr(eng, "venue_brief", None) is None:
+                raise ApiError(501, "not_implemented", "Not available on fixture data.")
+            backend = self._research_backend()
+            if backend is None:
+                raise ApiError(409, "no_claude", self._research_info()["why"])
+            arg = body.get("arg") if isinstance(body.get("arg"), dict) else {}
+            try:
+                research.start_task(self.app, backend, body.get("task"), arg, self._agent_url(), getattr(self, "pid", None))
+            except research.ResearchError as e:
+                raise ApiError(409, "cannot_start", str(e))
+            return self._json(self._agent_info(), 202)
         if r == "/readiness/research":     # S41: Claude researches the named venue now (in the background); the page polls /readiness
             if getattr(eng, "venue_brief", None) is None:
                 raise ApiError(501, "not_implemented", "Not available on fixture data.")

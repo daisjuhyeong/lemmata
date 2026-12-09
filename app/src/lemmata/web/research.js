@@ -104,6 +104,7 @@ async function rxLoad() {
     let latex = null; try { latex = await apiGet('/api/latex'); } catch (e) { /* S31: same for the LaTeX page */ }
     let survey = null, svmap = null, taxo = null, venue = null;
     try { venue = await apiGet('/api/readiness'); } catch (e) { /* S40: older hubs have no readiness page */ }
+    if (!READONLY) { try { RX.agent = await apiGet('/api/agent'); } catch (e) { RX.agent = null; } }
     if (study && study.kind === 'survey') {
       try { survey = await apiGet('/api/survey'); } catch (e) { /* S37: older hubs have no survey check */ }
       try { svmap = await apiGet('/api/survey/map'); } catch (e) { /* S37: older hubs have no survey map */ }
@@ -114,6 +115,36 @@ async function rxLoad() {
   } catch (e) { RX.loaded = true; RX.error = e.status === 501 ? 'Not available on sample data.' : e.message; }
 }
 async function rxRefresh(render) { await rxLoad(); if (render !== false) { renderLeft(); renderPage(true); renderStatus(); } }
+/* S42 (ADR-015): Claude does a proposal step inside Lemmata: your own Claude Code on your projects, or your own API key.
+   It still only proposes; you confirm on the page, as with a pasted prompt. */
+let AG_POLL = null;
+function agRunning() { const J = (RX.agent && RX.agent.jobs) || {}; return Object.keys(J).filter(k => J[k] && J[k].state === 'running'); }
+function agPoll() {
+  clearTimeout(AG_POLL);
+  if (!agRunning().length) return;
+  AG_POLL = setTimeout(async () => {
+    const before = agRunning().join();
+    try { RX.agent = await apiGet('/api/agent'); } catch (e) { /* try again */ }
+    if (agRunning().join() !== before) await rxRefresh(); else agPoll();
+  }, 5000);
+}
+function agRun(task, arg, label) {
+  const A = RX.agent;
+  if (READONLY || !A || !A.backend) return null;
+  const j = (A.jobs || {})[task];
+  const sameArg = j && JSON.stringify(j.arg || {}) === JSON.stringify(Object.fromEntries(Object.entries(arg || {}).filter(([, v]) => v)));
+  if (j && j.state === 'running') {
+    agPoll();
+    return h('span', { class: 'ag-run muted small' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), ' ', sameArg ? 'Claude is working on this (started ' + (j.started || '').slice(11, 16) + ' UTC). You can leave the page.' : 'Claude is busy with ' + ((j.arg && (j.arg.target || j.arg.name)) || 'another one') + '.');
+  }
+  const go = async ev => {
+    ev.target.disabled = true; ev.target.textContent = 'Starting…';
+    const r = await rxPost('/api/agent/run', { task, arg: arg || {} }, 'Claude started. It proposes; you confirm.');
+    if (r) { RX.agent = r; renderPage(true); agPoll(); } else { ev.target.disabled = false; ev.target.textContent = label || 'Run with Claude'; }
+  };
+  return h('span', { class: 'ag-run' }, h('button', { class: 'btn sm primary', title: 'Runs through ' + A.label + '. Nothing counts until you confirm.', onclick: go }, label || 'Run with Claude'),
+    j && sameArg && j.state === 'failed' ? h('span', { class: 'rx-warn small' }, ' Last run did not finish: ' + (j.error || '')) : null);
+}
 /* S29 (ADR-009): a project is a method paper (it has an "ours") or a benchmark study (it has none). One line says which,
    and the researcher can change it there. Shown on Home, Thesis and Setup. */
 const rxBench = () => !!(RX.study && (RX.study.kind === 'benchmark' || RX.study.kind === 'survey'));
@@ -736,7 +767,7 @@ function rxMapCard() {
   if (M.state === 'none') return h('section', { class: 'rx-map none' },
     h('div', { class: 'rx-map-h' }, h('span', { class: 'sg look' }, '◌'), h('b', null, 'Not mapped yet'), h('span', { class: 'grow' }),
       READONLY ? null : h('button', { class: 'btn sm', title: 'A rough map from file names and columns, no AI', onclick: () => act('/api/map/draft', {}, 'Draft ready to review') }, 'Draft by rules')),
-    READONLY ? null : h('div', { class: 'rx-map-ask' }, h('button', { class: 'btn sm', title: 'Paste it into your Claude Code to map this project: ' + RX_MAP_PROMPT(name), onclick: () => copyText(RX_MAP_PROMPT(name)) }, 'Copy prompt for Claude Code')));
+    READONLY ? null : h('div', { class: 'rx-map-ask' }, agRun('map', {}, 'Map with Claude'), ' ', h('button', { class: 'btn sm', title: 'Paste it into your Claude Code to map this project: ' + RX_MAP_PROMPT(name), onclick: () => copyText(RX_MAP_PROMPT(name)) }, 'Copy prompt for Claude Code')));
   const m = M.proposed || M.confirmed, prop = M.state === 'proposed', cov = M.coverage || { n_files: 0, files: [], paper: [], total: 0 };
   const dropped = (M.report || []).filter(r => r.level === 'dropped'), warns = (M.report || []).filter(r => r.level !== 'dropped');
   const qOpts = m.questions.map(q => [q.id, q.label]);
@@ -771,7 +802,7 @@ function rxMapCard() {
     m.ignore.length ? h('div', { class: 'rx-map-row' }, h('span', { class: 'rx-map-k' }, 'Ignored'), m.ignore.map(p => h('span', { class: 'rx-code mono' }, p))) : null,
     dropped.length ? h('div', { class: 'rx-map-rep' }, h('b', null, 'Dropped by the checker'), dropped.map(r => h('div', { class: 'rx-warn' }, '✕ ' + r.where + ': ' + r.why))) : null,
     warns.length ? h('div', { class: 'rx-map-rep' }, warns.map(r => h('div', { class: 'muted small' }, (r.level === 'waiting' ? '… ' : '! ') + r.where + ': ' + r.why))) : null,
-    !READONLY ? h('div', { class: 'rx-map-ask' }, h('button', { class: 'btn sm', title: 'Paste it into your Claude Code to redo the map: ' + RX_MAP_PROMPT(name), onclick: () => copyText(RX_MAP_PROMPT(name)) }, 'Copy prompt for Claude Code'),
+    !READONLY ? h('div', { class: 'rx-map-ask' }, agRun('map', {}, 'Map again with Claude'), ' ', h('button', { class: 'btn sm', title: 'Paste it into your Claude Code to redo the map: ' + RX_MAP_PROMPT(name), onclick: () => copyText(RX_MAP_PROMPT(name)) }, 'Copy prompt for Claude Code'),
       !prop ? h('button', { class: 'btn sm', onclick: () => act('/api/map/draft', {}, 'Draft ready to review') }, 'Draft by rules') : null) : null);
   return h('section', { class: 'rx-map ' + M.state }, head, body);
 }
@@ -1043,7 +1074,8 @@ function rxPlanBox(target, what, label) {
   return h('div', { class: 'rx-pl-box' }, label ? h('div', { class: 'rx-label' }, 'Next experiments') : null,
     mine.length ? mine.map(rxPlanCard) : h('div', { class: 'muted small' }, 'Claude Code reads this ' + what + ', its gaps and its scripts, and proposes up to three experiments. Each comes as a form you can change: goal, decision rule, files to read and to leave alone, steps, commands. Lemmata turns it into the prompt.'),
     h('div', { class: 'row rx-rv-act' },
-      h('button', { class: 'btn sm', title: 'Paste it into your Claude Code: ' + ask, onclick: () => copyText(ask) }, mine.length ? 'Plan again with Claude Code' : 'Plan with Claude Code'),
+      agRun('plan', { target, what }, mine.length ? 'Plan again with Claude' : 'Plan with Claude'),
+      h('button', { class: 'btn sm', title: 'Paste it into your Claude Code: ' + ask, onclick: () => copyText(ask) }, RX.agent && RX.agent.backend ? 'Copy prompt' : (mine.length ? 'Plan again with Claude Code' : 'Plan with Claude Code')),
       h('button', { class: 'linkbtn small', onclick: refresh }, 'Check for new plans')));
 }
 /* ---------- Review (S36): what disagrees. Mismatches, Stale, To confirm, then Checked and fine (closed) ---------- */
@@ -2355,7 +2387,7 @@ function pageNumbers() {
   if (dropped.length || notes.length) root.append(h('details', { class: 'details', open: dropped.length && c.proposed ? '' : null }, h('summary', null, 'What the checker said (' + dropped.length + ' dropped, ' + notes.length + ' notes)'),
     dropped.map(r => h('div', { class: 'rx-warn' }, '✕ ' + r.where + ': ' + r.why)), notes.map(r => h('div', { class: 'muted small' }, '! ' + r.where + ': ' + r.why))));
   if (!c.total) root.append(emptyState('#', 'No key number yet', 'A hypothesis with a test lists the numbers of its test here by itself. For the others, your own agent reads the report and proposes the list; Lemmata checks every entry against the files and you confirm.',
-    READONLY ? [] : [h('button', { class: 'btn', title: NB_PROMPT(name), onclick: () => copyText(NB_PROMPT(name)) }, 'Copy prompt for Claude Code')]));
+    READONLY ? [] : [agRun('numbers', {}, 'List them with Claude'), ' ', h('button', { class: 'btn', title: NB_PROMPT(name), onclick: () => copyText(NB_PROMPT(name)) }, 'Copy prompt for Claude Code')]));
   for (const g of N.groups) {
     const open = RX.nbOpen ? RX.nbOpen === (g.key || '-') : true;
     const sec = h('section', { class: 'rx-x-sec nb-g' + (g.stage ? rxSt(g.stage) : '') }, h('div', { class: 'rx-x-h' },
@@ -2371,7 +2403,7 @@ function pageNumbers() {
   }
   if (N.gaps.length) root.append(h('section', { class: 'rx-x-sec nb-gaps' }, h('div', { class: 'rx-x-h' }, h('span', { class: 'rx-x-q static' }, 'Open provenance gaps'), h('span', { class: 'rx-x-qt muted' }, 'What cannot be traced yet. Each goes away when a committed file or a logged run closes it.'), h('span', { class: 'grow' }), h('span', { class: 'muted small' }, N.gaps.length)),
     N.gaps.map(x => h('div', { class: 'hf-row small' }, h('span', { class: 'hf-tag' }, '[' + (NB_GAP[x.k] || x.k) + ']'), h('span', { class: 'grow' }, x.t)))));
-  if (c.total && !READONLY) root.append(h('div', { class: 'rx-map-ask' }, h('button', { class: 'btn sm', title: NB_PROMPT(name), onclick: () => copyText(NB_PROMPT(name)) }, 'Copy prompt for Claude Code'), h('span', { class: 'muted small' }, ' to add or redo the list')));
+  if (c.total && !READONLY) root.append(h('div', { class: 'rx-map-ask' }, agRun('numbers', {}, 'Redo with Claude'), ' ', h('button', { class: 'btn sm', title: NB_PROMPT(name), onclick: () => copyText(NB_PROMPT(name)) }, 'Copy prompt for Claude Code'), h('span', { class: 'muted small' }, ' to add or redo the list')));
   if (RX.nbSel) setTimeout(() => { const el = document.getElementById('nb-' + RX.nbSel.replace(/[^\w]/g, '_')); if (el) el.scrollIntoView({ block: 'center' }); RX.nbSel = null; }, 0);
   return root;
 }
@@ -2456,6 +2488,7 @@ function blDetail(r, B, act, name) {
   kids.push(h('div', { class: 'bl-ph' }, 'Published and measured'), blNumbers(r, B));
   kids.push(h('div', { class: 'bl-acts' },
     READONLY ? null : h('button', { class: 'btn sm', onclick: () => { RX.blEdit = r.key; renderPage(true); } }, r.has_entry ? 'Edit' : 'Fill in'),
+    READONLY ? null : agRun('baselines', { name: r.name }, 'Fill in with Claude'),
     READONLY ? null : h('button', { class: 'btn sm', title: BL_PROMPT(name, r.name), onclick: () => copyText(BL_PROMPT(name, r.name)) }, 'Copy prompt for Claude Code'),
     r.item ? h('button', { class: 'linkbtn small', title: 'Where the paper and the code name it', onclick: () => { RX.suSel = 'i:' + r.item; RX.bdSel = 'i:' + r.item; openTab('setup'); } }, 'Open in Setup') : null,
     r.experiments.map(x => h('button', { class: 'linkbtn small', onclick: () => rxOpenExp(x.id) }, x.name)), h('span', { class: 'grow' }),
@@ -2505,7 +2538,7 @@ function pageBaselines() {
     const go = async () => { const v = add.value.trim(); if (!v) return; const d = await act({ action: 'save', name: v, fields: {} }, 'Added.'); if (d) { const r = d.rows.find(x => x.name.toLowerCase() === v.toLowerCase()); if (r) { RX.blOpen = r.key; RX.blEdit = r.key; renderPage(true); } } };
     add.addEventListener('keydown', ev => { if (ev.key === 'Enter') go(); });
     root.append(h('div', { class: 'bl-add' }, add, h('button', { class: 'btn sm', onclick: go }, 'Add')),
-      c.total ? h('div', { class: 'rx-map-ask' }, h('button', { class: 'btn sm', title: BL_PROMPT(name), onclick: () => copyText(BL_PROMPT(name)) }, 'Copy prompt for Claude Code'), h('span', { class: 'muted small' }, ' to have your agent fill in what is missing; you confirm')) : null);
+      c.total ? h('div', { class: 'rx-map-ask' }, agRun('baselines', {}, 'Fill in all with Claude'), ' ', h('button', { class: 'btn sm', title: BL_PROMPT(name), onclick: () => copyText(BL_PROMPT(name)) }, 'Copy prompt for Claude Code'), h('span', { class: 'muted small' }, ' to have your agent fill in what is missing; you confirm')) : null);
   }
   if (RX.blSel) setTimeout(() => { const el = document.getElementById('bl-' + RX.blSel); if (el) el.scrollIntoView({ block: 'center' }); RX.blSel = null; }, 0);
   return root;
@@ -2621,7 +2654,7 @@ function pageLatex() {
   }
   const open = L.requests.filter(r => r.status === 'open');
   if (open.length) root.append(h('div', { class: 'flag nb-prop' }, h('b', null, plural(open.length, 'request') + ' waiting for your agent. '),
-    READONLY ? null : [h('button', { class: 'btn sm', title: LX_PROMPT(name), onclick: () => copyText(LX_PROMPT(name)) }, 'Copy prompt for Claude Code'), h('span', { class: 'muted small' }, ' or type /lemmata-latex there')]),
+    READONLY ? null : [agRun('latex', {}, 'Write them with Claude'), ' ', h('button', { class: 'btn sm', title: LX_PROMPT(name), onclick: () => copyText(LX_PROMPT(name)) }, 'Copy prompt for Claude Code'), h('span', { class: 'muted small' }, ' or type /lemmata-latex there')]),
     open.map(r => h('div', { class: 'hf-row lx-req', id: 'lx-' + r.id }, h('span', { class: 'hf-tag' }, '[' + (L.kinds[r.kind] || r.kind).toLowerCase() + ']'), h('span', { class: 'grow' }, h('b', null, r.target.name), r.ask ? ['. ', r.ask] : null, h('span', { class: 'muted small' }, ' · asked ' + dmon(r.created))),
       READONLY ? null : h('button', { class: 'linkbtn small', onclick: () => act({ action: 'remove_request', id: r.id }, 'Removed.') }, 'Remove'))));
   // written
@@ -2803,8 +2836,8 @@ function pageSvMap() {
   root.classList.add('wide');
   const copyBtn = label => h('button', { class: 'btn', title: SM_PROMPT(name), onclick: () => copyText(SM_PROMPT(name)) }, label);
   if (D.state === 'none') {
-    root.append(emptyState('◆', 'Let your own agent read the survey', 'In Claude Code with Lemmata connected, paste the prompt. Your agent reads every page, proposes the thesis, the research questions, the key claims with quotes, and the taxonomy. Lemmata checks each quote, cite key and model against the paper; you confirm. No AI runs on the hub.',
-      READONLY ? [] : [copyBtn('Copy prompt for Claude Code')]));
+    root.append(emptyState('◆', 'Let your own agent read the survey', 'In Claude Code with Lemmata connected, paste the prompt. Your agent reads every page, proposes the thesis, the research questions, the key claims with quotes, and the taxonomy. Lemmata checks each quote, cite key and model against the paper; you confirm.',
+      READONLY ? [] : [agRun('survey_map', {}, 'Read the survey with Claude'), ' ', copyBtn('Copy prompt for Claude Code')]));
     return root;
   }
   if (D.proposed) {
@@ -2819,7 +2852,7 @@ function pageSvMap() {
     root.append(...smMap(D.confirmed, true));
     if (D.taxonomy_rows.length) root.append(rxSection('Placed differently', c.taxonomy, null, D.taxonomy_rows.map(r => svRow(Object.assign({}, r, { match: r.said, source: 'paper', repo: (RX.survey && RX.survey.paper_repo) || 'paper' })))));
   }
-  if (!READONLY) root.append(h('div', { class: 'rx-map-ask' }, copyBtn('Copy prompt for Claude Code'), h('span', { class: 'muted small' }, D.confirmed ? ' to re-read the paper and propose again' : ''),
+  if (!READONLY) root.append(h('div', { class: 'rx-map-ask' }, agRun('survey_map', {}, 'Read again with Claude'), ' ', copyBtn('Copy prompt for Claude Code'), h('span', { class: 'muted small' }, D.confirmed ? ' to re-read the paper and propose again' : ''),
     D.confirmed && !D.proposed ? [' ', h('button', { class: 'linkbtn small', onclick: () => modal('Forget the confirmed map', h('p', null, 'The claims and taxonomy you confirmed are removed from Lemmata. The paper is not touched.'), [{ label: 'Cancel' }, { label: 'Forget', fn: () => smAct({ action: 'forget' }, 'Forgotten.') }]) }, 'Forget the confirmed map')] : null));
   return root;
 }
