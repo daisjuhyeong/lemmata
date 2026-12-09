@@ -52,6 +52,7 @@ last_reviewed: 2026-11-02
   - S38 the goal on top of Home, the claim map as cards, a claim's results and reasons in a pop-up: [handoff S38-01](sprints/S38/S38-01-handoff.md): built on `s38-home-goal-map`, not on next
   - S39 survey taxonomy checks and the road to ACM Computing Surveys (Ready for CSUR? page, recent work on OpenAlex): [handoff S39-01](sprints/S39/S39-01-handoff.md): built on `s39-survey-csur`, not on next
   - S40 Ready to submit? for the venue you target (your agent researches the venue, rules check, you confirm; ADR-014 proposed): [handoff S40-01](sprints/S40/S40-01-handoff.md): built on `s40-venue-readiness`, not on next
+  - S41 Research with Claude on Ready to submit? (owner's Claude Code, or a person's own API key; ADR-015): [handoff S41-01](sprints/S41/S41-01-handoff.md)
 - [Product](product/README.md) — [Demo spec S02](product/demo-spec.md)
 - Code: [app/ (localhost demo)](../app/README.md) — working name "Lemmata" / `lemmata`
 - [Research: problem evidence](research/problem-evidence/README.md) · [interviews](research/interviews/README.md) — [interview template](research/interviews/interview-template.md) · [market](research/market/README.md) — [naming screen 2026-11-04](research/market/naming-screen-2026-11-04.md) (draft, rounds 1-2)

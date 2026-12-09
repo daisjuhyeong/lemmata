@@ -628,7 +628,7 @@
   async function viewAccount() {
     clear(root);
     const u = ghUser(S.status) || {};
-    const tokBox = h('div', null, h('p', { class: 'muted' }, 'Loading…')), abBox = h('div');
+    const tokBox = h('div', null, h('p', { class: 'muted' }, 'Loading…')), abBox = h('div'), aiBox = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
     let sel = S.status.start_view || 'claims';
     const grid = h('div');
     const paint = () => clear(grid).append(waysGrid(sel, async k => { sel = k; paint(); try { await api('POST', '/api/hub/prefs', { view: k }); S.status.start_view = k; } catch (e) { alert(e.message); } }));
@@ -645,6 +645,18 @@
           h('button', { class: 'linkbtn small', onclick: async () => { try { await api('DELETE', '/api/hub/tokens/' + t.device_id); } catch (e) { alert(e.message); } paintTokens(); } }, 'Remove')))) : null,
         h('div', { class: 'row' }, name, h('button', { class: 'btn', id: 'new-token', onclick: async () => { try { paintTokens(await api('POST', '/api/hub/tokens', { name: name.value.trim() || 'Claude Code' })); } catch (e) { alert(e.message); } } }, 'Create a token')));
     }
+    async function paintClaude(r) {   // S41: which Claude runs the venue research; a saved key is never shown again
+      if (!r) { try { r = await api('GET', '/api/hub/claude'); } catch (e) { clear(aiBox).append(errBox(e.message)); return; } }
+      const key = h('input', { type: 'password', placeholder: 'sk-ant-…', autocomplete: 'off', 'aria-label': 'Anthropic API key', style: 'max-width:320px' });
+      const save = async () => { try { paintClaude(await api('PUT', '/api/hub/claude', { key: key.value.trim() })); } catch (e) { alert(e.message); } };
+      clear(aiBox).append(
+        r.owner ? h('p', null, r.claude_code ? '✓ Your projects use Claude Code on this server, signed in with your own Claude plan.' :
+          'Claude Code is not found on this server. Install it there and run `claude` once to sign in with your plan; your projects then use it.') : null,
+        h('p', { class: 'muted' }, r.owner ? 'An API key is optional for you; it is used only if Claude Code is missing.' :
+          'Lemmata runs Claude for you only with your own Anthropic API key, billed to that key. Get one at console.anthropic.com. It is kept on this server for your account only and never shown again.'),
+        r.api_key ? h('div', { class: 'row' }, h('span', null, '✓ Your API key is saved.'), h('button', { class: 'linkbtn small', onclick: async () => { try { paintClaude(await api('DELETE', '/api/hub/claude')); } catch (e) { alert(e.message); } } }, 'Remove it'))
+          : h('div', { class: 'row' }, key, h('button', { class: 'btn', id: 'save-key', onclick: save }, 'Save key')));
+    }
     root.append(
       h('div', { class: 'crumb' }, h('button', { class: 'linkbtn', onclick: () => { S.view = 'home'; route(); } }, '← Projects')),
       h('h1', null, 'Account'),
@@ -652,7 +664,9 @@
         S.status.is_admin ? ' You own this Lemmata server.' : ''),
       h('h3', null, 'A project opens on'), grid,
       h('h3', null, 'Your own Claude Code or VS Code'),
-      h('p', { class: 'muted' }, 'Lemmata does not call an AI model. To have one reason over your claims and evidence, connect your own Claude Code over MCP with a personal token.'), tokBox,
+      h('p', { class: 'muted' }, 'To have Claude reason over your claims and evidence, connect your own Claude Code over MCP with a personal token.'), tokBox,
+      h('h3', null, 'Claude for research'),
+      h('p', { class: 'muted' }, 'Used by “Research with Claude” on Ready to submit?, to read a venue’s own pages and propose what it requires. You still confirm everything.'), aiBox,
       S.status.is_admin ? [h('h3', null, 'Start-view comparison (owner only)'), abBox] : null,
       S.status.is_admin ? null : [h('h3', null, 'Delete'), h('p', { class: 'muted' }, 'Removes your projects and their copies from the server, the saved GitHub sign-in and every session.'),
         h('button', { class: 'btn', id: 'delete-account', onclick: async () => {
@@ -660,7 +674,7 @@
           try { await api('DELETE', '/api/hub/account'); } catch (e) { return alert(e.message); }
           S.status = await api('GET', '/api/hub/status'); S.view = 'home'; route();
         } }, 'Delete my account')]);
-    paintTokens();
+    paintTokens(); paintClaude();
     if (S.status.is_admin) {
       try {
         const r = await api('GET', '/api/hub/admin/ab');

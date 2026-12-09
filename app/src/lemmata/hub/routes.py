@@ -13,7 +13,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from lemmata import __version__
+from lemmata import __version__, research
 from lemmata.engine import tree as _tree
 from lemmata.server import WEB, ApiError, Handler, _map_exc, parse_length
 
@@ -66,6 +66,7 @@ class Hub:
         self.auth = Auth(self.data)
         self.gh = GitHub(self.data, self.cfg)
         self.mgr = Manager(self.data, self.cfg, self.gh)
+        self.keys = research.Keys(self.data.hub / "anthropic")     # S41: each person's own Anthropic API key, one file each
         self.ctx = HubContext(self.mgr)
         self.sync_interval = sync_interval if sync_interval is not None else c.get("sync_interval", 300)
         self.lock = threading.Lock()
@@ -316,6 +317,27 @@ class HubHandler(Handler):
                 self._error(500, "internal", mask(scrub("%s: %s" % (type(e).__name__, e), self.hub.gh.token(), self.hub.mgr.ol.token()))[:300])
 
     # --- static
+    # --- Claude for research (S41, ADR-015): the owner's own Claude Code for the owner's projects; anyone else only their own key
+    def _claude_code(self):
+        p = research.find_claude(self.hub.cfg.load().get("claude_bin"))
+        return research.ClaudeCode(p) if p else None
+
+    def _research_backend(self):
+        user = self.viewer
+        o = self.hub.cfg.load().get("owner")
+        if user and o and user.lower() == o.lower():
+            cc = self._claude_code()
+            if cc:
+                return cc
+        key = self.hub.keys.get(user) if user else None
+        return research.ApiKey(key) if key else None
+
+    def _research_info(self):
+        out = super()._research_info()
+        if not out["backend"]:
+            out["why"] = "Add your own Anthropic API key under Account to let Claude research the venue, or copy the prompt for your Claude Code."
+        return out
+
     def _hub_static(self, path):
         rel = "index.html" if path in ("", "/") else path.lstrip("/")
         for root in (HUB_WEB, WEB):  # hub pages first; shared css/vendor files are public code, not data
@@ -476,6 +498,7 @@ class HubHandler(Handler):
                 hub.mgr.delete(pid)
                 n += 1
             hub.gh.logout(user)
+            hub.keys.remove(user)
             hub.auth.revoke_user(user)
             return self._send(200, json.dumps({"ok": True, "projects_removed": n}).encode(), "application/json; charset=utf-8",
                               {"Set-Cookie": "%s=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0" % COOKIE})
@@ -500,6 +523,20 @@ class HubHandler(Handler):
             if not hub.auth.revoke(m.group(1), user=user):
                 raise ApiError(404, "not_found", "unknown token")
             return self._json({"ok": True})
+        # --- S41: Claude for research. The key is never sent back; only whether one is saved.
+        if r == "/claude":
+            if method == "PUT":
+                body = self._body()
+                try:
+                    hub.keys.save(user, body.get("key"))
+                except research.ResearchError as e:
+                    raise ApiError(400, "bad_request", str(e))
+            elif method == "DELETE":
+                hub.keys.remove(user)
+            elif method != "GET":
+                raise ApiError(405, "method_not_allowed", "method not allowed")
+            adm = self._is_admin(dev)
+            return self._json({"api_key": bool(hub.keys.get(user)), "claude_code": bool(self._claude_code()) if adm else None, "owner": adm})
         # --- start view (A/B) and usage events
         if (method, r) == ("POST", "/prefs"):
             body = self._body()

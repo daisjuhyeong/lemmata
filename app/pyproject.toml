@@ -9,6 +9,9 @@ description = "Lemmata: a researcher's guide that tracks paper, code and runs as
 requires-python = ">=3.10"
 dependencies = []
 
+[project.optional-dependencies]
+api = ["anthropic>=1.1"]     # S41: only for a person's own API key (ADR-015)
+
 [project.scripts]
 lemmata = "lemmata.cli:main"
 

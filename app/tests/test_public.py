@@ -270,6 +270,37 @@ class PublicTest(unittest.TestCase):
         self.assertEqual(self.hub.mgr.ids("bob"), [])
         self.assertEqual(self.req("DELETE", "/api/hub/account", cookie=self.alice)[0], 400)
 
+    def test_6_claude_for_research_is_each_persons_own(self):
+        """S41: bob (not the owner) gets Claude only with his own API key; the key is never sent back; the owner's Claude Code never runs his work."""
+        from unittest import mock
+        from lemmata import research
+        base = "/p/%s/api" % self.pid
+        with mock.patch.object(research, "find_claude", return_value="/bin/true"):      # Claude Code is installed on the hub
+            s, d, _ = self.req("GET", "/api/hub/claude", cookie=self.bob)
+            self.assertEqual((s, d["api_key"], d["owner"], d["claude_code"]), (200, False, False, None))
+            s, d, _ = self.req("GET", base + "/readiness", cookie=self.bob)
+            self.assertEqual(s, 200, d)
+            self.assertIsNone(d["research"]["backend"])            # not the owner's plan
+            self.assertIn("API key", d["research"]["why"])
+            self.req("POST", base + "/readiness", {"action": "ask", "venue": "KDD 2026"}, cookie=self.bob)
+            s, d, _ = self.req("POST", base + "/readiness/research", {}, cookie=self.bob)
+            self.assertEqual((s, d["error"]["code"]), (409, "no_claude"))
+            self.assertEqual(self.req("PUT", "/api/hub/claude", {"key": "not-a-key"}, cookie=self.bob)[0], 400)
+            key = "sk-ant-api03-" + "B" * 40
+            s, d, _ = self.req("PUT", "/api/hub/claude", {"key": key}, cookie=self.bob)
+            self.assertEqual((s, d["api_key"]), (200, True))
+            self.assertNotIn(key, json.dumps(d))
+            f = self.hub.data.hub / "anthropic" / "bob.json"
+            self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+            s, d, _ = self.req("GET", base + "/readiness", cookie=self.bob)
+            self.assertEqual(d["research"]["backend"], "api_key")
+            self.assertNotIn(key, json.dumps(d))
+            s, d, _ = self.req("GET", "/api/hub/claude", cookie=self.alice)       # the owner: Claude Code on the hub
+            self.assertEqual((d["owner"], d["claude_code"], d["api_key"]), (True, True, False))
+            s, d, _ = self.req("DELETE", "/api/hub/claude", cookie=self.bob)
+            self.assertEqual(d["api_key"], False)
+            self.assertFalse(f.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
