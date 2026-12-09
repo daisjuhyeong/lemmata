@@ -34,3 +34,10 @@ that signs other people in with Claude.ai or routes their requests through someo
 - The hub needs `claude` installed and signed in on the Mac mini (`claude_bin` in config if it is not on the launchd PATH),
   and the `anthropic` package only for API keys (`pip install 'anthropic>=1.1'`; optional extra `api`).
 - Only venue research uses this now. Other agent proposals (survey map, key numbers) can use the same runner later.
+
+## Extended 2026-12-09 (S42; founder chose "All six, in the order listed")
+The same two ways now run six more proposal steps: survey claims and taxonomy, baseline cards, key numbers, project map,
+next experiment and LaTeX. Claude works through Lemmata's own MCP tools for that one project only: every read tool plus
+the one proposal tool of the step (Claude Code reaches them over a one-time token on the server's own address; an API
+key run calls them in process). A run gets either the project's files (Read, Grep, Glob) or the web (baselines), never
+both. Nothing edits code or runs experiments, and every proposal waits for the researcher's confirm as before.

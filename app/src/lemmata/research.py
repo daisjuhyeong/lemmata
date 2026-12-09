@@ -10,6 +10,7 @@ waits for the researcher to confirm it."""
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -242,5 +243,296 @@ def start(app, backend):
                 eng.hub.write_json(JOB_STORE, dict(j, state="failed", finished=now_iso(), error=scrub(msg, getattr(backend, "key", None))[:400]))
 
     th = threading.Thread(target=work, name="lemmata-research", daemon=True)
+    th.start()
+    return j, th
+
+
+# ================================================================== S42: the other proposal steps (ADR-015, extended)
+# Claude works through Lemmata's own MCP tools for THIS project only: every read tool, plus the one proposal tool of the
+# task. Proposals still go through the engine's rules and wait for the researcher to confirm, as when pasted by hand.
+READ_TOOLS = ("explain", "findings", "node", "search", "claims", "timeline", "experiments", "setup", "todo", "trail", "sessions", "runs",
+              "tasks", "notation", "project_brief", "project_map", "study", "key_numbers", "survey_brief", "venue_brief", "baselines",
+              "latex", "hypotheses", "confound_brief", "experiment_brief")
+AUTONOMY = ("\n\nYou run inside Lemmata with no person watching: do not ask questions, and do not edit or run anything. Use the "
+            "project name \"this\" in every Lemmata tool call. When you are done, answer with two or three sentences: what you "
+            "proposed, and what the researcher should check before confirming it.")
+
+
+def _p_survey(a):
+    return ("Call survey_brief with page=1 and read every page until next_page is empty. Then, following the guide in survey_brief, "
+            "re-organise the survey: its thesis, its research questions with their answers, its key claims (each with short exact quotes, "
+            "the cite keys behind it and the taxonomy categories it is about) and its taxonomy (axes, categories with definitions, and the "
+            "models in each). Submit it with propose_survey_map. If the checker drops anything, fix it and propose again.")
+
+
+def _p_baselines(a):
+    one = a.get("name")
+    return ("Call baselines with brief=true, then fill in %s. Read the paper that introduced each baseline and its repository yourself, on "
+            "the web. Give the paper's title, authors, year, venue, link and PDF link; the code link; the idea in one or two sentences of "
+            "your own; where it falls short; and the numbers the paper reports on this project's datasets, with the table they are printed "
+            "in. Leave out what you cannot find. Then call propose_baselines." % ("the card of " + one if one else "every baseline that is missing something"))
+
+
+def _p_numbers(a):
+    return ("Call key_numbers with brief=true, read the report and the result files, then propose_numbers. For a number the report quotes "
+            "that no committed file stores, say so with \"gap\". Fix whatever the checker drops and propose again.")
+
+
+def _p_map(a):
+    return ("Call project_brief (every part), read the paper and code files it names, then propose_map. If this work extends the linked "
+            "paper, set base (the original method) and goal (the new target). Fix whatever the checker drops and propose again.")
+
+
+def _p_plan(a):
+    return ("Plan the next experiment for the %s \"%s\": call experiment_brief with that target, open the scripts and settings it names, "
+            "then call propose_experiments with up to three options, each as a structured spec in the format experiment_brief gives. "
+            "Plan only." % (a.get("what") or "claim", a["target"]))
+
+
+def _p_latex(a):
+    rq = a.get("request")
+    return (("Call Lemmata's latex tool with request=%s, write it from that brief only, and hand it in with submit_latex." % rq) if rq else
+            "Call Lemmata's latex tool for the open requests, write each one from its brief only, and hand each in with submit_latex.") + \
+        " Copy every number exactly."
+
+
+TASKS = {      # id -> (what the page calls it, proposal tool, needs the web, prompt, required argument)
+    "survey_map": ("Survey claims and taxonomy", "propose_survey_map", False, _p_survey, None),
+    "baselines": ("Baseline cards", "propose_baselines", True, _p_baselines, None),
+    "numbers": ("Key numbers", "propose_numbers", False, _p_numbers, None),
+    "map": ("Project map", "propose_map", False, _p_map, None),
+    "plan": ("Next experiment", "propose_experiments", False, _p_plan, "target"),
+    "latex": ("LaTeX", "submit_latex", False, _p_latex, None),
+}
+
+
+def task_prompt(task, arg):
+    return TASKS[task][3](arg) + AUTONOMY
+
+
+class _Locked:
+    """Engine proxy: every call runs under the project's lock, as the HTTP routes do."""
+
+    def __init__(self, app):
+        self._app = app
+
+    def __getattr__(self, name):
+        attr = getattr(self._app.engine, name)
+        if not callable(attr):
+            return attr
+
+        def call(*a, **kw):
+            with self._app.lock:
+                return attr(*a, **kw)
+        return call
+
+
+class JobCtx:
+    """The MCP context of one run: one project, a fixed set of tools, and a count of proposals made."""
+
+    def __init__(self, app, task, pid=None):
+        self.app, self.task, self.pid = app, task, pid
+        self.allowed = set(READ_TOOLS) | {TASKS[task][1]}
+        self.write_lock = threading.RLock()
+        self.device, self.user = "Claude", None
+        self.wrote = 0
+
+    def list_projects(self):
+        with self.app.lock:
+            return [{"id": "this", "name": self.app.engine.project()["name"]}]
+
+    def resolve(self, project):
+        return "this", _Locked(self.app)
+
+    def sync(self, pid):
+        raise ResearchError("not available here")
+
+    def call(self, name, args):
+        """One tool call -> (text, is_error). Only the allowed tools; a proposal that went through is counted."""
+        from . import mcp
+        if name not in self.allowed:
+            return "Tool %s is not available in this run." % name, True
+        args = dict(args or {}, project="this")
+        res = mcp._call_tool(self, name, args)
+        text = "\n".join(c.get("text", "") for c in res.get("content", []))
+        if not res.get("isError") and name == TASKS[self.task][1]:
+            self.wrote += 1
+        return text, bool(res.get("isError"))
+
+
+TOKENS = {}      # one-time bearer token of a running Claude Code job -> its JobCtx (the MCP endpoint below)
+
+
+def mcp_endpoint(raw, token, pid=None):
+    """Lemmata's MCP for a running job: only that job's project and tools. -> (status, body) or None (unknown token)."""
+    from . import mcp
+    ctx = TOKENS.get(token or "")
+    if ctx is None or (pid is not None and ctx.pid != pid):
+        return None
+    try:
+        req = json.loads(raw)
+    except ValueError:
+        return mcp.handle(raw, ctx)
+    if isinstance(req, dict) and req.get("method") == "tools/call":
+        p = req.get("params") or {}
+        name = p.get("name")
+        if name not in ctx.allowed:
+            return 200, json.dumps({"jsonrpc": "2.0", "id": req.get("id"), "result": {"content": [{"type": "text", "text": "Tool %s is not available in this run." % name}], "isError": True}})
+        p["arguments"] = dict(p.get("arguments") or {}, project="this")
+        status, body = mcp.handle(req, ctx)
+        if body and name == TASKS[ctx.task][1] and '"isError":false' in body:
+            ctx.wrote += 1
+        return status, body
+    status, body = mcp.handle(req, ctx)
+    if isinstance(req, dict) and req.get("method") == "tools/list" and body:
+        d = json.loads(body)
+        d["result"]["tools"] = [t for t in d["result"]["tools"] if t["name"] in ctx.allowed]
+        body = json.dumps(d, ensure_ascii=False)
+    return status, body
+
+
+def _api_tools(ctx):
+    from . import mcp
+    out = []
+    for t in mcp._tool_list():
+        if t["name"] in ctx.allowed:
+            sch = json.loads(json.dumps(t["inputSchema"]))
+            sch.get("properties", {}).pop("project", None)
+            if "required" in sch:
+                sch["required"] = [r for r in sch["required"] if r != "project"]
+            out.append({"name": t["name"], "description": (t.get("description") or "")[:4000], "input_schema": sch})
+    return out
+
+
+def _agent_cc(self, text, ctx, mcp_url, token, web):
+    # files or the web, never both in one run: what a run reads from the project cannot be sent out to a web page
+    tools = ["WebSearch", "WebFetch"] if web else ["Read", "Grep", "Glob"]
+    allow = tools + ["mcp__lemmata__" + n for n in sorted(ctx.allowed)]
+    conf = json.dumps({"mcpServers": {"lemmata": {"type": "http", "url": mcp_url, "headers": {"Authorization": "Bearer " + token}}}})
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+    env["PATH"] = os.pathsep.join([os.path.dirname(self.path), "/opt/homebrew/bin", "/usr/local/bin", env.get("PATH") or "/usr/bin:/bin"])
+    cmd = [self.path, "-p", "--output-format", "json", "--tools", ",".join(tools), "--allowedTools", ",".join(allow),
+           "--permission-mode", "dontAsk", "--mcp-config", conf, "--strict-mcp-config", "--setting-sources", "user",
+           "--no-session-persistence", "--model", MODEL]
+    root = str(getattr(ctx.app.engine, "root", "") or tempfile.gettempdir())
+    try:
+        r = self.runner(cmd, input=text, capture_output=True, text=True, timeout=TIMEOUT, cwd=root, env=env)
+    except subprocess.TimeoutExpired:
+        raise ResearchError("Claude Code did not finish within %d minutes." % (TIMEOUT // 60))
+    except OSError as e:
+        raise ResearchError("Claude Code could not start: %s" % e)
+    try:
+        out = json.loads(r.stdout or "")
+    except ValueError:
+        out = None
+    if not isinstance(out, dict):
+        tail = scrub((r.stderr or r.stdout or "").strip()[-300:], token)
+        raise ResearchError("Claude Code gave no answer%s" % (": " + tail if tail else ". Is it signed in? Run `claude` once on this machine."))
+    if out.get("is_error") or out.get("subtype") not in (None, "success"):
+        raise ResearchError("Claude Code stopped: %s" % scrub(str(out.get("result") or out.get("subtype") or "error"), token)[:300])
+    return out.get("result") or "", {"cost_usd": out.get("total_cost_usd"), "turns": out.get("num_turns")}
+
+
+def _agent_api(self, text, ctx, web):
+    client = self._client()
+    tools = _api_tools(ctx) + ([{"type": "web_search_20260318", "name": "web_search", "max_uses": 20},
+                                {"type": "web_fetch_20260318", "name": "web_fetch", "max_uses": 20}] if web else [])
+    messages = [{"role": "user", "content": text}]
+    usage = {"input_tokens": 0, "output_tokens": 0}
+    msg = None
+    try:
+        for _ in range(AGENT_TURNS):
+            with client.beta.messages.stream(model=MODEL, max_tokens=32000, messages=messages, tools=tools, output_config={"effort": "high"},
+                                             fallbacks="default", betas=["server-side-fallback-2026-07-01"]) as stream:
+                msg = stream.get_final_message()
+            u = getattr(msg, "usage", None)
+            for k in usage:
+                usage[k] += int(getattr(u, k, 0) or 0)
+            if msg.stop_reason == "refusal":
+                raise ResearchError("Claude declined this request.")
+            if msg.stop_reason == "pause_turn":
+                messages.append({"role": "assistant", "content": msg.content})
+                continue
+            calls = [b for b in msg.content if getattr(b, "type", "") == "tool_use"]
+            if not calls:
+                break
+            if msg.stop_reason == "max_tokens":
+                raise ResearchError("Claude's answer was cut off; try again.")
+            messages.append({"role": "assistant", "content": msg.content})
+            results = []
+            for b in calls:
+                if not isinstance(b.input, dict):
+                    out, err = "The tool input was not a JSON object; send it again.", True
+                else:
+                    out, err = ctx.call(b.name, b.input)
+                results.append({"type": "tool_result", "tool_use_id": b.id, "content": out[:60000], "is_error": err})
+            messages.append({"role": "user", "content": results})
+        else:
+            raise ResearchError("Claude did not finish in %d turns." % AGENT_TURNS)
+    except ResearchError:
+        raise
+    except Exception as e:
+        raise ResearchError("The Claude API refused or failed: %s" % scrub(str(e), self.key)[:300])
+    return "".join(getattr(b, "text", "") for b in msg.content if getattr(b, "type", "") == "text"), usage
+
+
+AGENT_TURNS = 40
+ClaudeCode.agent = _agent_cc
+ApiKey.agent = _agent_api
+
+
+def task_job(eng, task):
+    j = eng.hub.read_json("agent_job_%s.json" % task, None)
+    return j if isinstance(j, dict) else None
+
+
+def jobs(eng):
+    return {t: task_job(eng, t) for t in TASKS}
+
+
+def start_task(app, backend, task, arg, mcp_url=None, pid=None):
+    """Begin one proposal step in the background. -> (job, thread)."""
+    if task not in TASKS:
+        raise ResearchError("unknown task; one of %s" % ", ".join(TASKS))
+    title, tool, web, _p, need = TASKS[task]
+    arg = {k: " ".join(v.split())[:200] for k, v in (arg or {}).items() if k in ("name", "target", "what", "request") and isinstance(v, str) and v.strip()}
+    if need and not arg.get(need):
+        raise ResearchError("%s needs a %s." % (title, need))
+    eng, store = app.engine, "agent_job_%s.json" % task
+    with app.lock:
+        j = task_job(eng, task)
+        if j and j.get("state") == "running" and time.time() - (j.get("t") or 0) < TIMEOUT + 120:
+            raise ResearchError("Claude is already working on this.")
+        j = {"state": "running", "task": task, "title": title, "arg": arg, "backend": backend.name, "label": backend.label,
+             "started": now_iso(), "t": time.time()}
+        eng.hub.write_json(store, j)
+    ctx = JobCtx(app, task, pid)
+    text = task_prompt(task, arg)
+    token = secrets.token_urlsafe(32)
+    if backend.name == "claude_code":
+        if not mcp_url:
+            raise ResearchError("no address for Lemmata's tools")
+        TOKENS[token] = ctx
+
+    def work():
+        try:
+            if backend.name == "claude_code":
+                summary, usage = backend.agent(text, ctx, mcp_url, token, web)
+            else:
+                summary, usage = backend.agent(text, ctx, web)
+            end = dict(j, finished=now_iso(), usage=usage, summary=scrub(summary or "", token, getattr(backend, "key", None))[:1200])
+            if ctx.wrote:
+                end["state"] = "done"
+            else:
+                end.update(state="failed", error="Claude finished without proposing anything. " + end["summary"][:300])
+        except Exception as e:
+            msg = str(e) if isinstance(e, ResearchError) else "%s: %s" % (type(e).__name__, e)
+            end = dict(j, state="failed", finished=now_iso(), error=scrub(msg, token, getattr(backend, "key", None))[:400])
+        finally:
+            TOKENS.pop(token, None)
+        with app.lock:
+            eng.hub.write_json(store, end)
+
+    th = threading.Thread(target=work, name="lemmata-agent-" + task, daemon=True)
     th.start()
     return j, th

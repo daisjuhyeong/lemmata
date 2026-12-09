@@ -239,6 +239,7 @@ class HubHandler(Handler):
 
     def _dispatch(self, method):
         self.app = None
+        self.pid = None
         self.triage_by = None
         self.viewer = None
         self.actor = None
@@ -271,6 +272,10 @@ class HubHandler(Handler):
                 return self._send(200, text.encode("utf-8"), "text/calendar; charset=utf-8", {"Cache-Control": "no-store"})
             if method == "GET" and not path.startswith(("/api/", "/p/", "/mcp")):
                 return self._hub_static(path)
+            mjob = PROJECT_RE.match(path)
+            if mjob and mjob.group(2) == "/api/agent/mcp" and method == "POST":     # S42: a running Claude Code job on this hub
+                self.pid, self.app = mjob.group(1), hub.mgr.app(mjob.group(1))
+                return self._agent_mcp()
             # --- everything else needs a session
             dev, via = self._session()
             if dev and self._via_public() and not dev.get("user"):
@@ -677,6 +682,7 @@ class HubHandler(Handler):
             self.end_headers()
             return
         self.app = self.hub.mgr.app(pid)  # NotFound -> 404
+        self.pid = pid
         if method not in ("GET", "POST"):
             raise ApiError(405, "method_not_allowed", "method not allowed")
         if rest.startswith("/api/"):

@@ -142,3 +142,105 @@ class Job(_tx.EngineTaxonomy):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Tasks(_tx.EngineTaxonomy):
+    """S42: the proposal steps run by Claude through Lemmata's own tools, for this project only."""
+
+    def _server(self):
+        from lemmata.server import bind
+        e = Engine(self.root)
+        e.scan()
+        srv = bind(e, port=19100)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return e, srv
+
+    def _post(self, srv, path, body, headers=None):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=30)
+        h = {"Content-Type": "application/json", "Host": "127.0.0.1:%d" % srv.server_address[1]}
+        h.update(headers or {})
+        c.request("POST", path, body=json.dumps(body), headers=h)
+        r = c.getresponse()
+        out = r.status, json.loads(r.read() or b"null")
+        c.close()
+        return out
+
+    def test_claude_code_uses_lemmata_tools_over_http(self):
+        e, srv = self._server()
+        seen = {}
+
+        def fake_claude(cmd, **kw):        # what Claude Code does: list the tools, read the brief, propose
+            conf = json.loads(cmd[cmd.index("--mcp-config") + 1])["mcpServers"]["lemmata"]
+            seen.update(cmd=cmd, cwd=kw["cwd"])
+            url = conf["url"].replace("http://127.0.0.1:%d" % srv.server_address[1], "")
+            call = lambda m, p: self._post(srv, url, {"jsonrpc": "2.0", "id": 1, "method": m, "params": p}, conf["headers"])
+            st, tl = call("tools/list", {})
+            seen["tools"] = {t["name"] for t in tl["result"]["tools"]}
+            seen["blocked"] = call("tools/call", {"name": "set_triage", "arguments": {"node": "x", "state": "ok"}})[1]["result"]["isError"]
+            seen["brief"] = call("tools/call", {"name": "survey_brief", "arguments": {"page": 1}})[1]["result"]["isError"]
+            r = call("tools/call", {"name": "propose_survey_map", "arguments": {"map": json.loads(json.dumps(_tx.MAP))}})[1]
+            seen["proposed"] = r["result"]["isError"]
+            return NS(returncode=0, stdout=json.dumps({"subtype": "success", "is_error": False, "result": "Proposed the map."}), stderr="")
+        cc = research.ClaudeCode("/x/claude", runner=fake_claude)
+        app = srv.app
+        _j, th = research.start_task(app, cc, "survey_map", {}, "http://127.0.0.1:%d/api/agent/mcp" % srv.server_address[1])
+        th.join(20)
+        j = research.task_job(e, "survey_map")
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual((seen["blocked"], seen["brief"], seen["proposed"]), (True, False, False))
+        self.assertIn("propose_survey_map", seen["tools"])
+        self.assertNotIn("set_triage", seen["tools"])
+        self.assertNotIn("propose_map", seen["tools"])
+        self.assertIn("Read,Grep,Glob", seen["cmd"])                      # files, and no web in the same run
+        self.assertNotIn("WebFetch", " ".join(seen["cmd"]))
+        self.assertEqual(seen["cwd"], str(self.root))
+        self.assertIsNotNone(e.survey_map()["proposed"])                   # waits for the researcher to confirm
+        self.assertEqual(research.TOKENS, {})                              # the token ended with the run
+        st, d = self._post(srv, "/api/agent/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, {"Authorization": "Bearer nope"})
+        self.assertEqual(st, 401)
+
+    def test_api_key_and_failures(self):
+        e = Engine(self.root)
+        e.scan()
+        app = NS(engine=e, lock=threading.Lock())
+        replies = []
+
+        class Stream:
+            def __init__(self, **kw):
+                self.kw = kw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def get_final_message(self):
+                return replies.pop(0)
+        sent = []
+        client = NS(beta=NS(messages=NS(stream=lambda **kw: (sent.append(kw), Stream(**kw))[1])))
+        use = NS(input_tokens=1, output_tokens=1)
+        replies[:] = [NS(stop_reason="tool_use", usage=use, content=[NS(type="tool_use", id="t1", name="propose_survey_map", input={"map": json.loads(json.dumps(_tx.MAP))})]),
+                      NS(stop_reason="end_turn", usage=use, content=[NS(type="text", text="Done.")])]
+        _j, th = research.start_task(app, research.ApiKey("sk-ant-k", client=client), "survey_map", {})
+        th.join(20)
+        self.assertEqual(research.task_job(e, "survey_map")["state"], "done")
+        names = {t["name"] for t in sent[0]["tools"]}
+        self.assertIn("propose_survey_map", names)
+        self.assertNotIn("web_search", names)
+        self.assertNotIn("project", json.dumps(next(t for t in sent[0]["tools"] if t["name"] == "survey_brief")["input_schema"]))
+        self.assertEqual(sent[1]["messages"][-1]["content"][0]["is_error"], False)
+        replies[:] = [NS(stop_reason="end_turn", usage=use, content=[NS(type="text", text="I could not.")])]
+        _j, th = research.start_task(app, research.ApiKey("sk-ant-k", client=client), "baselines", {})
+        th.join(20)
+        j = research.task_job(e, "baselines")
+        self.assertEqual(j["state"], "failed")                             # nothing proposed: said so
+        self.assertIn("without proposing", j["error"])
+        self.assertIn("web_search", {t["name"] for t in sent[-1]["tools"]})
+        with self.assertRaises(research.ResearchError):
+            research.start_task(app, research.ApiKey("k", client=client), "plan", {})      # needs a target
+        with self.assertRaises(research.ResearchError):
+            research.start_task(app, research.ApiKey("k", client=client), "nope", {})
