@@ -1,7 +1,7 @@
 ---
 type: handoff
 owner_agent: lead
-status: built on s41-run-claude, PR into next
+status: merged into next (b0ee21e, founder chose "Merge PR 4 into next", 2026-12-09)
 sources:
   - "../../decisions/ADR-015-claude-runs-on-the-hub.md"
 last_reviewed: 2026-12-09
