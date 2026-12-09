@@ -2876,18 +2876,47 @@ function crItem(it) {
     it.rows && it.rows.length ? h('div', { class: 'cr-rows' }, it.rows.map(crRow)) : null, kids);
 }
 function vnTitle(p) { return p ? p.venue + (p.track ? ' (' + p.track + ')' : '') : null; }
+let VN_POLL = null;
+function vnPoll() {   // while Claude researches, look again every 5 seconds; stop once the page is left or the run ends
+  clearTimeout(VN_POLL);
+  const j = RX.venue && RX.venue.research && RX.venue.research.job;
+  if (!j || j.state !== 'running') return;
+  VN_POLL = setTimeout(async () => { if (S.tabs[S.active] && S.tabs[S.active].k !== 'ready') return; await vnRefresh(); vnPoll(); }, 5000);
+}
+async function vnResearch(btn) {
+  btn.disabled = true; btn.textContent = 'Starting…';
+  const r = await rxPost('/api/readiness/research', {}, null);
+  if (r) { RX.venue = r; renderPage(true); vnPoll(); } else { btn.disabled = false; btn.textContent = 'Research with Claude'; }
+}
+function vnJob(D) {
+  const j = D.research && D.research.job;
+  if (!j) return null;
+  const who = j.label || 'Claude', what = j.venue + (j.track ? ' (' + j.track + ')' : '');
+  if (j.state === 'running') { vnPoll(); return h('div', { class: 'flag vn-job' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), ' ', h('b', null, who + ' is researching ' + what + '.'), ' Started ' + (j.started || '').slice(11, 16) + ' UTC. It reads the venue’s own pages; this takes a few minutes. You can leave this page.'); }
+  if (j.state === 'failed') return h('div', { class: 'flag rx-warn' }, h('b', null, 'The research for ' + what + ' did not finish. '), j.error || '', ' Try again, or copy the prompt instead.');
+  return null;
+}
 function vnPicker(D) {
   if (READONLY) return null;
-  const name = S.project ? S.project.name : 'this project', a = D.asked || {};
+  const name = S.project ? S.project.name : 'this project', a = D.asked || {}, R = D.research || {};
+  const running = R.job && R.job.state === 'running';
   const vIn = h('input', { class: 'rx-map-in', placeholder: 'Venue, e.g. KDD 2026, NeurIPS 2026', value: a.venue || '', 'aria-label': 'Venue' });
   const tIn = h('input', { class: 'rx-map-in', placeholder: 'Track, e.g. Research, Datasets and Benchmarks', value: a.track || '', 'aria-label': 'Track' });
-  const go = async () => {
-    if (!vIn.value.trim()) { toast('Name the venue first.'); return; }
-    await vnAct({ action: 'ask', venue: vIn.value, track: tIn.value }, null);
-    copyText(VN_PROMPT(name, vIn.value.trim(), tIn.value.trim()));
+  const named = async () => {
+    if (!vIn.value.trim()) { toast('Name the venue first.'); return false; }
+    const r = await rxPost('/api/readiness', { action: 'ask', venue: vIn.value, track: tIn.value }, null);
+    if (r) RX.venue = Object.assign(r, { research: R });
+    return !!r;
   };
-  return h('div', { class: 'vn-pick' }, h('div', { class: 'small' }, h('b', null, 'Target another venue. '), h('span', { class: 'muted' }, 'Name it and its track, then paste the prompt into Claude Code. Your agent reads the venue’s own pages and proposes the steps; Lemmata checks every item has a source and a check it can run; you confirm. No AI runs on the hub.')),
-    h('div', { class: 'vn-row' }, vIn, tIn, h('button', { class: 'btn sm primary', onclick: go }, 'Copy prompt for Claude Code')),
+  const copy = async () => { if (await named()) copyText(VN_PROMPT(name, vIn.value.trim(), tIn.value.trim())); };
+  const run = async ev => { const b = ev.target; if (await named()) vnResearch(b); };
+  const lead = R.backend ? 'Name it and its track. Claude reads the venue’s own pages and proposes the steps, through ' + R.label + '. Lemmata checks every item has a source and a check it can run; you confirm.'
+    : 'Name it and its track, then paste the prompt into Claude Code. Your agent reads the venue’s own pages and proposes the steps; Lemmata checks every item has a source and a check it can run; you confirm.';
+  return h('div', { class: 'vn-pick' }, h('div', { class: 'small' }, h('b', null, 'Target another venue. '), h('span', { class: 'muted' }, lead)),
+    h('div', { class: 'vn-row' }, vIn, tIn,
+      R.backend ? h('button', { class: 'btn sm primary', disabled: running, onclick: run }, running ? 'Researching…' : 'Research with Claude') : null,
+      h('button', { class: R.backend ? 'linkbtn small' : 'btn sm primary', onclick: copy }, R.backend ? 'or copy the prompt' : 'Copy prompt for Claude Code')),
+    !R.backend && R.why ? h('div', { class: 'muted small' }, R.why) : null,
     h('div', { class: 'muted small' }, 'Ready-made: ', D.presets.map(p => h('button', { class: 'linkbtn small', onclick: () => vnAct({ action: 'preset', preset: p.id }, 'Now targeting ' + p.venue + '.') }, p.venue + ' (' + p.track + ')')),
       D.state === 'confirmed' ? [' · ', h('button', { class: 'linkbtn small', onclick: () => vnAct({ action: 'forget' }, 'Forgotten.') }, 'Forget this venue')] : null));
 }
@@ -2915,7 +2944,7 @@ function pageReady() {
       dropped.map(r => h('div', { class: 'rx-warn' }, '✕ ' + r.where + ': ' + r.why)), notes.map(r => h('div', { class: 'muted small' }, '! ' + r.where + ': ' + r.why))));
     root.append(h('details', { class: 'details', open: true }, h('summary', null, 'The proposed steps'), vnSteps(D.proposed.steps, false)));
   }
-  root.append(vnPicker(D));
+  root.append(vnJob(D), vnPicker(D));
   if (R) R.steps.forEach((s, i) => root.append(rxSection((i + 1) + '. ' + s.title, s.done + '/' + s.total, null, s.items.map(crItem))));
   if (D.profile && D.profile.sources && D.profile.sources.length) root.append(h('details', { class: 'details' }, h('summary', null, 'Where these come from'),
     D.profile.sources.map(x => h('div', { class: 'small' }, h('a', { href: x.url, target: '_blank', rel: 'noopener' }, x.title), x.says ? [': ', h('span', { class: 'muted' }, x.says)] : null)),

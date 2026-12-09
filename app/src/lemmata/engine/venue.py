@@ -60,8 +60,8 @@ LEMMATA = {
 }
 
 GUIDE = """You are proposing a venue profile for Lemmata: what the target venue and track require and value, as a roadmap the
-researcher follows to a ready submission. The hub runs no AI; you do the research, rules check what you propose, the
-researcher confirms.
+researcher follows to a ready submission. You do the research, Lemmata's rules check what you propose, the researcher
+confirms.
 
 1. Read the venue's own pages for THIS year's call and THIS track: call for papers, author / submission guidelines,
    formatting instructions and style files, reviewer guidelines or review form, paper checklist, ethics and code / data
