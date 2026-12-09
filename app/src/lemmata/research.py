@@ -76,7 +76,7 @@ def extract(text):
 # ------------------------------------------------------------------ the two ways to run Claude
 def find_claude(configured=None):
     """Path of the `claude` program, or None."""
-    for p in ([configured] if configured else []) + [shutil.which("claude")] + [str(Path(x).expanduser()) for x in CLAUDE_PLACES]:
+    for p in ([configured] if configured else []) + [os.environ.get("LEMMATA_CLAUDE_BIN"), shutil.which("claude")] + [str(Path(x).expanduser()) for x in CLAUDE_PLACES]:
         if p and os.path.isfile(p) and os.access(p, os.X_OK):
             return p
     return None
@@ -91,6 +91,8 @@ class ClaudeCode:
 
     def run(self, text):
         env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}   # the plan's own sign-in
+        # an app opened from Finder or launchd has a bare PATH; an npm-installed claude needs node beside it
+        env["PATH"] = os.pathsep.join([os.path.dirname(self.path), "/opt/homebrew/bin", "/usr/local/bin", env.get("PATH") or "/usr/bin:/bin"])
         cmd = [self.path, "-p", "--output-format", "json", "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch",
                "--permission-mode", "dontAsk", "--strict-mcp-config", "--no-session-persistence", "--model", MODEL]
         with tempfile.TemporaryDirectory(prefix="lemmata-research-") as cwd:      # no repository, no CLAUDE.md, nothing to edit
