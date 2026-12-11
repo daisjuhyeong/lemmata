@@ -163,7 +163,7 @@ class EngineReviews(unittest.TestCase):
         self.assertTrue(any(i["id"].startswith("n:synonym:") for i in nt), nt)        # alpha and tau, both the threshold
         self.assertEqual(items["contradiction"]["state"], "unread")                   # Claude has not read it yet
         flow = items["flow"]["issues"]
-        self.assertTrue(any(i["id"] == "f:before:w" for i in flow), flow)             # used in Eq. 1, said what it is three lines later
+        self.assertFalse(any(i["id"] == "f:before:w" for i in flow), flow)            # said three lines after Eq. 1 ("where ..."): normal
         self.assertFalse(any(i["id"].startswith("f:promise") for i in flow), flow)     # S49-02: dropped, it fired on every paper the support finder misses
         # Claude's read: a contradiction needs two places that are in the paper
         notes = e.propose_soundness([
@@ -252,8 +252,8 @@ class SoundRules(unittest.TestCase):
         self.assertNotIn("n:macro:mathcal", ids)       # KaTeX knows it
 
     def test_symbols_never_defined(self):
-        never = next(i for i in self.items["notation"]["issues"] if i["id"].startswith("n:never:"))
-        self.assertIn("mathcal{A}", never["text"])
+        never = [i["id"] for i in self.items["notation"]["issues"] if i["id"].startswith("n:never:")]
+        self.assertIn("n:never:\\mathcal{A}", never)      # one issue per symbol: a "Not a problem" mark stays put
 
     def test_counts_that_disagree(self):
         c = next(i for i in self.items["contradiction"]["issues"] if i["id"].startswith("k:count:metrics"))
@@ -299,6 +299,9 @@ We threshold $\iota$ at 0.3 for every metric.
 Line one.
 Line two.
 Line three.
+Line four.
+Line five.
+Line six.
 Here $\FA$ is the correlation between ranks, and $\B$ is the alarm time of each range.
 Let $\iota$ be the inversion index of the ranking.
 The value $\rho$ is negative rather than because their scores move; $\rho$ is the alarm coupling.

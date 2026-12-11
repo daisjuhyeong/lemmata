@@ -443,7 +443,7 @@ def sound_rules(P, notation, findings, claims_doc, numbers=None, defined=None):
             continue
         m0 = s["meanings"][0]
         a, b = order.get((s["first"]["path"], s["first"]["line"])), order.get((m0["loc"]["path"], m0["loc"]["line"]))
-        if a is not None and b is not None and a >= front and b - a >= 3 and not m0.get("in_appendix") and not _named_here(P, a, s["key"]):
+        if a is not None and b is not None and a >= front and b - a > 6 and not m0.get("in_appendix") and not _named_here(P, a, s["key"]):
             out["flow"].append({"id": "f:before:%s" % s["key"], "kind": "flow",
                                 "text": "$%s$ is used before the paper says what it is (“%s”, %d lines later)." % (s["key"], m0["text"], b - a),
                                 "where": [dict(s["first"], quote=s["key"]), dict(m0["loc"], quote=m0["text"])], "source": "rules"})
@@ -452,12 +452,11 @@ def sound_rules(P, notation, findings, claims_doc, numbers=None, defined=None):
     never = [s for s in (notation or {}).get("symbols", []) if not s.get("meaning") and not s.get("ignored") and not s.get("appendix_only")
              and s.get("uses", 0) >= 2 and s["key"] not in INDEX_SYMBOLS and s.get("first") and s["key"] not in (defined or ())
              and not _named_here(P, order.get((s["first"]["path"], s["first"]["line"])), s["key"])]
-    if never:
-        never.sort(key=lambda s: -s["uses"])
-        out["notation"].append({"id": "n:never:" + "+".join(sorted(s["key"] for s in never))[:180], "kind": "notation",
-                                "text": "%d symbol%s used but never said what %s: %s." % (len(never), " is" if len(never) == 1 else "s are", "it is" if len(never) == 1 else "they are",
-                                                                                          ", ".join("$%s$" % s["key"] for s in never[:12]) + (" and %d more" % (len(never) - 12) if len(never) > 12 else "")),
-                                "where": [dict(s["first"], quote=s["key"]) for s in never[:4]], "source": "rules"})
+    never.sort(key=lambda s: -s["uses"])
+    for s in never[:10]:        # one issue per symbol, so "Not a problem" on one stays when the others change
+        out["notation"].append({"id": "n:never:%s" % s["key"], "kind": "notation",
+                                "text": "$%s$ is used %d times but the paper never says what it is." % (s["key"], s["uses"]),
+                                "where": [dict(s["first"], quote=s["key"])], "source": "rules"})
     out["notation"] += undefined_macros(P, defined or {})
     out["contradiction"] += count_mismatches(P)
     out["unfinished"] = unfinished(P)
