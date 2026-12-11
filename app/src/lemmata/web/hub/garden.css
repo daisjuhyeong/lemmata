@@ -225,3 +225,8 @@ main#g-root { max-width: 1480px; margin: 0 auto; padding: 28px 24px 64px; }
 .g-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 70; background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 12px; font-size: 13.5px; box-shadow: var(--g-shadow-lg); }
 @media (prefers-reduced-motion: reduce) { .g-drawer, .g-pop, .g-palette { animation: none; } }
 @media (max-width: 600px) { .g-legend { display: none; } .g-hint { display: none; } }
+
+/* the target venue's items under their one garden item (Ready to submit? supports the garden's checklist) */
+.d-venue { margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--border); }
+.d-venue .d-sub { margin-top: 6px; }
+.d-venue .d-sub .d-item { font-size: .95em; }

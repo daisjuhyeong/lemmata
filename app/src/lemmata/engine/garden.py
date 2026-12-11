@@ -294,6 +294,33 @@ def check(chk, ctx):
     raise ValueError(name)
 
 
+# Founder (2026-12-11): "체크리스트가 정원으로 했으면 좋겠어. ready to submit이 support해줄 수 있게." The garden's checklist is the
+# one checklist. The venue roadmap of Ready to submit? (S40) is listed inside it, item by item, under "The target venue's
+# requirements met"; it still counts as that one item (the share of venue items done), so a long venue profile does not
+# outweigh the rest of the writing axis. A venue item that repeats a garden item is shown as the same, not counted twice.
+VENUE_SAME = {"lemmata:refs": "w_refs", "lemmata:labels": "w_consistent", "lemmata:list": "x_models_list", "lemmata:trends": "x_coverage",
+              "lemmata:open": "w_conclusion", "lemmata:related": "w_related", "lemmata:taxonomy": "w_taxonomy"}
+VENUE_MARK = {"fixed": "yes", "leave": "na"}      # Ready to submit? keeps its own marks; the garden shows them in its words
+
+
+def venue_items(ctx):
+    """-> (venue name, [items]) from the roadmap of Ready to submit?, each marked through Ready's own store ("v:" + key)."""
+    v = ctx.get("venue") or {}
+    rm = v.get("roadmap")
+    if not rm:
+        return None, []
+    prof = v.get("profile") or {}
+    name = " \u00b7 ".join(x for x in (prof.get("venue"), prof.get("track")) if x) or "Your venue"
+    out = []
+    for s in rm.get("steps") or []:
+        for it in s.get("items") or []:
+            st = it.get("state") or "open"
+            out.append({"id": "v:" + it["key"], "label": it.get("label") or it.get("id"), "step": s.get("title"), "state": st if st in ("done", "open", "you", "na") else "open",
+                        "why": it.get("why") or "", "source": it.get("source"), "where": it.get("where"), "by": "you" if it.get("mark") else ("lemmata" if st != "you" else None),
+                        "mark": VENUE_MARK.get(it.get("mark")), "same_as": VENUE_SAME.get(it.get("check"))})
+    return name, out
+
+
 def evaluate(ctx, marks):
     """-> {axis: {score, done, total, items}}. A mark wins over the rule: yes counts as done (by you), na leaves it out."""
     kind = ctx["kind"] if ctx["kind"] in KINDS else "method"
@@ -312,8 +339,11 @@ def evaluate(ctx, marks):
             why = mk.get("note") or why
         elif mk and mk["state"] == "na":
             st, by = "na", "you"
-        axes[axis]["items"].append({"id": iid, "label": label, "basis": basis, "source": src, "state": st, "why": why, "where": where,
-                                     "value": round(val, 3), "by": by, "mark": mk["state"] if mk else None, "aspect": ASPECT.get(iid)})
+        row = {"id": iid, "label": label, "basis": basis, "source": src, "state": st, "why": why, "where": where,
+               "value": round(val, 3), "by": by, "mark": mk["state"] if mk else None, "aspect": ASPECT.get(iid)}
+        if chk[0] == "venue":
+            row["venue"], row["children"] = venue_items(ctx)
+        axes[axis]["items"].append(row)
     for a, d in axes.items():
         its = [i for i in d["items"] if i["state"] != "na"]
         d["total"] = len(its)
