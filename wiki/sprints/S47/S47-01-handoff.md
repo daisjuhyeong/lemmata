@@ -1,0 +1,40 @@
+---
+type: handoff
+owner_agent: lead
+status: built on s47-project-shell (on top of s43-garden), PR into s43-garden
+sources:
+  - "founder in the project thread, 2026-12-11: the project pages do not align with the garden home; redesign them from scratch; keep my plant/pot on the right; show on each page where in the plant I am (for fun)"
+  - "founder, 2026-12-11: '바로 수정을 하도록 해' (build it now, no wait on the plan)"
+  - "plan: https://claude.ai/artifact/9eUq49PiMVJTaL4m4fS6Dh"
+last_reviewed: 2026-12-11
+---
+# S47-01: the greenhouse shell (project pages and project list in the garden's look)
+
+## What was built
+- `web/shell.css` (all rules under `#app.gh`, which the website and desktop set and the VS Code tab does not): the garden's
+  glass header with a breadcrumb (Garden / project, in the research colour) and a Search ⌘K pill; the sidebar and the page
+  as rounded cards with the garden's shadows; claim cards, buttons and titles in the garden's type.
+- `app.js` shell only: the sidebar is grouped by plant part, the garden's three axes: Roots (Graph, Baselines), Stem and
+  branches (Thesis, Setup, Key numbers, Growth), Leaves and flowers (Review, Checks, Notation, LaTeX, Changes), Garden shed
+  (Tasks, Ask, Trail, Search). Page keys, NAV and NAV_OF are unchanged. `SIDE` and `SPOTS` are the only lists to edit when
+  the feature review merges or drops pages. ⌘K / Ctrl K opens search on the website.
+- The pot (`web/hub/pot3d.js`, uses `growPlant` exported from `garden3d.js`): the research's own plant on the right, slowly
+  turning, drag to turn, click a branch to open its claim. Each page turns the camera to its part and marks it ("You are
+  here"); a claim selected on Thesis marks its own branch. The three axis bars light the current axis. Hide it to a small
+  button (remembered). Still when the computer asks for less motion; not drawn while off screen.
+- `GET /api/hub/garden/plant?id=` (`hub/plant.py`): one research's garden row (4 s fresh read, else the garden's last copy).
+- Project list (`hub/hub.js`, `hub/hubshell.css`): a grid of cards, each with a still picture of its plant (one WebGL
+  context for all), stage, three axis bars, status, and the references setting in the card's foot. Header links to Garden.
+- Widths: below 1360 px the columns narrow; below 1180 the pot steps aside (the sidebar still marks the part); below
+  1000 the band with tabs returns, as before.
+
+## Checks
+- Python: the three tests that failed after the change (export inlines `shell.css`; sidebar dot test moved to the new
+  renderLeft) pass; new `test_s47_shell.py` (4). Full run before the fixes: 356 ran, those 3 failed.
+- Browser (real hub + fake GitHub, four projects from the sample): 1600 light and dark, 1280, 420 px; no console errors.
+  [thesis branch](screenshots/thesis-branch.png), [roots](screenshots/roots.png), [dark](screenshots/setup-dark.png),
+  [projects](screenshots/projects.png), [narrow](screenshots/narrow.png).
+
+## Limits / next
+- Page contents are restyled, not redesigned one by one; that waits for the founder's decision on the feature review.
+- Local single-project mode (no hub) has no pot.

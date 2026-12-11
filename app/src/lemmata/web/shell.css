@@ -1,0 +1,143 @@
+/* S47: the greenhouse shell. The project pages in the same look as the research garden (hub/garden.css): a light glass
+   header, rounded cards with soft shadows, the plant's three parts in the sidebar, and the pot on the right. Loaded after
+   app.css; everything is under #app.gh, which the website and the desktop app set and the VS Code tab does not. */
+#app.gh {
+  --gh-radius: 16px; --gh-radius-sm: 10px;
+  --gh-shadow: var(--garden-shadow); --gh-shadow-lg: var(--garden-shadow-lg);
+  --gh-glass: color-mix(in srgb, var(--bg) 82%, transparent);
+  --gh-line: color-mix(in srgb, var(--border) 70%, transparent);
+  --gh-ease: cubic-bezier(.2, .8, .2, 1);
+  --gh-side: 240px; --gh-pot: 288px;
+  background: radial-gradient(1200px 600px at 15% -10%, var(--bg-2), transparent 60%), var(--bg);
+}
+#pot[hidden] { display: none !important; }
+
+/* ---------- header: the garden's top bar ---------- */
+#app.gh #band { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 14px; text-align: left; padding: 0 24px; height: 56px;
+  background: var(--gh-glass); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); border-bottom: 1px solid var(--gh-line); }
+#app.gh #band .bt { margin: 0; font: 600 18px/1 var(--font-serif); color: var(--text); letter-spacing: .01em; }
+#app.gh .bt-home:focus-visible { outline: 2px solid var(--accent-dark); }
+#app.gh #band .bsub { flex: 1; min-width: 0; margin: 0; min-height: 0; display: flex; align-items: center; gap: 8px; font: 400 14px/1 var(--font-sans); color: var(--muted); white-space: nowrap; overflow: hidden; }
+#app.gh .cr-g { color: var(--text-secondary); text-decoration: none; padding: 6px 8px; border-radius: 8px; }
+#app.gh a.cr-g:hover { background: var(--surface-hover); color: var(--text); }
+#app.gh .cr-s { color: var(--muted-light); }
+#app.gh .cr-p { display: inline-flex; align-items: center; gap: 7px; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.cr-dot { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--accent)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--accent)) 22%, transparent); }
+#app.gh .bsearch { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; height: 34px; min-width: 220px; padding: 0 8px 0 12px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--muted); font: 400 13.5px var(--font-sans); cursor: pointer; transition: border-color var(--motion); }
+#app.gh .bsearch:hover { border-color: var(--border-strong); }
+#app.gh .bsearch kbd { font: 500 11px var(--font-mono); padding: 1px 5px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; background: var(--bg); color: var(--muted); }
+#app.gh #topnav { display: none; }
+
+/* ---------- body: sidebar | page | pot ---------- */
+#app.gh #body { gap: 24px; padding: 0 24px; box-sizing: border-box; }
+#app.gh.has-side #side { display: flex; flex-direction: column; gap: 2px; flex: none; width: var(--gh-side); box-sizing: border-box; margin: 24px 0; padding: 10px;
+  position: sticky; top: 80px; align-self: flex-start; max-height: calc(100vh - 104px); overflow-y: auto;
+  background: var(--bg); border: 1px solid var(--gh-line); border-radius: var(--gh-radius); box-shadow: var(--gh-shadow); }
+#app.gh .sd-g { padding: 6px 0; border: 0; }
+#app.gh .sd-g + .sd-g { border-top: 1px solid var(--gh-line); }
+#app.gh .sd-h { display: flex; align-items: center; gap: 8px; padding: 4px 10px 6px; font: 600 12px/1.2 var(--font-sans); color: var(--text-secondary); letter-spacing: .02em; }
+#app.gh .sd-h span { white-space: nowrap; }
+#app.gh .sd-h small { margin-left: auto; white-space: nowrap; font: 400 11.5px var(--font-sans); color: var(--muted); letter-spacing: 0; }
+.sd-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#app.gh .sd-roots .sd-ic { color: var(--garden-root); }
+#app.gh .sd-stem .sd-ic { color: var(--garden-stem); }
+#app.gh .sd-leaves .sd-ic { color: var(--garden-leaf); }
+#app.gh .sd-shed .sd-ic { color: var(--muted); }
+#app.gh .sd-g.here .sd-h { color: var(--text); }
+#app.gh .sd-g.here .sd-h::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--garden-leaf); box-shadow: 0 0 0 3px color-mix(in srgb, var(--garden-leaf) 25%, transparent); animation: gh-pulse 2.4s ease-in-out infinite; order: 3; }
+#app.gh .sd-g.here .sd-h small { order: 4; margin-left: 6px; }
+#app.gh .sd-i, #app.gh .sd-main .sd-i { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 6px 10px 6px 34px; border-radius: var(--gh-radius-sm);
+  font: 400 14px/1.35 var(--font-sans); color: var(--text-secondary); box-shadow: none; transition: background var(--motion), color var(--motion); }
+#app.gh .sd-plant .sd-i { padding-left: 10px; font-weight: 500; color: var(--text); }
+#app.gh .sd-i:hover { background: var(--surface-hover); color: var(--text); }
+#app.gh .sd-i.on { background: color-mix(in srgb, var(--accent-light) 30%, var(--bg)); color: var(--text); font-weight: 600; box-shadow: none; }
+#app.gh .sd-n { font: 500 12px var(--font-sans); color: var(--muted); min-width: 20px; text-align: right; }
+#app.gh .sd-foot { margin-top: auto; position: static; padding-top: 6px; background: none; }
+#app.gh .sd-foot .sd-i { padding-left: 10px; }
+
+#app.gh #page { flex: 1; min-width: 0; margin: 24px auto 0; padding: 28px 36px 96px; box-sizing: border-box;
+  background: var(--bg); border: 1px solid var(--gh-line); border-radius: var(--gh-radius); box-shadow: var(--gh-shadow); align-self: flex-start; }
+#app.gh.has-side #page:not(.wide):not(.graph) { padding-right: 36px; max-width: calc(var(--col) + 72px); }
+#app.gh #page.wide, #app.gh #page.graph { max-width: calc(var(--col-wide) + 72px); }
+#app.gh #status { max-width: none; padding: 16px 24px 32px; }
+
+/* ---------- the pot ---------- */
+#app.gh #pot { flex: none; width: var(--gh-pot); position: sticky; top: 80px; align-self: flex-start; margin: 24px 0; }
+#app.gh.pot-shut #pot { width: 48px; }
+.pot-card { background: var(--bg); border: 1px solid var(--gh-line); border-radius: var(--gh-radius); box-shadow: var(--gh-shadow); overflow: hidden; }
+.pot-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 4px 14px; }
+.pot-name { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; font: 400 17px/1.2 var(--font-serif); }
+.pot-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pot-stage { flex: none; font: 500 11.5px var(--font-sans); padding: 3px 8px; border-radius: 999px; color: var(--text); background: color-mix(in srgb, var(--c) 18%, var(--bg)); border: 1px solid color-mix(in srgb, var(--c) 45%, var(--border)); }
+.pot-x { flex: none; width: 26px; height: 26px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
+.pot-x:hover { background: var(--surface-hover); color: var(--text); }
+.pot-view { position: relative; height: 300px; margin: 4px 10px 0; border-radius: 12px; overflow: hidden;
+  background: radial-gradient(120% 80% at 50% 0%, var(--garden-sky-2), var(--garden-sky-1)); }
+.pot-cv { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.pot-cv:active { cursor: grabbing; }
+.pot-fall { position: absolute; inset: 0; display: grid; place-items: center; color: var(--garden-leaf); }
+.pot-fall .sd-ic { width: 96px; height: 96px; stroke-width: 1; }
+.pot-mark { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; opacity: 0; transition: opacity 240ms ease-out; }
+.pot-mark.on { opacity: 1; }
+.pot-mark i { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: var(--highlight); border: 2px solid #fff; box-shadow: 0 0 0 1px var(--highlight-edge), 0 2px 8px rgba(0, 0, 0, .25); }
+.pot-mark i::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; border: 2px solid var(--highlight); animation: gh-ring 1.8s ease-out infinite; }
+.pot-here { display: grid; gap: 1px; padding: 12px 14px 10px; }
+.pot-here small { font: 600 10.5px var(--font-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.pot-here b { font: 400 18px/1.25 var(--font-serif); color: var(--text); }
+.pot-here span { font-size: 13px; color: var(--text-secondary); }
+.pot-axes { display: grid; gap: 6px; padding: 4px 14px 12px; }
+.pot-ax { display: grid; grid-template-columns: 52px 1fr 36px; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); border-radius: 6px; transition: color var(--motion); }
+.pot-ax b { font-weight: 500; text-align: right; }
+.pot-bar { height: 6px; border-radius: 999px; background: var(--surface); overflow: hidden; }
+.pot-bar i { display: block; height: 100%; border-radius: inherit; background: var(--muted-light); transition: width 600ms var(--gh-ease), background var(--motion); }
+.pot-ax[data-ax="design"] .pot-bar i { background: var(--garden-root); }
+.pot-ax[data-ax="experiments"] .pot-bar i { background: var(--garden-stem); }
+.pot-ax[data-ax="writing"] .pot-bar i { background: var(--garden-leaf); }
+.pot-ax:not(.on) .pot-bar i { opacity: .55; }
+.pot-ax.on { color: var(--text); font-weight: 600; }
+.pot-back { display: block; padding: 10px 14px 12px; border-top: 1px solid var(--gh-line); font-size: 13px; color: var(--accent-dark); text-decoration: none; }
+.pot-back:hover { background: var(--surface-hover); }
+.pot-mini { width: 48px; height: 48px; border-radius: 14px; border: 1px solid var(--gh-line); background: var(--bg); box-shadow: var(--gh-shadow); color: var(--garden-leaf); cursor: pointer; display: grid; place-items: center; }
+.pot-mini:hover { box-shadow: var(--gh-shadow-lg); }
+.pot-mini .sd-ic { width: 26px; height: 26px; }
+@keyframes gh-ring { from { transform: scale(.4); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
+@keyframes gh-pulse { 50% { transform: scale(1.35); } }
+@media (prefers-reduced-motion: reduce) { .pot-mark i::after, #app.gh .sd-g.here .sd-h::after { animation: none; } }
+
+/* ---------- pages inside: the garden's type and controls ---------- */
+#app.gh .pghead .pq, #app.gh h1.ptitle.pq { font: 400 30px/1.2 var(--font-serif); letter-spacing: -.01em; }
+#app.gh .ptitle { font-weight: 500; }
+#app.gh .btn { border-radius: 10px; border-color: var(--border-strong); transition: background var(--motion), border-color var(--motion), transform var(--motion); }
+#app.gh .btn:active { transform: translateY(1px); }
+#app.gh .btn.sm { border-radius: 8px; }
+#app.gh .cm-card { border-radius: 14px; border: 1px solid var(--gh-line); border-left-width: 1px; box-shadow: var(--garden-shadow-xs); background: var(--bg); position: relative; overflow: hidden; transition: box-shadow 160ms ease-out, transform 160ms ease-out; }
+#app.gh .cm-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--border-strong); }
+#app.gh .cm-card.st-supported::before { background: var(--accent-vivid); } #app.gh .cm-card.st-unsupported::before { background: var(--error); } #app.gh .cm-card.st-partial::before { background: var(--accent-light); }
+#app.gh .cm-card:hover { background: var(--bg); box-shadow: var(--garden-shadow-hover); transform: translateY(-1px); }
+#app.gh .cm-gh { font-weight: 500; }
+#app.gh input[type=text], #app.gh input[type=search], #app.gh input[type=date], #app.gh select, #app.gh textarea { border-radius: 8px; }
+
+/* ---------- widths: everything narrows below 1360, the pot steps aside below 1180 (the sidebar still marks where you are),
+   and below 1000 the sidebar goes too and the band with tabs returns ---------- */
+@container app (max-width: 1360px) {
+  #app.gh { --gh-side: 216px; --gh-pot: 228px; }
+  #app.gh #pot .pot-view { height: 230px; }
+  #app.gh #pot .pot-axes { display: none; }
+  #app.gh #page { padding-left: 28px; padding-right: 28px; }
+}
+@container app (max-width: 1180px) { #app.gh #pot { display: none; } }
+@container app (max-width: 1000px) {
+  #app.gh #band { height: auto; flex-wrap: wrap; padding: 10px 16px 0; }
+  #app.gh #topnav { display: flex; width: 100%; justify-content: flex-start; gap: 2px; overflow-x: auto; }
+  #app.gh .navtab { color: var(--text-secondary); border-bottom-width: 2px; }
+  #app.gh .navtab.on { color: var(--text); border-bottom-color: var(--text); }
+  #app.gh .navtab + .navtab::before { display: none; }
+  #app.gh .bsearch { min-width: 0; }
+  #app.gh #body { padding: 0 12px; }
+  #app.gh.has-side #side, #app.gh #pot { display: none; }
+}
+@container app (max-width: 700px) {
+  #app.gh #page { padding: 20px 16px 64px; margin-top: 12px; }
+  #app.gh .bsearch span { display: none; }
+}

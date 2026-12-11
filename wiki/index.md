@@ -55,6 +55,7 @@ last_reviewed: 2026-11-02
   - S41 Research with Claude on Ready to submit? (owner's Claude Code, or a person's own API key; ADR-015): [handoff S41-01](sprints/S41/S41-01-handoff.md)
   - S42 Claude runs Lemmata's proposal steps (survey map, baselines, key numbers, map, plan, LaTeX; ADR-015 extended): [handoff S42-01](sprints/S42/S42-01-handoff.md)
   - S43–S46 The research garden start screen (3D plant per research, three-axis completeness from published checklists, shared roots, calendar, On-going): [handoff S43-01](sprints/S43/S43-01-handoff.md)
+  - S47 The greenhouse shell: project pages and project list in the garden's look, sidebar by plant part, the pot with "you are here": [handoff S47-01](sprints/S47/S47-01-handoff.md)
 - [Product](product/README.md) — [Demo spec S02](product/demo-spec.md)
 - Code: [app/ (localhost demo)](../app/README.md) — working name "Lemmata" / `lemmata`
 - [Research: problem evidence](research/problem-evidence/README.md) · [interviews](research/interviews/README.md) — [interview template](research/interviews/interview-template.md) · [market](research/market/README.md) — [naming screen 2026-11-04](research/market/naming-screen-2026-11-04.md) (draft, rounds 1-2)
