@@ -2105,13 +2105,18 @@ function usedByText(nid) {
    stem and branches = experiments, leaves and flowers = writing. The five main pages keep their keys (NAV, NAV_OF) so links
    and the narrow band still work; only the grouping changed. When the feature review merges or drops pages, edit SIDE and
    SPOTS below and nothing else. The VS Code tab and narrow windows keep the band with tabs. */
+/* S47-02 (founder, 2026-12-11, on the feature review: "remove what can go, merge everything around the garden"): seven
+   pages in the sidebar, search in the header. The pages the review merges into another one stay reachable under "More"
+   (closed by default) until their content has moved; MERGED_INTO says which page lights up for them. Nothing is deleted:
+   the trail and its records stay (the founder: seeing the history is very important). */
 const SIDE = [
   ['plant', null, [['digest', 'Home'], ['ready', 'Ready to submit?']]],
-  ['roots', 'Roots', [['graph', 'Graph'], ['baselines', 'Baselines']], 'design logic'],
-  ['stem', 'Stem & branches', [['experiments', 'Thesis'], ['setup', 'Setup'], ['numbers', 'Key numbers'], ['timeline', 'Growth']], 'experiments'],
-  ['leaves', 'Leaves & flowers', [['review', 'Review'], ['checks', 'Checks'], ['notation', 'Notation'], ['latex', 'LaTeX'], ['changes', 'Changes']], 'writing'],
-  ['shed', 'Garden shed', [['tasks', 'Tasks'], ['ask', 'Ask'], ['history', 'Trail'], ['search', 'Search']]],
+  ['stem', 'Stem & branches', [['experiments', 'Thesis'], ['setup', 'Setup']], 'experiments'],
+  ['leaves', 'Leaves & flowers', [['review', 'Review'], ['latex', 'LaTeX']], 'writing'],
+  ['records', 'Growth record', [['history', 'Trail']], 'what changed'],
 ];
+const SIDE_MORE = [['graph', 'Graph'], ['baselines', 'Baselines'], ['numbers', 'Key numbers'], ['checks', 'Checks'], ['notation', 'Notation'], ['changes', 'Changes'], ['timeline', 'Growth'], ['tasks', 'Tasks'], ['ask', 'Ask']];
+const MERGED_INTO = { baselines: 'setup', numbers: 'review', checks: 'review', notation: 'review', tasks: 'digest', ask: 'digest', graph: 'experiments', timeline: 'history', changes: 'history', survey: 'review' };
 /* Where each page is on the plant: the pot on the right turns there and marks it (founder: "show where I am on each page, for fun"). */
 const SPOTS = {
   digest: ['plant', 'The whole plant', 'Everything this research has grown'], ready: ['crown', 'The flower bud', 'It flowers when you submit'],
@@ -2129,6 +2134,7 @@ const PART_ICON = {      // small line drawings, one per part (currentColor)
   stem: 'M12 21V5M12 12l-5-4M12 9l4-4M12 15l5-3M8 21h8',
   leaves: 'M5 19C5 10 10 5 19 5c0 9-5 14-14 14zM5 19l9-9',
   shed: 'M4 11l8-6 8 6v9H4zM10 20v-5h4v5',
+  records: 'M12 3a9 9 0 1 0 0.01 0M12 7v5l3 2',
 };
 const partIcon = part => { const NS = 'http://www.w3.org/2000/svg'; const sv = document.createElementNS(NS, 'svg'); sv.setAttribute('viewBox', '0 0 24 24'); sv.setAttribute('class', 'sd-ic'); sv.setAttribute('aria-hidden', 'true'); const pa = document.createElementNS(NS, 'path'); pa.setAttribute('d', PART_ICON[part] || PART_ICON.plant); sv.append(pa); return sv; };
 const SIDE_KEYS = new Set(SIDE.flatMap(g => g[2].map(i => i[0])));
@@ -2143,16 +2149,20 @@ function renderLeft() {
   const n = { survey: sv ? sv.differs + sv.still + sv.check + sv.list : 0, changes: M.todo || 0, checks: ((S.findings && S.findings.findings) || []).length, tasks: RX.tasks && RX.tasks.counts ? RX.tasks.counts.open || 0 : 0, numbers: nb ? nb.mismatch + nb.missing + nb.gap + nb.proposed : 0, baselines: RX.baselines && RX.baselines.counts ? RX.baselines.counts.proposed : 0, latex: RX.latex && RX.latex.counts ? RX.latex.counts.stale + RX.latex.counts.open : 0 };
   ['digest', 'experiments', 'setup', 'review'].forEach(k => { n[k] = navBadge(k); });
   const go = k => k === 'search' ? quickSwitcher() : openTab(k);
-  const onKey = SIDE_KEYS.has(cur) ? cur : NAV_OF[cur] || null;      // a sub-page (a claim, a file) lights the page it belongs to
+  const onKey = SIDE_KEYS.has(cur) ? cur : MERGED_INTO[cur] || NAV_OF[cur] || null;      // a sub-page (a claim, a file, a merged page) lights the page it belongs to
   const here = (SPOTS[cur] || SPOTS[onKey] || [])[0];
+  const lit = { plant: ['plant', 'crown'], stem: ['stem', 'branch', 'roots'], leaves: ['leaves'], records: ['pot'] };
   const groups = SIDE.map(g => g[0] === 'leaves' && rxSurvey() ? [g[0], g[1], g[2].concat([['survey', 'Changes to apply']]), g[3]] : g);
-  groups.forEach(([part, head, items, sub]) => side.append(h('div', { class: 'sd-g sd-' + part + (here === part || (part === 'stem' && here === 'branch') ? ' here' : '') },
+  groups.forEach(([part, head, items, sub]) => side.append(h('div', { class: 'sd-g sd-' + part + ((lit[part] || [part]).includes(here) && SIDE_KEYS.has(onKey) && items.some(i => i[0] === onKey) ? ' here' : '') },
     head ? h('div', { class: 'sd-h' }, partIcon(part), h('span', null, head), sub ? h('small', null, sub) : null) : null,
     items.map(([k, label]) => {
       const on = k === onKey, turn = k === 'digest' && RX.todo;
       return h('button', { class: 'sd-i' + (on ? ' on' : ''), 'aria-current': on ? 'page' : null, onclick: () => go(k) },
         h('span', null, label), n[k] ? h('span', { class: 'sd-n' + (turn ? ' turn' : '') }, turn ? h('i', { class: 'sd-dot', title: 'Waiting for you', 'aria-hidden': 'true' }) : null, n[k]) : null);      // S36: only Home carries the your-turn dot
     }))));
+  const moreOpen = S.treeOpen['sd:more'] === true || SIDE_MORE.some(i => i[0] === cur);
+  side.append(h('div', { class: 'sd-g sd-more' }, h('button', { class: 'sd-h sd-mh', 'aria-expanded': String(moreOpen), onclick: () => { S.treeOpen['sd:more'] = !moreOpen; persistUI(); renderLeft(); } }, h('span', null, (moreOpen ? '▾ ' : '▸ ') + 'More'), h('small', null, 'being merged')),
+    moreOpen ? SIDE_MORE.map(([k, label]) => h('button', { class: 'sd-i' + (k === cur ? ' on' : ''), 'aria-current': k === cur ? 'page' : null, onclick: () => go(k) }, h('span', null, label), n[k] ? h('span', { class: 'sd-n' }, n[k]) : null)) : null));
   side.append(h('div', { class: 'sd-g sd-foot' }, h('button', { class: 'sd-i sd-set' + (cur === 'settings' ? ' on' : ''), id: 'sd-settings', 'aria-current': cur === 'settings' ? 'page' : null, title: 'Appearance, project, how Lemmata works, FAQ', onclick: () => openTab('settings') }, h('span', null, 'Settings'))));
 }
 

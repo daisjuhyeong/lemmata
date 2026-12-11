@@ -38,3 +38,11 @@ last_reviewed: 2026-12-11
 ## Limits / next
 - Page contents are restyled, not redesigned one by one; that waits for the founder's decision on the feature review.
 - Local single-project mode (no hub) has no pot.
+
+## Follow-up S47-02 (founder's decision on the feature review, 2026-12-11: remove what can go, merge around the garden)
+- Sidebar: seven pages. Home, Ready to submit?, Stem and branches (Thesis, Setup), Leaves and flowers (Review, LaTeX),
+  Growth record (Trail); search in the header. The pages the review merges (Graph, Baselines, Key numbers, Checks,
+  Notation, Changes, Growth, Tasks, Ask) sit under "More", closed, until their content moves (`SIDE_MORE`, `MERGED_INTO`).
+  No page, data or record was deleted: the founder said the history is very important and its view is still open.
+  [sidebar](screenshots/sidebar-seven.png)
+- Checklist into the garden and the history view are the feature-review thread's part.

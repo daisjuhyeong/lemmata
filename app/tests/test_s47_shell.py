@@ -17,12 +17,19 @@ class ShellTest(unittest.TestCase):
         cls.app = (WEB / "app.js").read_text(encoding="utf-8")
 
     def test_every_sidebar_page_has_a_spot_on_the_plant(self):
-        side = self.app[self.app.index("const SIDE = ["):self.app.index("const SPOTS = {")]
+        side = self.app[self.app.index("const SIDE = ["):self.app.index("const MERGED_INTO")]
         spots = self.app[self.app.index("const SPOTS = {"):self.app.index("const PART_ICON")]
         keys = set(re.findall(r"\['([a-z]+)', '[^']+'\]", side)) - {"search"}
         self.assertGreater(len(keys), 10)
         for k in keys:
             self.assertRegex(spots, r"\b%s: \['(plant|roots|stem|branch|leaves|crown|pot)'" % k, k)
+
+    def test_seven_pages_in_the_sidebar_and_nothing_lost(self):
+        main = self.app[self.app.index("const SIDE = ["):self.app.index("const SIDE_MORE")]
+        more = self.app[self.app.index("const SIDE_MORE"):self.app.index("const MERGED_INTO")]
+        self.assertEqual(len(re.findall(r"\['[a-z]+', '[^']+'\]", main)), 7)
+        for k in ("graph", "baselines", "numbers", "checks", "notation", "changes", "timeline", "tasks", "ask"):
+            self.assertIn("'%s'" % k, more)      # merged pages stay reachable until their content has moved
 
     def test_pages_load_the_shell_and_the_vs_code_tab_does_not_get_it(self):
         self.assertIn('href="shell.css"', (WEB / "index.html").read_text(encoding="utf-8"))

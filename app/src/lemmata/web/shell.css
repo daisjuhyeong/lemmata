@@ -43,7 +43,10 @@
 #app.gh .sd-roots .sd-ic { color: var(--garden-root); }
 #app.gh .sd-stem .sd-ic { color: var(--garden-stem); }
 #app.gh .sd-leaves .sd-ic { color: var(--garden-leaf); }
-#app.gh .sd-shed .sd-ic { color: var(--muted); }
+#app.gh .sd-shed .sd-ic, #app.gh .sd-records .sd-ic { color: var(--muted); }
+#app.gh .sd-mh { width: 100%; background: none; border: 0; cursor: pointer; border-radius: 8px; font-weight: 500; color: var(--muted); }
+#app.gh .sd-mh:hover { background: var(--surface-hover); color: var(--text); }
+#app.gh .sd-more .sd-i { padding-left: 22px; font-size: 13px; }
 #app.gh .sd-g.here .sd-h { color: var(--text); }
 #app.gh .sd-g.here .sd-h::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--garden-leaf); box-shadow: 0 0 0 3px color-mix(in srgb, var(--garden-leaf) 25%, transparent); animation: gh-pulse 2.4s ease-in-out infinite; order: 3; }
 #app.gh .sd-g.here .sd-h small { order: 4; margin-left: 6px; }
