@@ -351,36 +351,49 @@ function openRoots(focusId) {
   d.hidden = false; clear(d);
   d.append(h('div', { class: 'd-head' }, h('div', null, h('div', { class: 'd-kind' }, 'Shared roots'), h('h3', null, 'What your research grows from')),
     h('button', { class: 'g-icon d-x', type: 'button', 'aria-label': 'Close', onclick: closeDrawer }, '✕')));
-  d.append(h('p', { class: 'g-note' }, 'Lemmata suggests a root when two research talk about the same theme. Confirm it, rename it, or put it under another root.'));
+  d.append(h('p', { class: 'g-note' }, 'A root is a theme your research shares. Lemmata suggests some; add your own, tap a research to put it in or take it out, and remove a root you do not want.'));
   const rows = S.data.research || [];
-  const nameOf = id => { const r = R(id); return r ? (r.short || r.name) : id; };
   const confirmed = S.data.roots || [];
   const sug = S.data.suggested || [];
-  if (sug.length) d.append(h('div', { class: 'd-sec' }, 'Suggested'));
+  // every research as a chip you can toggle: filled = grows from this root
+  const picker = ids => {
+    const box = h('div', { class: 'rp' });
+    box.picked = new Set(ids || []);
+    for (const r of rows) {
+      const b = h('button', { type: 'button', class: 'g-chip', 'aria-pressed': box.picked.has(r.id) ? 'true' : 'false', title: 'Put in or take out' }, h('i'), r.short || r.name);
+      b.style.setProperty('--c', r.color);
+      b.onclick = () => { box.picked.has(r.id) ? box.picked.delete(r.id) : box.picked.add(r.id); b.setAttribute('aria-pressed', box.picked.has(r.id) ? 'true' : 'false'); };
+      box.append(b);
+    }
+    return box;
+  };
+  const under = (sel, skip) => h('select', { class: 'g-in', 'aria-label': 'Under' }, h('option', { value: '' }, 'Top level'), confirmed.filter(c => c.id !== skip).map(c => h('option', { value: c.id, selected: sel === c.id }, 'Under ' + c.name)));
+
+  const nn = h('input', { type: 'text', class: 'g-in', placeholder: 'A root of your own, e.g. Concept drift', 'aria-label': 'New root name' });
+  const np = picker([]), nu = under('', null);
+  d.append(h('div', { class: 'd-sec' }, 'Add a root'), h('div', { class: 'd-root' }, nn, np, nu,
+    h('div', { class: 'd-open' }, h('button', { class: 'g-btn primary sm', type: 'button', onclick: () => { if (!nn.value.trim()) { nn.focus(); return; } rootAct({ action: 'root_new', name: nn.value.trim(), projects: [...np.picked], parent: nu.value || null }); } }, 'Add root'))));
+
+  d.append(h('div', { class: 'd-sec' }, 'Your roots'));
+  if (!confirmed.length) d.append(h('p', { class: 'g-note' }, 'None yet. Confirm a suggestion below or add one above.'));
+  for (const x of confirmed) {
+    const nm = h('input', { type: 'text', class: 'g-in', value: x.name, 'aria-label': 'Root name' });
+    const pk = picker(x.projects), pa = under(x.parent, x.id);
+    d.append(h('div', { class: 'd-root', style: focusId === x.id ? 'border-color:var(--accent-dark)' : '' }, nm, pk, pa,
+      h('div', { class: 'd-open' }, h('button', { class: 'g-btn sm', type: 'button', onclick: () => rootAct({ action: 'root_edit', id: x.id, name: nm.value, parent: pa.value || null, projects: [...pk.picked] }) }, 'Save'),
+        h('button', { class: 'g-btn ghost sm danger', type: 'button', onclick: () => rootAct({ action: 'root_remove', id: x.id }) }, 'Delete'))));
+  }
+  if (sug.length) d.append(h('div', { class: 'd-sec' }, 'Suggested by Lemmata'));
   for (const x of sug) {
     const nm = h('input', { type: 'text', class: 'g-in', value: x.name, 'aria-label': 'Root name' });
-    const parent = h('select', { class: 'g-in', 'aria-label': 'Under' }, h('option', { value: '' }, 'Top level'), confirmed.map(c => h('option', { value: c.id, selected: x.parent === c.id }, 'Under ' + c.name)));
-    d.append(h('div', { class: 'd-root suggested', style: focusId === x.id ? 'border-color:var(--accent-dark)' : '' }, nm,
-      h('div', { class: 'rp' }, x.projects.map(p => h('span', { class: 'g-chip', style: '--c:' + (R(p) || {}).color }, h('i'), nameOf(p)))),
-      parent,
-      h('div', { class: 'd-open' }, h('button', { class: 'g-btn primary sm', type: 'button', onclick: () => rootAct({ action: 'root_confirm', id: x.id, name: nm.value, projects: x.projects, parent: parent.value || null }) }, 'Confirm'),
-        h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => rootAct({ action: 'root_dismiss', id: x.id }) }, 'Not a root'))));
+    const pk = picker(x.projects), pa = under(x.parent, null);
+    d.append(h('div', { class: 'd-root suggested', style: focusId === x.id ? 'border-color:var(--accent-dark)' : '' }, nm, pk, pa,
+      h('div', { class: 'd-open' }, h('button', { class: 'g-btn primary sm', type: 'button', onclick: () => rootAct({ action: 'root_confirm', id: x.id, name: nm.value, projects: [...pk.picked], parent: pa.value || null }) }, 'Confirm'),
+        h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => rootAct({ action: 'root_dismiss', id: x.id }) }, 'Delete'))));
   }
-  d.append(h('div', { class: 'd-sec' }, 'Confirmed'));
-  if (!confirmed.length) d.append(h('p', { class: 'g-note' }, 'None yet.'));
-  for (const x of confirmed) {
-    const boxes = rows.map(r => h('label', { class: 'g-chip', style: '--c:' + r.color }, h('input', { type: 'checkbox', value: r.id, checked: (x.projects || []).includes(r.id), style: 'margin:0' }), r.short || r.name));
-    const parent = h('select', { class: 'g-in', 'aria-label': 'Under' }, h('option', { value: '' }, 'Top level'), confirmed.filter(c => c.id !== x.id).map(c => h('option', { value: c.id, selected: x.parent === c.id }, 'Under ' + c.name)));
-    const nm = h('input', { type: 'text', class: 'g-in', value: x.name, 'aria-label': 'Root name' });
-    d.append(h('div', { class: 'd-root', style: focusId === x.id ? 'border-color:var(--accent-dark)' : '' }, nm, h('div', { class: 'rp' }, boxes), parent,
-      h('div', { class: 'd-open' }, h('button', { class: 'g-btn sm', type: 'button', onclick: () => rootAct({ action: 'root_edit', id: x.id, name: nm.value, parent: parent.value || null, projects: boxes.map(b => b.querySelector('input')).filter(i => i.checked).map(i => i.value) }) }, 'Save'),
-        h('button', { class: 'g-btn ghost sm danger', type: 'button', onclick: () => rootAct({ action: 'root_remove', id: x.id }) }, 'Remove'))));
-  }
-  const nn = h('input', { type: 'text', class: 'g-in', placeholder: 'A root of your own, e.g. Anomaly detection in data streams' });
-  d.append(h('div', { class: 'd-sec' }, 'Add'), h('div', { class: 'd-root' }, nn, h('div', { class: 'd-open' }, h('button', { class: 'g-btn sm', type: 'button', onclick: () => nn.value.trim() && rootAct({ action: 'root_new', name: nn.value.trim(), projects: [] }) }, 'Add root'))));
 }
 async function rootAct(body) {
-  try { S.data = await api('POST', '/api/hub/garden', body); chips(); S.garden && S.garden.build(S.data); openRoots(body.id); toast(body.action === 'root_dismiss' ? 'Dismissed' : 'Saved'); }
+  try { S.data = await api('POST', '/api/hub/garden', body); chips(); S.garden && S.garden.build(S.data); openRoots(body.id); toast(body.action === 'root_dismiss' || body.action === 'root_remove' ? 'Deleted' : body.action === 'root_new' ? 'Added' : 'Saved'); }
   catch (e) { toast(e.message); }
 }
 

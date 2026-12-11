@@ -380,7 +380,9 @@ def act(data, user, owner, body, research_ids):
             if any(x["id"] == rid for x in g["roots"]):
                 rid = "%s-%s" % (rid, secrets.token_hex(2))
             ps = [p for p in body.get("projects") or [] if p in research_ids]
-            g["roots"].append({"id": rid, "name": name, "projects": ps, "parent": None, "confirmed_at": _now()})
+            par = body.get("parent")
+            par = par if isinstance(par, str) and any(x["id"] == par for x in g["roots"]) else None
+            g["roots"].append({"id": rid, "name": name, "projects": ps, "parent": par, "confirmed_at": _now()})
             _log(path, "root", "added root [[%s]]" % name)
         elif a == "root_dismiss":
             rid = body.get("id")

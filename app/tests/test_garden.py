@@ -261,6 +261,23 @@ if HubBase is not None:
             self.assertEqual(self.api("POST", "/api/hub/garden", {"action": "submission", "research": pid, "state": "submitted", "due": "soon"})[0], 400)
             self.api("POST", "/api/hub/garden", {"action": "submission", "research": pid, "state": "drafting"})
 
+        def test_add_and_delete_a_root_with_research(self):
+            self.signin()
+            s, r = self.api("POST", "/api/hub/projects", {"code_repo": "alice/demo-code"})
+            pid = r.get("id") or self.api("GET", "/api/hub/projects")[1]["projects"][0]["id"]
+            s, g = self.api("POST", "/api/hub/garden", {"action": "root_new", "name": "Streams", "projects": [pid]})
+            self.assertEqual(s, 200, g)
+            top = next(x for x in g["roots"] if x["name"] == "Streams")
+            s, g = self.api("POST", "/api/hub/garden", {"action": "root_new", "name": "Drift", "projects": [pid], "parent": top["id"]})
+            sub = next(x for x in g["roots"] if x["name"] == "Drift")
+            self.assertEqual((sub["parent"], sub["projects"]), (top["id"], [pid]))
+            s, g = self.api("POST", "/api/hub/garden", {"action": "root_edit", "id": sub["id"], "projects": []})
+            self.assertEqual(next(x for x in g["roots"] if x["id"] == sub["id"])["projects"], [])
+            for x in (sub, top):
+                s, g = self.api("POST", "/api/hub/garden", {"action": "root_remove", "id": x["id"]})
+                self.assertEqual(s, 200, g)
+            self.assertFalse([x for x in g["roots"] if x["name"] in ("Streams", "Drift")])
+
         def test_busy_research_waits_then_uses_last_copy(self):
             """A research whose lock is held (a sync) does not hold up the page: pending at first, the last copy later."""
             from lemmata.hub import garden as GH
@@ -273,25 +290,26 @@ if HubBase is not None:
                 mgr = self.hub.mgr
                 mgr.app(pid).engine.hub.write_json(GH.CACHE, {})
                 lock = mgr.app(pid).lock
+                GH._inflight.clear()      # a read left by an earlier test would answer at once
                 lock.acquire()
                 try:
                     s, g = self.api("GET", "/api/hub/garden")
                     self.assertEqual(s, 200, g)
                     self.assertEqual([p["id"] for p in g["pending"]], [pid])
-                    self.assertEqual(g["research"], [])
+                    self.assertNotIn(pid, [x["id"] for x in g["research"]])
                 finally:
                     lock.release()
                 GH.BUDGET = 30
                 s, g = self.api("GET", "/api/hub/garden")
-                self.assertEqual([x["id"] for x in g["research"]], [pid])
-                self.assertIsNone(g["research"][0]["stale"])
+                row = next(x for x in g["research"] if x["id"] == pid)
+                self.assertIsNone(row["stale"])
                 GH.BUDGET = 0.5
                 lock.acquire()
                 try:
                     GH._inflight.clear()
                     s, g = self.api("GET", "/api/hub/garden")
                     self.assertEqual(g["pending"], [])
-                    self.assertTrue(g["research"][0]["stale"])
+                    self.assertTrue(next(x for x in g["research"] if x["id"] == pid)["stale"])
                 finally:
                     lock.release()
             finally:
