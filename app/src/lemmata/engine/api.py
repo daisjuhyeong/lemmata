@@ -2044,7 +2044,7 @@ class Engine:
     def add_review(self, text, reviewer=None):
         s = self._ensure()
         st = reviewsmod.load(self.hub)
-        reviewsmod.add_review(st, reviewer, text, s["G"].nodes, s["G"].edge_list(), self.claims(), now_iso())
+        reviewsmod.add_review(st, reviewer, text, s["G"].nodes, s["G"].edge_list(), self.claims(), now_iso(), s["G"].paper)
         self.hub.write_json(reviewsmod.STORE, st)
         return self.reviews()
 
@@ -2088,9 +2088,27 @@ class Engine:
             nt = self.notation()
         except Exception:
             nt = None
-        rules = reviewsmod.sound_rules(s["G"].paper, nt, s["findings"].get("findings") if isinstance(s["findings"], dict) else s["findings"],
-                                       self.claims(), nums)
+        rules = reviewsmod.sound_rules(s["G"].paper, nt, s["findings"]["findings"], self.claims(), nums,
+                                       reviewsmod.defined_macros(s["G"].paper, self._paper_macro_files()))
         return reviewsmod.soundness(st, rules)
+
+    def _paper_macro_files(self):
+        """Text of the paper repository's own .sty, .cls and .tex files: macros are often defined outside main.tex."""
+        s = self._ensure()
+        paper = next((r for r in s["repos"] if r["role"] == "paper"), None)
+        tr = s["trees"].get(paper["id"]) if paper else None
+        out = []
+        if tr is None:
+            return out
+        try:
+            for path in tr.list_files():
+                if path.endswith((".sty", ".cls", ".tex")) and (tr.size(path) or 0) <= 1000000:
+                    out.append(tr.read(path).decode("utf-8", "replace"))
+                if len(out) >= 200:
+                    break
+        except Exception:      # a tree that cannot list its files: the paper's own lines still count
+            pass
+        return out
 
     def sound_brief(self, page=1):
         s = self._ensure()

@@ -152,13 +152,14 @@ class EngineReviews(unittest.TestCase):
         e = self.e
         S = e.reviews()["soundness"]
         items = {i["id"]: i for i in S["items"]}
-        self.assertEqual(list(items), ["contradiction", "notation", "flow"])
+        self.assertEqual(list(items), ["contradiction", "notation", "flow", "unfinished"])
         nt = items["notation"]["issues"]
         self.assertTrue(any(i["id"] == "n:conflict:x" for i in nt), nt)              # x: input sequence, alarm rate
         self.assertTrue(any(i["id"].startswith("n:synonym:") for i in nt), nt)        # alpha and tau, both the threshold
         self.assertEqual(items["contradiction"]["state"], "unread")                   # Claude has not read it yet
         flow = items["flow"]["issues"]
         self.assertTrue(any(i["id"] == "f:before:w" for i in flow), flow)             # used in Eq. 1, said what it is three lines later
+        self.assertFalse(any(i["id"].startswith("f:promise") for i in flow), flow)     # S49-02: dropped, it fired on every paper the support finder misses
         # Claude's read: a contradiction needs two places that are in the paper
         notes = e.propose_soundness([
             {"kind": "contradiction", "text": "Always faster vs slower on long windows.",
@@ -180,6 +181,98 @@ class EngineReviews(unittest.TestCase):
         self.assertEqual((c["state"], c["issues"]), ("done", []))
         with self.assertRaises(Exception):
             e.mark_soundness(iid, "maybe")
+
+
+# S49-02: one case per kind the persona test found by hand in a real paper and the first rules missed (synthetic text)
+PAPER2 = r"""\documentclass{article}
+\usepackage{mystyle}
+\newcommand{\rhoalm}{\rho_{\mathrm{alm}}}
+\begin{document}
+\begin{abstract}We compare 29 existing metrics on four corpora.\end{abstract}
+\section{Introduction}
+We study 29 metrics for alarms.
+\section{Framework}\label{sec:fw}
+Section~\ref{sec:props} states the properties and Section~\ref{sec:prop} proves them; Section~\ref{sec:aas} combines them.
+\subsection{Properties}\label{sec:props}
+A metric \(M\) scores a detector. The coupling is \(\rhoa = \coup(M)\) and also \(\rhoalm\).
+\subsection{Propositions}\label{sec:prop}
+\begin{equation}
+F = \met(\mathcal{A}_j, \mathcal{P}_i) \label{def:f1}
+\end{equation}
+\subsection{Metrics}\label{sec:metrics}
+Here \(\mathcal{A}_j\) and \(\mathcal{P}_i\) appear again. The score is 96defined over ranges.
+\begin{equation}
+G = \mathcal{A}_j + \bm{x} \label{def:f1}
+\end{equation}
+\subsection{AAS}\label{sec:aas}
+The combined score.
+\section{Experiment}
+Of the 20 metrics in the hyperparameter study, half move. \todo{X} % TODO: why is HAI left out?
+\end{document}
+"""
+STY = r"\newcommand{\coup}{\kappa}"
+
+
+class SoundRules(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        (root / ".lemmata").mkdir()
+        (root / ".lemmata" / "project.json").write_text(json.dumps({"schema": "lemmata.project/1", "name": "p2", "repos": [{"id": "paper", "role": "paper", "path": "paper"}]}))
+        paper = root / "paper"
+        paper.mkdir()
+        git(paper, "init", "-q")
+        (paper / "main.tex").write_text(PAPER2)
+        (paper / "mystyle.sty").write_text(STY)
+        git(paper, "add", "-A")
+        git(paper, "commit", "-qm", "v1")
+        self.e = Engine(root)
+        self.e.scan()
+        self.items = {i["id"]: i for i in self.e.reviews()["soundness"]["items"]}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ids(self, item):
+        return [i["id"] for i in self.items[item]["issues"]]
+
+    def test_undefined_macros_but_not_package_or_sty_ones(self):
+        ids = self.ids("notation")
+        self.assertIn("n:macro:rhoa", ids)
+        self.assertIn("n:macro:met", ids)
+        self.assertNotIn("n:macro:coup", ids)          # defined in the paper's own .sty
+        self.assertNotIn("n:macro:rhoalm", ids)        # defined in main.tex
+        self.assertNotIn("n:macro:bm", ids)            # a package command
+        self.assertNotIn("n:macro:mathcal", ids)       # KaTeX knows it
+
+    def test_symbols_never_defined(self):
+        never = next(i for i in self.items["notation"]["issues"] if i["id"].startswith("n:never:"))
+        self.assertIn("mathcal{A}", never["text"])
+
+    def test_counts_that_disagree(self):
+        c = next(i for i in self.items["contradiction"]["issues"] if i["id"].startswith("k:count:metrics"))
+        self.assertIn("29 (2 places)", c["text"])
+        self.assertIn("20 (1 place)", c["text"])
+        self.assertFalse(any(i["id"].startswith("k:count:corpora") for i in self.items["contradiction"]["issues"]))    # said once
+
+    def test_roadmap_that_skips_a_subsection(self):
+        r = next(i for i in self.items["flow"]["issues"] if i["id"].startswith("f:roadmap:"))
+        self.assertIn("Metrics", r["text"])
+        self.assertNotIn("Propositions", r["text"])
+
+    def test_unfinished(self):
+        ids = self.ids("unfinished")
+        self.assertTrue(any(i.startswith("u:todo:") for i in ids), ids)
+        self.assertTrue(any(i.startswith("u:todo-comment:") for i in ids), ids)
+        self.assertIn("u:label:def:f1", ids)
+        self.assertTrue(any("96defined" in i for i in ids), ids)
+        self.assertEqual(self.items["unfinished"]["state"], "open")
+
+    def test_closest_lines_for_a_point(self):
+        d = self.e.add_review("Weaknesses:\n1. The hyperparameter study uses only twenty metrics, which contradicts the abstract.", "R1")
+        p = d["reviews"][0]["points"][0]
+        self.assertTrue(p["lines"], p)
+        self.assertIn("hyperparameter", p["lines"][0]["quote"])
 
 
 if __name__ == "__main__":

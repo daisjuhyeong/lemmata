@@ -21,7 +21,7 @@ function rvWhere(ws) {
   return (ws || []).filter(w => w && w.path).map(w => h('span', { class: 'rv2-q' }, rxWhere(w), w.quote ? h('q', null, trunc(w.quote, 90)) : null));
 }
 function rvTouches(p) {
-  const t = (p.targets || []).map(x => rxNodeBtn(x.node_id, x.name)), c = (p.claims || []).map(x => h('button', { class: 'linkbtn', onclick: () => rxOpenTarget({ view: 'claims', sel: x.id }) }, x.label));
+  const t = (p.targets || []).map(x => { const n = IX.node && IX.node.get(x.node_id), loc = n && n.loc; return loc && loc.path ? h('button', { class: 'linkbtn', title: 'Show these lines of the paper', onclick: () => rxShowLines(n.repo || 'paper', loc) }, x.name) : rxNodeBtn(x.node_id, x.name); }), c = (p.claims || []).map(x => h('button', { class: 'linkbtn', onclick: () => rxOpenTarget({ view: 'claims', sel: x.id }) }, x.label));
   if (!t.length && !c.length) return h('div', { class: 'rv2-touch muted small' }, 'Lemmata could not tell what this point is about.');
   return h('div', { class: 'rv2-touch small' }, h('span', { class: 'muted' }, 'Touches '), [].concat(t, c).map((b, i) => [i ? ', ' : '', b]));
 }
@@ -33,7 +33,8 @@ function rvPoint(D, p) {
     acc && p.action ? plainChip('', D.actions[p.action] || p.action, RV_ACT_CLS[p.action] || 'plain') : null,
     h('span', { class: 'grow' }),
     p.done ? plainChip('✓', p.state === 'dismissed' ? 'Dismissed' : 'Done', 'fine') : acc ? plainChip('', p.task_state === 'open' ? 'Task open' : 'Accepted', 'look') : null);
-  const kids = [head, h('p', { class: 'rv2-text' }, p.text), rvTouches(p)];
+  const kids = [head, h('p', { class: 'rv2-text' }, p.text), rvTouches(p),
+    (p.lines || []).length && !(P && open) ? h('div', { class: 'rv2-wh rv2-near' }, h('span', { class: 'muted small' }, 'Closest lines in the paper (shared words, not a reading)'), rvWhere(p.lines)) : null];
   if (P && open) {
     kids.push(h('div', { class: 'rv2-prop' }, h('div', { class: 'rv2-ph' }, h('span', { class: 'tag' }, 'Claude suggests'), h('b', null, D.actions[P.action] || P.action), h('span', { class: 'muted small' }, ' · ' + (D.kinds[P.kind] || P.kind))),
       P.why ? h('p', { class: 'small' }, P.why) : null, P.where && P.where.length ? h('div', { class: 'rv2-wh' }, rvWhere(P.where)) : null,
@@ -79,8 +80,10 @@ function rvPaste() {
   return h('div', { class: 'card rv2-paste' }, ta, h('div', { class: 'btnrow' }, who, h('button', { class: 'btn primary', id: 'rv-add', onclick: async ev => {
     if (!ta.value.trim()) return;
     ev.currentTarget.disabled = true;
+    const btn = ev.currentTarget;
+    RX.rvPasteOpen = false;
     const r = await rvPost('/api/reviews', { text: ta.value, reviewer: who.value.trim() || null }, 'Split into points.');
-    if (!r) ev.currentTarget.disabled = false;
+    if (!r) btn.disabled = false;
   } }, 'Split into points')), h('p', { class: 'muted small' }, 'Lemmata splits it by heading and bullet and finds the sections, equations, tables and claims each point names. Nothing becomes a task until you accept it.'));
 }
 function rvIssue(it) {
@@ -122,7 +125,10 @@ function pageReviews() {
     S2.counts.open ? [rxB(S2.counts.open), S2.counts.open === 1 ? ' soundness issue is open.' : ' soundness issues are open.'] : 'No soundness issue is open.'];
   const root = doc(rxPageHead('How do the reviews fold into the paper?', ans), rxBehindNote());
   root.classList.add('wide');
-  if (!READONLY) root.append(rvPaste());
+  if (!READONLY) {
+    if (!c.points || RX.rvPasteOpen) root.append(rvPaste());
+    else root.append(h('div', { class: 'btnrow' }, h('button', { class: 'btn sm', onclick: () => { RX.rvPasteOpen = true; renderPage(true); } }, '+ Paste another review')));
+  }
   if (c.points && !READONLY) {
     const run = agRun('reviews', {}, c.proposed ? 'Ask Claude again for the open points' : 'Ask Claude for a plan');
     root.append(h('div', { class: 'btnrow rv2-claude' }, run, h('span', { class: 'muted small' }, c.proposed ? c.proposed + ' open point' + (c.proposed === 1 ? ' has' : 's have') + ' a suggestion from Claude. ' : '', 'Claude suggests what to do, where in the paper, and a reply draft; you decide.')));

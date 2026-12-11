@@ -144,7 +144,7 @@ def _default_kind(part, text):
     return "weakness" if part in ("weakness", "limitation") else None
 
 
-def add_review(store, reviewer, text, nodes, edges, claims_doc, now):
+def add_review(store, reviewer, text, nodes, edges, claims_doc, now, P=None):
     if not isinstance(text, str) or not text.strip() or len(text) > 40000:
         raise BadRequest("the review must be 1 to 40000 characters")
     if reviewer is not None and (not isinstance(reviewer, str) or len(reviewer) > 80):
@@ -162,6 +162,7 @@ def add_review(store, reviewer, text, nodes, edges, claims_doc, now):
         per[part] = per.get(part, 0) + 1          # W1, W2, Q1: numbered within each part, as reviewers number them
         store["points"].append({"id": "p%d" % (n0 + i), "review": rid, "n": per[part], "part": part, "text": t[:3000],
                                 "kind": _default_kind(part, t), "targets": targets, "claims": cl, "proposal": None,
+                                "lines": closest_lines(P, t) if part not in ("summary", "strength") else [],
                                 "state": "dismissed" if part in ("summary", "strength") else "open",
                                 "action": None, "reply": "", "reply_ok": False, "task": None, "note": "", "decided": None})
     return rid
@@ -395,9 +396,9 @@ def _order(P):
     return {(ln.path, ln.no): i for i, ln in enumerate(P.lines)} if P is not None else {}
 
 
-def sound_rules(P, notation, findings, claims_doc, numbers=None):
+def sound_rules(P, notation, findings, claims_doc, numbers=None, defined=None):
     """Issues rules can find, in three groups. Each issue: {id, kind, text, where, source: 'rules'}."""
-    out = {"notation": [], "contradiction": [], "flow": []}
+    out = {"notation": [], "contradiction": [], "flow": [], "unfinished": []}
     for i in (notation or {}).get("issues", []):
         if i["kind"] not in ("conflict", "synonym", "variant"):
             continue
@@ -429,28 +430,40 @@ def sound_rules(P, notation, findings, claims_doc, numbers=None):
                 out["contradiction"].append({"id": "k:%s" % n.get("id"), "kind": "contradiction",
                                              "text": "%s · %s: %s" % (g.get("label") or "Key number", n.get("label") or n.get("id"), n.get("why") or "the paper and the file differ."),
                                              "where": [{"path": q["path"], "line": q.get("line"), "quote": _clean(q.get("text"), 80)}] if q.get("path") else [], "source": "rules"})
-    # flow by rules: a symbol used before the paper says what it is; a contribution promised and never backed
+    # flow by rules: a symbol used in the body before the paper says what it is. A mention in the abstract or the
+    # introduction is not counted: introducing a symbol informally there and defining it later is normal.
     order = _order(P)
+    front = _front_end(P)
     for s in (notation or {}).get("symbols", []):
         if s.get("ignored") or not s.get("meanings") or not s.get("first"):
             continue
         m0 = s["meanings"][0]
         a, b = order.get((s["first"]["path"], s["first"]["line"])), order.get((m0["loc"]["path"], m0["loc"]["line"]))
-        if a is not None and b is not None and b - a >= 3 and not m0.get("in_appendix"):
+        if a is not None and b is not None and a >= front and b - a >= 3 and not m0.get("in_appendix"):
             out["flow"].append({"id": "f:before:%s" % s["key"], "kind": "flow",
                                 "text": "$%s$ is used before the paper says what it is (“%s”, %d lines later)." % (s["key"], m0["text"], b - a),
                                 "where": [dict(s["first"], quote=s["key"]), dict(m0["loc"], quote=m0["text"])], "source": "rules"})
-    for c in (claims_doc or {}).get("claims", []):
-        if c.get("kind") == "contribution" and c.get("state") != "rejected" and c.get("status") == "unsupported":
-            out["flow"].append({"id": "f:promise:%s" % c["id"], "kind": "flow",
-                                "text": "%s is promised in the introduction, but nothing later in the paper backs it: “%s”" % (c["label"], _clean(c["text"], 160)),
-                                "where": [c["loc"]] if isinstance(c.get("loc"), dict) else [], "source": "rules"})
+    out["flow"] += roadmap_gaps(P)
+    # symbols the main text uses again and again without ever saying what they are: one issue for all of them
+    never = [s for s in (notation or {}).get("symbols", []) if not s.get("meaning") and not s.get("ignored") and not s.get("appendix_only")
+             and s.get("uses", 0) >= 2 and s["key"] not in INDEX_SYMBOLS and s.get("first")]
+    if never:
+        never.sort(key=lambda s: -s["uses"])
+        out["notation"].append({"id": "n:never:" + "+".join(sorted(s["key"] for s in never))[:180], "kind": "notation",
+                                "text": "%d symbol%s used but never said what %s: %s." % (len(never), " is" if len(never) == 1 else "s are", "it is" if len(never) == 1 else "they are",
+                                                                                          ", ".join("$%s$" % s["key"] for s in never[:12]) + (" and %d more" % (len(never) - 12) if len(never) > 12 else "")),
+                                "where": [dict(s["first"], quote=s["key"]) for s in never[:4]], "source": "rules"})
+    out["notation"] += undefined_macros(P, defined or {})
+    out["contradiction"] += count_mismatches(P)
+    out["unfinished"] = unfinished(P)
     return out
 
 
-ITEMS = (("contradiction", "No two parts of the paper contradict each other", "Claims, results, definitions and the appendix agree"),
-         ("notation", "No symbol is reused or duplicated in the equations", "One symbol, one meaning; one meaning, one symbol"),
-         ("flow", "The argument flows in order", "Nothing used before it is introduced; every promise kept"))
+ITEMS = (("contradiction", "No two parts of the paper contradict each other", "Claims, results, counts, definitions and the appendix agree"),
+         ("notation", "The equations' notation holds", "One symbol, one meaning; every symbol and macro defined"),
+         ("flow", "The argument flows in order", "Nothing used before it is introduced; the roadmap matches the sections"),
+         ("unfinished", "Nothing is left unfinished in the source", "No \\todo or TODO, no label defined twice, no glued typo"))
+CLAUDE_KINDS = ("contradiction", "flow")
 
 
 def soundness(store, rules):
@@ -459,13 +472,13 @@ def soundness(store, rules):
     items = []
     for key, label, sub in ITEMS:
         iss = list(rules.get(key, []))
-        if key != "notation":
+        if key in CLAUDE_KINDS:
             iss += [dict(x, source="Claude") for x in s["issues"] if x["kind"] == key]
         for x in iss:
             mk = marks.get(x["id"]) or {}
             x["state"], x["mark_note"] = mk.get("state") or "open", mk.get("note") or ""
         n_open = sum(x["state"] == "open" for x in iss)
-        read = key == "notation" or bool(s["read_at"])
+        read = key not in CLAUDE_KINDS or bool(s["read_at"])
         state = "open" if n_open else ("done" if read else "unread")
         items.append({"id": key, "label": label, "sub": sub, "state": state, "issues": iss, "open": n_open,
                       "rules_only": not read})
@@ -510,3 +523,256 @@ def mark_sound(store, iid, state, note=None, at=None):
 def sound_brief(P, page=1):
     text, nxt = paper_text(P, page)
     return {"guide": SOUND_GUIDE if page == 1 else "", "paper": text, "page": page, "next_page": nxt}
+
+
+# ------------------------------------------------------------------ S49-02: more rules, from the persona test on the alarm-analyzer paper
+# (founder's own paper, read by hand: undefined macros, leftover \todo, a label defined twice, metric counts 29/26/20,
+# symbols never defined, a section roadmap missing 4.3, glued typos). Each rule below is one kind found there.
+INDEX_SYMBOLS = {"i", "j", "k", "l", "m", "n", "t", "s", "x", "y", "z", "T", "N", "d", "e", "f", "g", "h", "p", "q", "r", "u", "v", "a", "b", "c",
+                 "0", "1", "\\infty", "\\ell"}
+# math commands KaTeX does not know but papers use through common packages; not "undefined"
+EXTRA_MATH = set("""bm boldsymbol mathds mathbbm bbm coloneqq eqqcolon textsc textnormal ensuremath nonumber notag intertext shortintertext
+tag qedhere xspace SI si num unit qty ang cref Cref eqref ref label cite citep citet autoref nameref hl color textcolor mbox hbox vbox
+hspace vspace quad qquad allowbreak displaystyle textstyle scriptstyle scriptscriptstyle mathlarger mathsmaller smash phantom vphantom
+hphantom underbrace overbrace stackrel substack operatorname operatorname* argmax argmin E Pr Var Cov tr diag sign softmax sgn
+vcentcolon mathclap mathllap mathrlap cramped prescript adjustlimits DeclarePairedDelimiter abs norm ceil floor set given middle
+centering raggedright noindent footnote footnotemark footnotetext emph textbf textit texttt textrm textsf mathrm mathit mathbf mathsf
+mathtt mathcal mathbb mathfrak mathscr up upshape itshape bfseries scshape small footnotesize scriptsize tiny large Large normalsize
+ldots cdots dots dotsc dotsb dotsm dotsi dotso vdots ddots iff impliedby implies mid nmid parallel nparallel perp top bot""".split())
+_KATEX = None
+
+
+def _katex_names():
+    global _KATEX
+    if _KATEX is None:
+        import os
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "vendor", "katex", "katex.min.js")
+        try:
+            with open(path, encoding="utf-8") as f:
+                _KATEX = set(re.findall(r"\\\\([A-Za-z]+)", f.read()))
+        except OSError:
+            _KATEX = set()
+    return _KATEX
+
+
+def _body_range(P):
+    lines = P.lines
+    start = next((i for i, l in enumerate(lines) if "\\begin{document}" in l.code), -1) + 1
+    end = next((i for i, l in enumerate(lines) if "\\end{document}" in l.code), len(lines))
+    return start, end
+
+
+def _units(P):
+    u = getattr(P, "units", None) or []
+    return list(u.values()) if isinstance(u, dict) else list(u)
+
+
+def _front_end(P):
+    """Index of the first line after the introduction (abstract and introduction are 'front matter' for flow rules)."""
+    if P is None:
+        return 0
+    secs = sorted((u for u in _units(P) if u.get("kind") == "section" and u.get("level", 1) == 1), key=lambda u: u["begin"])
+    for k, u in enumerate(secs):
+        if re.search(r"intro", u.get("title") or "", re.I):
+            return secs[k + 1]["begin"] if k + 1 < len(secs) else len(P.lines)
+    return secs[0]["begin"] if secs else 0
+
+
+def _ev(P, i, quote):
+    ln = P.lines[i]
+    return {"path": ln.path, "line": ln.no, "quote": _clean(quote, 120)}
+
+
+def defined_macros(P, extra_texts=()):
+    """Every command the paper defines: \\newcommand and friends in the paper and in its own .sty/.cls/.tex files, plus
+    environments from \\newtheorem (their names are not commands, but keep them out of the way)."""
+    from . import notation as nt
+    names = set(nt.macros(P.lines)) if P is not None else set()
+    rx = re.compile(r"\\(?:(?:re|provide)?newcommand\*?|def|DeclareMathOperator\*?|DeclareRobustCommand\*?|NewDocumentCommand|newcommandx|let|"
+                    r"DeclarePairedDelimiter(?:X|XPP)?|newacronym|SetMathAlphabet|DeclareMathSymbol|DeclareMathAlphabet)\s*\{?\s*\\([A-Za-z]+)")
+    texts = [l.code for l in (P.lines if P is not None else [])] + list(extra_texts)
+    for t in texts:
+        for m in rx.finditer(t):
+            names.add("\\" + m.group(1))
+    return names
+
+
+def undefined_macros(P, defined):
+    """Commands used inside math that neither the paper nor KaTeX/common packages define: they print as an error or vanish."""
+    if P is None:
+        return []
+    from . import notation as nt
+    known = _katex_names() | EXTRA_MATH
+    a, b = _body_range(P)
+    body = P.lines[a:b]
+    offs, pos = [], 0
+    for l in body:
+        offs.append(pos)
+        pos += len(l.code) + 1
+    text = "\n".join(l.code for l in body)
+    seen = {}
+    import bisect
+    for m in nt.MATH_RE.finditer(text):
+        inner = next((g for g in (m.group(1), m.group(2), m.group(3), m.group(4), m.group(6)) if g is not None), "")
+        for c in re.finditer(r"\\([A-Za-z]+)", inner):
+            name = c.group(1)
+            if name in known or ("\\" + name) in defined:
+                continue
+            i = a + bisect.bisect_right(offs, m.start() + (m.group(0).find(inner) if inner else 0) + c.start()) - 1
+            seen.setdefault(name, []).append(i)
+    out = []
+    for name, idx in sorted(seen.items(), key=lambda kv: kv[1][0]):
+        out.append({"id": "n:macro:%s" % name, "kind": "notation",
+                    "text": "\\%s is used in %d equation%s but defined nowhere in the paper's files; it will not print." % (name, len(idx), "" if len(idx) == 1 else "s"),
+                    "where": [_ev(P, i, "\\" + name) for i in idx[:3]], "source": "rules"})
+    return out[:20]
+
+
+TODO_CMD = re.compile(r"\\(todo|TODO|fixme|FIXME|note|hl|missing|tbd|TBD|xxx|XXX)\b\s*(?:\[[^\]]*\])?\s*(\{[^}]{0,80}\})?")
+TODO_WORD = re.compile(r"\b(TODO|FIXME|XXX|TBD|TK)\b")
+GLUED = re.compile(r"(?<![\w.\\{$])(\d+(?:\.\d+)?)([a-z]{5,})\b")
+UNITS_OK = {"ghz", "mhz", "khz", "bytes", "times", "stage", "steps", "layer", "layers", "fold", "folds", "shot", "shots", "class", "classes",
+            "level", "gram", "grams", "point", "points", "nodes", "epochs", "bit", "bits", "dimensional", "hours", "minutes", "seconds"}
+
+
+def unfinished(P):
+    """What a reviewer must not see: \\todo and TODO left in, a label defined twice, a number glued to a word."""
+    if P is None:
+        return []
+    out = []
+    a, b = _body_range(P)
+    for i in range(a, b):
+        ln = P.lines[i]
+        for m in TODO_CMD.finditer(ln.code):
+            if m.group(1) in ("note", "hl") and not m.group(2):
+                continue
+            if m.group(1) in ("note", "hl"):
+                continue                       # \note{..} and \hl{..} are often real formatting; only the todo family counts
+            out.append({"id": "u:todo:%s:%d" % (ln.path, ln.no), "kind": "unfinished",
+                        "text": "\\%s%s is still in the text." % (m.group(1), m.group(2) or ""), "where": [_ev(P, i, m.group(0))], "source": "rules"})
+        if ln.comment and TODO_WORD.search(ln.comment):
+            out.append({"id": "u:todo-comment:%s:%d" % (ln.path, ln.no), "kind": "unfinished",
+                        "text": "A TODO is left in a comment: “%s”. Comments ship with an arXiv source upload." % _clean(ln.comment.lstrip("% "), 120),
+                        "where": [{"path": ln.path, "line": ln.no, "quote": _clean(ln.comment, 80)}], "source": "rules"})
+        prose = re.sub(r"\$[^$]*\$|\\[A-Za-z]+\*?(?:\[[^\]]*\])?(?:\{[^}]*\})?", " ", ln.code)
+        for m in GLUED.finditer(prose):
+            if m.group(2).lower() in UNITS_OK:
+                continue
+            out.append({"id": "u:glued:%s:%d:%s" % (ln.path, ln.no, m.group(0)), "kind": "unfinished",
+                        "text": "“%s” looks like a number glued to a word (a typo?)." % m.group(0), "where": [_ev(P, i, m.group(0))], "source": "rules"})
+    for w in getattr(P, "warnings", []) or []:
+        if w.get("code") == "duplicate_label":
+            ev = w.get("evidence") or {}
+            lab = (w.get("message") or "").replace("label ", "").replace(" defined twice", "")
+            first = (P.labels.get(lab) or (None, None))[1] if hasattr(P, "labels") else None
+            where = ([_ev(P, first, "\\label{%s}" % lab)] if first is not None else []) + ([{"path": ev["path"], "line": ev.get("line"), "quote": "\\label{%s}" % lab}] if ev.get("path") else [])
+            out.append({"id": "u:label:%s" % lab, "kind": "unfinished", "text": "\\label{%s} is defined twice; every \\ref to it points at the first one." % lab,
+                        "where": where, "source": "rules"})
+    return out[:40]
+
+
+COUNT_NOUNS = {"metric": "metrics", "metrics": "metrics", "dataset": "datasets", "datasets": "datasets", "corpus": "corpora", "corpora": "corpora",
+               "detector": "detectors", "detectors": "detectors", "baseline": "baselines", "baselines": "baselines", "method": "methods",
+               "methods": "methods", "model": "models", "models": "models", "benchmark": "benchmarks", "benchmarks": "benchmarks",
+               "family": "families", "families": "families", "task": "tasks", "tasks": "tasks", "series": "series", "seed": "seeds", "seeds": "seeds",
+               "participant": "participants", "participants": "participants", "paper": "papers", "papers": "papers", "domain": "domains", "domains": "domains"}
+NUM_WORDS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+                                         "seventeen eighteen nineteen twenty".split())}
+COUNT_RE = re.compile(r"\b(\d{1,4}|" + "|".join(NUM_WORDS) + r")\s+(?:(?:[A-Za-z\-]+)\s+){0,2}?(" + "|".join(COUNT_NOUNS) + r")\b", re.I)
+
+
+def count_mismatches(P):
+    """The same thing counted differently ("29 metrics" in the abstract, "20 metrics" in a section): one issue per noun."""
+    if P is None:
+        return []
+    a, b = _body_range(P)
+    by = {}
+    for i in range(a, b):
+        code = re.sub(r"\\(?:cite[a-z]*|ref|cref|Cref|eqref|label)\*?\{[^}]*\}", " ", P.lines[i].code)
+        code = re.sub(r"\\[A-Za-z]+\*?", " ", code).replace("~", " ").replace("{", " ").replace("}", " ")
+        for m in COUNT_RE.finditer(code):
+            raw = m.group(1).lower()
+            n = NUM_WORDS.get(raw, None) if not raw.isdigit() else int(raw)
+            if n is None or n < 4:
+                continue
+            noun = COUNT_NOUNS[m.group(2).lower()]
+            by.setdefault(noun, {}).setdefault(n, []).append(i)
+    out = []
+    for noun, vals in by.items():
+        if len(vals) < 2:
+            continue
+        ks = sorted(vals, key=lambda v: -len(vals[v]))
+        out.append({"id": "k:count:%s:%s" % (noun, "/".join(str(v) for v in sorted(vals))), "kind": "contradiction",
+                    "text": "The paper counts %s differently: %s. Say which is right, or why they differ (a subset, a filter)." % (
+                        noun, ", ".join("%d (%d place%s)" % (v, len(vals[v]), "" if len(vals[v]) == 1 else "s") for v in ks)),
+                    "where": [_ev(P, vals[v][0], "%d %s" % (v, noun)) for v in ks[:4]], "source": "rules"})
+    return out
+
+
+def roadmap_gaps(P):
+    """A section whose opening paragraph walks through its subsections ("Section 4.1 ..., Section 4.2 ...") but leaves one out."""
+    if P is None or not hasattr(P, "labels"):
+        return []
+    units = _units(P)
+    by_key = {u["key"]: u for u in units}
+    secs = sorted((u for u in units if u.get("kind") == "section"), key=lambda u: u["begin"])
+    out = []
+    for k, s in enumerate(secs):
+        if s.get("level", 1) != 1:
+            continue
+        nxt = next((t["begin"] for t in secs[k + 1:] if t.get("level", 1) == 1), len(P.lines))
+        subs = [t for t in secs if s["begin"] < t["begin"] < nxt and t.get("level", 1) == 2]
+        if len(subs) < 3:
+            continue
+        intro = range(s["begin"], subs[0]["begin"])
+        named = set()
+        for i in intro:
+            for m in re.finditer(r"\\(?:ref|cref|Cref|autoref)\{([^}]+)\}", P.lines[i].code):
+                for lab in m.group(1).split(","):
+                    hit = P.labels.get(lab.strip())
+                    if hit and hit[0] is not None and hit[0] in by_key:
+                        named.add(hit[0])
+            for m in re.finditer(r"(?:Section|Sec\.|§)\s*~?\s*(\d+\.\d+)", P.lines[i].code):
+                named |= {t["key"] for t in subs if t.get("number") == m.group(1)}
+        hit_subs = [t for t in subs if t["key"] in named]
+        if len(hit_subs) < 2:
+            continue
+        missing = [t for t in subs if t["key"] not in named]
+        if missing:
+            i0 = next(i for i in intro if re.search(r"\\(?:ref|cref|Cref|autoref)\{|Section|Sec\.|§", P.lines[i].code))
+            out.append({"id": "f:roadmap:%s" % s["key"], "kind": "flow",
+                        "text": "The opening of %s %s lists its subsections but leaves out %s." % (
+                            s.get("number") or "", s.get("title") or "this section", ", ".join("%s %s" % (t.get("number") or "", t.get("title") or "") for t in missing)),
+                        "where": [_ev(P, i0, P.lines[i0].code[:60])] + [_ev(P, t["begin"], P.lines[t["begin"]].code[:60]) for t in missing[:2]], "source": "rules"})
+    return out
+
+
+# ------------------------------------------------------------------ the paper's lines closest to a reviewer point
+_WORD = re.compile(r"[a-z][a-z\-]{3,}")
+_STOP = set("this that with from have been were their there these those which what when where while also into than then they them "
+            "such only more most other some your paper authors author would could should please section table figure equation results "
+            "result method approach work does about over under very much many make made using used uses based show shows shown".split())
+
+
+def closest_lines(P, text, k=2):
+    if P is None:
+        return []
+    want = {w for w in _WORD.findall(text.lower()) if w not in _STOP}
+    if len(want) < 3:
+        return []
+    a, b = _body_range(P)
+    scored = []
+    for i in range(a, b):
+        code = P.lines[i].code
+        if len(code.strip()) < 30:
+            continue
+        have = {w for w in _WORD.findall(re.sub(r"\\[A-Za-z]+", " ", code.lower())) if w not in _STOP}
+        hit = want & have
+        if len(hit) >= 3:
+            scored.append((len(hit) / (len(want) * max(len(have), 1)) ** 0.5, i, hit))
+    scored.sort(key=lambda x: -x[0])
+    out = []
+    for sc, i, hit in scored[:k]:
+        prose = " ".join(re.sub(r"\\[A-Za-z]+\*?(\{[^}]*\})?|[{}$]", " ", P.lines[i].code).split())
+        out.append({"path": P.lines[i].path, "line": P.lines[i].no, "quote": _clean(prose, 160), "words": sorted(hit)[:6]})
+    return out

@@ -34,3 +34,20 @@ last_reviewed: 2026-12-11
 ## Open
 - The garden checklist item "core claims and formulas sound" waits for PR 9 (one checklist) to merge.
 - The notation rule misses a reuse when the second meaning is phrased "x is the ... rate per minute"; Claude catches it.
+
+## S49-02: rules from the persona test (2026-12-11)
+The persona test read the founder's alarm-analyzer LaTeX by hand and found 15+ sure problems; the first rules caught one
+(the `w` reuse). Source: the persona report doc, section "논문 점검 체크리스트" (https://claude.ai/artifact/RejimJz8YPnwEcVgxNMTNZ).
+Added, each with a synthetic test case in `tests/test_reviews.py` (`SoundRules`):
+- notation: commands used in math that neither the paper, its own .sty/.cls/.tex files, KaTeX nor common packages define
+  (`\rhoa`, `\coup`, `\met` kind); symbols used again and again with no stated meaning, as one issue.
+- contradiction: the same thing counted differently ("29 metrics" vs "20 metrics").
+- flow: a section's opening roadmap that lists its subsections but leaves one out (4.3 Metrics kind).
+- new item "Nothing is left unfinished": `\todo{..}`, TODO/FIXME in comments, a `\label` defined twice, a number glued to a word.
+- false positives cut: "contribution not backed" dropped (it fired whenever the support finder missed); "used before
+  defined" ignores the abstract and introduction.
+- each reviewer point shows the paper lines that share the most words with it (labelled as shared words, not a reading).
+- the paste box folds into "+ Paste another review" once a review exists; "Touches" opens the lines of that section.
+Not checked on the real paper: it is not in the GitHub repository (only code), so the persona run on the Mac mini preview
+is the regression check. Still for Claude, not rules: "first to" novelty overlap, "only X and Y" self-contradictions,
+claims stated more strongly than their table.
