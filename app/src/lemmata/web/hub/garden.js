@@ -26,11 +26,16 @@ function s(tag, attrs, ...kids) { const el = document.createElementNS(svgNS, tag
 const clear = el => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
 const APP = !!(window.__TAURI__ || window.__TAURI_INTERNALS__) || /Lemmata|Tauri/i.test(navigator.userAgent);
 
-async function api(method, path, body) {
+async function api(method, path, body, ms) {
   const opt = { method, cache: 'no-store', headers: {} };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  const ac = ms ? new AbortController() : null, timer = ac && setTimeout(() => ac.abort(), ms);
+  if (ac) opt.signal = ac.signal;
   let r;
-  try { r = await fetch(path, opt); } catch (e) { const x = new Error('Cannot reach Lemmata.'); x.network = true; throw x; }
+  try { r = await fetch(path, opt); } catch (e) {
+    if (ac && ac.signal.aborted) { const x = new Error('Lemmata took too long to answer. Reload the page to try again.'); x.timeout = true; throw x; }
+    const x = new Error('Cannot reach Lemmata.'); x.network = true; throw x;
+  } finally { clearTimeout(timer); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error((j.error && j.error.message) || (typeof j.error === 'string' ? j.error : 'HTTP ' + r.status)); e.status = r.status; throw e; }
   return j;
@@ -54,22 +59,39 @@ const S = {
 const R = id => (S.data.research || []).find(r => r.id === id);
 
 /* ---------- boot ---------- */
-async function load() {
+async function load(again) {
+  const slow = again ? 0 : setTimeout(() => { if (!S.data) $('g-loading').textContent = 'Reading your research. The first time after Lemmata starts can take a minute…'; }, 5000);
   try {
-    S.data = await api('GET', '/api/hub/garden?today=' + iso(new Date()));
+    S.data = await api('GET', '/api/hub/garden?today=' + iso(new Date()), undefined, 90000);
     try { localStorage.setItem('lemmata.garden.last', JSON.stringify({ at: new Date().toISOString(), data: S.data })); } catch (e) { /* full or private */ }
   } catch (e) {
     if (e.status === 401) { location.replace('/'); return; }
+    if (again && S.data) return;      // a later poll failed: keep what is shown
     // offline (the hub is asleep, or Tailscale is off): show the garden as it was last seen, read-only
     let last = null; try { last = JSON.parse(localStorage.getItem('lemmata.garden.last') || 'null'); } catch (x) { /* none */ }
-    if (!e.network || !last) { $('g-loading').textContent = e.message; return; }
+    if (!e.network || !last) { $('g-loading').textContent = e.message; S.data = S.data || { research: [], roots: [], suggested: [], calendar: [], ongoing: [], goals: [], pending: [], errors: [] }; renderCal(); renderOngoing(); return; }
     S.data = last.data; S.offline = last.at;
-  }
+  } finally { clearTimeout(slow); }
   render();
   if (S.offline) toast('Lemmata is not reachable. This is your garden as of ' + new Date(S.offline).toLocaleString() + '.');
+  // research still being read on the hub: ask again in a few seconds, for up to about three minutes
+  if ((S.data.pending || []).length && (S.polls = (S.polls || 0) + 1) < 45) setTimeout(() => load(true), 4000);
+}
+function status() {
+  const d = S.data || {}, el = $('g-status'), parts = [];
+  const names = xs => xs.map(x => x.name || x.id).join(', ');
+  if ((d.pending || []).length) parts.push('Still reading ' + names(d.pending) + '…');
+  const stale = (d.research || []).filter(r => r.stale);
+  if (stale.length) parts.push(names(stale) + ': shown as last read');
+  if ((d.errors || []).length) parts.push('Could not read ' + d.errors.map(x => (x.name || x.id) + ' (' + x.error + ')').join(', '));
+  el.textContent = parts.join(' · '); el.hidden = !parts.length;
+  const empty = !(d.research || []).length && !(d.pending || []).length && !(d.errors || []).length;
+  const ld = $('g-loading');
+  if (empty && !S.offline) { clear(ld).append('No research yet. ', h('a', { href: '/?projects=1' }, 'Add one in Projects')); ld.hidden = false; }
+  else if (!(d.research || []).length && (d.pending || []).length) { ld.textContent = 'Reading your research. The first time after Lemmata starts can take a minute…'; ld.hidden = false; }
 }
 function render() {
-  hero(); chips(); renderGarden(); renderCal(); renderOngoing();
+  hero(); chips(); renderGarden(); renderCal(); renderOngoing(); status();
   if (S.focus) openDrawer(S.focus);
 }
 

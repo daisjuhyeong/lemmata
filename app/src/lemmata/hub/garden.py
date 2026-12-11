@@ -17,7 +17,10 @@ renames or dismisses it, and may put it under another root (founder, 2026-12-11:
 import json
 import re
 import secrets
+import sys
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, wait as _wait
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -31,6 +34,14 @@ PARENT = {"concept-drift": "data-streams", "temporal-dependency": "time-series",
           "time-series": "anomaly-detection", "evaluation-metrics": "anomaly-detection"}
 TARGETS = ("lemmata", "vscode", "github", "overleaf", "claude", "url")
 _lock = threading.Lock()
+# Reading a research for the garden can take long the first time (a cold engine, or a sync holding the project's lock), so
+# each one runs on a worker; the page gets what is ready within BUDGET seconds, the last good copy (CACHE, in the project's
+# hub folder) for the rest, and polls again while anything is still "pending".
+BUDGET = 12.0
+CACHE = "garden_last.json"
+_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="garden")
+_inflight = {}
+_flock = threading.Lock()
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -131,26 +142,44 @@ def build(mgr, user, owner, data, today=None):
     with _lock:
         g = load(path)
     today = today or date.today().isoformat()
-    rows, errors = [], []
-    for i, pid in enumerate(mgr.ids(user)):
-        try:
-            sm = mgr.summary(pid)
-            a = mgr.app(pid)
-            with a.lock:
-                gd = a.engine.garden()
-        except Exception as e:      # one broken project must not hide the garden
-            errors.append({"id": pid, "error": str(e)[:200]})
-            continue
+    rows, errors, pending = [], [], []
+    pids = list(mgr.ids(user))
+    with _flock:
+        futs = {}
+        for pid in pids:
+            f, started = _inflight.get(pid) or (None, 0)
+            if f is None or (f.done() and time.time() - started > 60):    # a finished read left from long ago: read again
+                f = _pool.submit(_read_one, mgr, pid)
+                _inflight[pid] = (f, time.time())
+            futs[pid] = f
+    _wait(list(futs.values()), timeout=BUDGET)
+    for i, pid in enumerate(pids):
+        f, stale = futs[pid], None
+        if f.done():
+            with _flock:
+                if (_inflight.get(pid) or (None,))[0] is f:
+                    del _inflight[pid]
+            try:
+                sm, gd = f.result()
+            except Exception as e:      # one broken project must not hide the garden
+                errors.append({"id": pid, "name": _name(mgr, pid), "error": str(e)[:200]})
+                continue
+        else:
+            c = _cached(mgr, pid)
+            if not c:
+                pending.append({"id": pid, "name": _name(mgr, pid)})
+                continue
+            sm, gd, stale = c["summary"], c["garden"], c.get("at")
         pref = g["projects"].get(pid) or {}
         rows.append({"id": pid, "name": sm.get("name") or pid, "short": pref.get("short"), "color": pref.get("color") or PALETTE[i % len(PALETTE)],
                      "kind": gd["kind"], "title": gd.get("title"), "core": gd.get("core"), "stage": gd["stage"], "score": gd["score"],
                      "axes": gd["axes"], "plant": gd["plant"], "concepts": gd["concepts"], "links": research_links(sm, pref),
                      "code_repo": sm.get("code_repo"), "deadlines": gd.get("deadlines") or [], "todo": gd.get("todo") or [],
-                     "counts": sm.get("counts"), "last_sync": sm.get("last_sync")})
+                     "counts": sm.get("counts"), "last_sync": sm.get("last_sync"), "stale": stale})
     ids = {r["id"] for r in rows}
     roots = [dict(r, projects=[p for p in r.get("projects") or [] if p in ids]) for r in g["roots"]]
     out = {"schema": SCHEMA, "today": today, "research": rows, "roots": roots, "suggested": suggest_roots(rows, g),
-           "calendar": calendar(rows, g), "ongoing": ongoing(rows, g, today), "goals": g["goals"], "errors": errors,
+           "calendar": calendar(rows, g), "ongoing": ongoing(rows, g, today), "goals": g["goals"], "errors": errors, "pending": pending,
            "folder": str(path), "palette": PALETTE}
     try:
         changed = mirror(path, out, g)
@@ -162,6 +191,37 @@ def build(mgr, user, owner, data, today=None):
     except OSError as e:
         out["mirror_error"] = str(e)[:200]
     return out
+
+
+def _read_one(mgr, pid):
+    t0 = time.time()
+    sm = mgr.summary(pid)
+    a = mgr.app(pid)
+    with a.lock:
+        gd = a.engine.garden()
+        try:
+            a.engine.hub.write_json(CACHE, {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "summary": sm, "garden": gd})
+        except Exception:       # the copy is only a fallback
+            pass
+    dt = time.time() - t0
+    if dt > 3:
+        print("lemmata hub: garden read %s in %.1fs" % (pid, dt), file=sys.stderr, flush=True)
+    return sm, gd
+
+
+def _cached(mgr, pid):
+    try:
+        c = mgr.app(pid).engine.hub.read_json(CACHE, None)
+    except Exception:
+        return None
+    return c if isinstance(c, dict) and isinstance(c.get("summary"), dict) and isinstance(c.get("garden"), dict) else None
+
+
+def _name(mgr, pid):
+    try:
+        return mgr.meta(pid).get("name") or pid
+    except Exception:
+        return pid
 
 
 def calendar(rows, g):

@@ -235,6 +235,42 @@ if HubBase is not None:
             self.assertEqual(next(i for i in row["axes"]["design"]["items"] if i["id"] == "d_who")["state"], "done")
             self.assertEqual(self.api("POST", "/api/hub/garden/mark", {"research": pid, "item": "nope", "state": "yes"})[0], 400)
 
+        def test_busy_research_waits_then_uses_last_copy(self):
+            """A research whose lock is held (a sync) does not hold up the page: pending at first, the last copy later."""
+            from lemmata.hub import garden as GH
+            self.signin()
+            s, r = self.api("POST", "/api/hub/projects", {"code_repo": "alice/demo-code"})
+            pid = r.get("id") or self.api("GET", "/api/hub/projects")[1]["projects"][0]["id"]
+            old = GH.BUDGET
+            GH.BUDGET = 0.5
+            try:
+                mgr = self.hub.mgr
+                mgr.app(pid).engine.hub.write_json(GH.CACHE, {})
+                lock = mgr.app(pid).lock
+                lock.acquire()
+                try:
+                    s, g = self.api("GET", "/api/hub/garden")
+                    self.assertEqual(s, 200, g)
+                    self.assertEqual([p["id"] for p in g["pending"]], [pid])
+                    self.assertEqual(g["research"], [])
+                finally:
+                    lock.release()
+                GH.BUDGET = 30
+                s, g = self.api("GET", "/api/hub/garden")
+                self.assertEqual([x["id"] for x in g["research"]], [pid])
+                self.assertIsNone(g["research"][0]["stale"])
+                GH.BUDGET = 0.5
+                lock.acquire()
+                try:
+                    GH._inflight.clear()
+                    s, g = self.api("GET", "/api/hub/garden")
+                    self.assertEqual(g["pending"], [])
+                    self.assertTrue(g["research"][0]["stale"])
+                finally:
+                    lock.release()
+            finally:
+                GH.BUDGET = old
+
 
 if __name__ == "__main__":
     unittest.main()
