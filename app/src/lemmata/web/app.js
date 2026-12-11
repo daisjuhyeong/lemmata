@@ -1973,7 +1973,7 @@ function restoreUI() {
   if (u) {
     Object.assign(S, { leftOpen: u.leftOpen !== false, rightOpen: u.rightOpen !== false, leftW: u.leftW || 260, rightW: u.rightW || 300, treeOpen: u.treeOpen || {} });
     if (u.gf) { Object.assign(S.gf, u.gf); S.hadGf = true; }
-    S.tabs = (u.tabs || []).filter(t => ['changes', 'graph', 'item', 'node', 'checks', 'history', 'digest', 'review', 'claims', 'timeline', 'experiments', 'setup', 'tasks', 'ask', 'faq', 'notation', 'numbers', 'survey', 'ready', 'baselines', 'settings', 'latex'].includes(t.k)); S.active = u.active != null ? u.active : 0;
+    S.tabs = (u.tabs || []).filter(t => ['changes', 'graph', 'item', 'node', 'checks', 'history', 'digest', 'review', 'claims', 'timeline', 'experiments', 'setup', 'tasks', 'ask', 'faq', 'notation', 'numbers', 'survey', 'ready', 'baselines', 'settings', 'latex', 'reviews'].includes(t.k)); S.active = u.active != null ? u.active : 0;
   }
   if (window.LEMMATA_EMBED) { const act = S.tabs[S.active]; S.tabs = S.tabs.filter(t => BENCH_PAGES.includes(t.k)); S.active = Math.max(0, S.tabs.indexOf(act)); }
   if (!S.tabs.length) { S.tabs = [{ k: window.LEMMATA_EMBED ? 'setup' : 'digest' }]; S.active = 0; }
@@ -1988,7 +1988,7 @@ function tabTitle(t) {
   switch (t.k) {
     case 'changes': { const d = cpDate(); return d ? 'Changes since ' + d : 'Changes'; }
     case 'graph': return 'Graph'; case 'checks': return 'Checks'; case 'history': return 'History'; case 'digest': return 'Digest';
-    case 'review': case 'claims': case 'timeline': case 'experiments': case 'setup': case 'tasks': case 'ask': case 'faq': case 'notation': case 'numbers': case 'survey': case 'ready': case 'baselines': case 'settings': case 'latex': return RX_TABS[t.k][1];
+    case 'review': case 'claims': case 'timeline': case 'experiments': case 'setup': case 'tasks': case 'ask': case 'faq': case 'notation': case 'numbers': case 'survey': case 'ready': case 'baselines': case 'settings': case 'latex': case 'reviews': return RX_TABS[t.k][1];
     case 'item': { const it = M.byId.get(t.id); return it ? trunc(it.short || it.title, 24) : 'Item'; }
     case 'node': { const n = IX.node.get(t.id); return n ? trunc(basename(pathOf(n)), 24) : 'File'; }
   }
@@ -1999,7 +1999,7 @@ const TAB_GLYPH = { digest: '',  changes: '◔', graph: '◉', checks: '!', hist
    detail of one item or file); every other page opens on the website. This lives here, not in the extension, because the
    hub updates itself and the extension does not. */
 const BENCH_PAGES = ['experiments', 'setup', 'item', 'node'];
-const GO_PAGES = ['digest', 'experiments', 'setup', 'review', 'history', 'claims', 'survey', 'ready', 'baselines', 'numbers', 'changes', 'checks', 'graph', 'timeline', 'notation', 'tasks', 'latex', 'ask', 'settings'];
+const GO_PAGES = ['digest', 'experiments', 'setup', 'review', 'reviews', 'history', 'claims', 'survey', 'ready', 'baselines', 'numbers', 'changes', 'checks', 'graph', 'timeline', 'notation', 'tasks', 'latex', 'ask', 'settings'];
 function openOnSite(k) {
   const site = window.LEMMATA_EMBED && window.LEMMATA_EMBED.site;
   if (!site) { toast('That page is on the Lemmata website.'); return; }
@@ -2056,7 +2056,7 @@ function navGo(d) {
 /* ---------- shell DOM (S18): band, one column, footer ---------- */
 /* The four top-level pages. Every other page belongs to one of them (shown as active) and is reached from a link on that page or from the footer. */
 const NAV = [['digest', 'Home'], ['experiments', 'Thesis'], ['setup', 'Setup'], ['review', 'Review'], ['history', 'Trail']];
-const NAV_OF = { claims: 'experiments', timeline: 'experiments', notation: 'experiments', graph: 'experiments', item: 'experiments', node: 'experiments', experiments: 'experiments', setup: 'setup', digest: 'digest', tasks: 'digest', history: 'history', trail: 'history', ask: 'digest', review: 'review', changes: 'review', checks: 'review', numbers: 'review', survey: 'review', baselines: 'setup' };
+const NAV_OF = { claims: 'experiments', timeline: 'experiments', notation: 'experiments', graph: 'experiments', item: 'experiments', node: 'experiments', experiments: 'experiments', setup: 'setup', digest: 'digest', tasks: 'digest', history: 'history', trail: 'history', ask: 'digest', review: 'review', reviews: 'reviews', changes: 'review', checks: 'review', numbers: 'review', survey: 'review', baselines: 'setup' };
 const navShort = l => l.slice(0, 1);
 function buildShell() {
   const app = $('#app');
@@ -2110,7 +2110,7 @@ function usedByText(nid) {
    (closed by default) until their content has moved; MERGED_INTO says which page lights up for them. Nothing is deleted:
    the trail and its records stay (the founder: seeing the history is very important). */
 const SIDE = [
-  ['plant', null, [['digest', 'Home'], ['ready', 'Ready to submit?']]],
+  ['plant', null, [['digest', 'Home'], ['ready', 'Ready to submit?'], ['reviews', 'Reviews']]],
   ['stem', 'Stem & branches', [['experiments', 'Thesis'], ['setup', 'Setup']], 'experiments'],
   ['leaves', 'Leaves & flowers', [['review', 'Review'], ['latex', 'LaTeX']], 'writing'],
   ['records', 'Growth record', [['history', 'Trail']], 'what changed'],
@@ -2119,7 +2119,7 @@ const SIDE_MORE = [['graph', 'Graph'], ['baselines', 'Baselines'], ['numbers', '
 const MERGED_INTO = { baselines: 'setup', numbers: 'review', checks: 'review', notation: 'review', tasks: 'digest', ask: 'digest', graph: 'experiments', timeline: 'history', changes: 'history', survey: 'review' };
 /* Where each page is on the plant: the pot on the right turns there and marks it (founder: "show where I am on each page, for fun"). */
 const SPOTS = {
-  digest: ['plant', 'The whole plant', 'Everything this research has grown'], ready: ['crown', 'The flower bud', 'It flowers when you submit'],
+  digest: ['plant', 'The whole plant', 'Everything this research has grown'], ready: ['crown', 'The flower bud', 'It flowers when you submit'], reviews: ['crown', 'The flower', 'Reviewers look at the flower; you answer'],
   graph: ['roots', 'The roots', 'What your design logic rests on'], baselines: ['roots', 'The roots', 'The prior work you grow from'],
   experiments: ['branch', 'The branches', 'One branch per claim'], claims: ['branch', 'The branches', 'One branch per claim'], item: ['branch', 'A branch', 'The claim you opened'],
   setup: ['stem', 'The stem', 'Metrics, datasets and baselines hold it up'], numbers: ['stem', 'The stem', 'The numbers your claims stand on'], node: ['stem', 'The stem', 'A file the experiments use'],
@@ -2146,7 +2146,7 @@ function renderLeft() {
   const t = S.tabs[S.active], cur = t ? t.k : null;
   const nb = RX.numbers && RX.numbers.counts ? RX.numbers.counts : null;
   const sv = RX.survey && RX.survey.counts ? RX.survey.counts : null;
-  const n = { survey: sv ? sv.differs + sv.still + sv.check + sv.list : 0, changes: M.todo || 0, checks: ((S.findings && S.findings.findings) || []).length, tasks: RX.tasks && RX.tasks.counts ? RX.tasks.counts.open || 0 : 0, numbers: nb ? nb.mismatch + nb.missing + nb.gap + nb.proposed : 0, baselines: RX.baselines && RX.baselines.counts ? RX.baselines.counts.proposed : 0, latex: RX.latex && RX.latex.counts ? RX.latex.counts.stale + RX.latex.counts.open : 0 };
+  const n = { survey: sv ? sv.differs + sv.still + sv.check + sv.list : 0, changes: M.todo || 0, checks: ((S.findings && S.findings.findings) || []).length, tasks: RX.tasks && RX.tasks.counts ? RX.tasks.counts.open || 0 : 0, numbers: nb ? nb.mismatch + nb.missing + nb.gap + nb.proposed : 0, baselines: RX.baselines && RX.baselines.counts ? RX.baselines.counts.proposed : 0, latex: RX.latex && RX.latex.counts ? RX.latex.counts.stale + RX.latex.counts.open : 0, reviews: RX.reviews && RX.reviews.counts ? RX.reviews.counts.open + RX.reviews.soundness.counts.open : 0 };
   ['digest', 'experiments', 'setup', 'review'].forEach(k => { n[k] = navBadge(k); });
   const go = k => k === 'search' ? quickSwitcher() : openTab(k);
   const onKey = SIDE_KEYS.has(cur) ? cur : MERGED_INTO[cur] || NAV_OF[cur] || null;      // a sub-page (a claim, a file, a merged page) lights the page it belongs to
@@ -2269,7 +2269,7 @@ function renderPage(keepScroll) {
   const pg = $('#page'), st = window.scrollY, t = S.tabs[S.active];
   if (!t) return;
   if (GR.el && GR.el.parentNode) GR.el.parentNode.removeChild(GR.el);
-  clear(pg); pg.className = t.k === 'graph' ? 'graph' : t.k === 'setup' || t.k === 'experiments' || t.k === 'digest' || t.k === 'review' || t.k === 'history' || t.k === 'trail' || t.k === 'numbers' || t.k === 'survey' || t.k === 'ready' || t.k === 'baselines' || t.k === 'latex' ? 'wide' : '';
+  clear(pg); pg.className = t.k === 'graph' ? 'graph' : t.k === 'setup' || t.k === 'experiments' || t.k === 'digest' || t.k === 'review' || t.k === 'history' || t.k === 'trail' || t.k === 'numbers' || t.k === 'survey' || t.k === 'ready' || t.k === 'baselines' || t.k === 'latex' || t.k === 'reviews' ? 'wide' : '';
   S.outline = [];
   let el;
   if (S.error && !S.graph.nodes.length) el = doc(emptyState('!', 'Can\'t reach Lemmata.', 'The local server isn\'t answering. Check that Lemmata is still running, then try again.', [h('button', { class: 'btn', onclick: () => loadAll() }, 'Try again')]));

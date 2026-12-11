@@ -241,6 +241,7 @@ class App:
         html = html.replace('<link rel="stylesheet" href="vendor/katex/katex.min.css">\n', "").replace('<script src="vendor/katex/katex.min.js"></script>\n', "")
         rjs = (WEB / "research.js").read_text(encoding="utf-8")
         html = html.replace('<script src="research.js"></script>', "<script>\n%s\n</script>" % esc_script(rjs))
+        html = html.replace('<script src="reviews.js"></script>', "<script>\n%s\n</script>" % esc_script((WEB / "reviews.js").read_text(encoding="utf-8")))      # S49
         html = html.replace('<script src="record.js"></script>', "<script>\n%s\n</script>" % esc_script((WEB / "record.js").read_text(encoding="utf-8")))      # S47-04
         html = html.replace('<script src="app.js"></script>',
                             '<script type="application/json" id="lemmata-snapshot">%s</script>\n<script>\n%s\n</script>' % (data, esc_script(js)))
@@ -413,7 +414,7 @@ class Handler(BaseHTTPRequestHandler):
         gets = {"/health": lambda: {"ok": True, "version": __version__},
                 "/project": eng.project, "/graph": eng.graph, "/findings": eng.findings, "/alarms": eng.alarms,
                 "/checkpoints": eng.checkpoints, "/triage": eng.triage,
-                "/claims": need("claims"), "/timeline": need("timeline"), "/ledger": need("ledger"), "/tasks": need("tasks"), "/tree": need("tree"), "/notation": need("notation"), "/experiments": need("experiments"), "/setup": need("setup"), "/todo": need("todo"), "/map": need("project_map"), "/brief": need("brief"), "/runs": need("runs"), "/plans": need("plans"), "/bench": need("bench"), "/hypothesis": need("hypothesis"),
+                "/claims": need("claims"), "/timeline": need("timeline"), "/ledger": need("ledger"), "/tasks": need("tasks"), "/reviews": need("reviews"), "/tree": need("tree"), "/notation": need("notation"), "/experiments": need("experiments"), "/setup": need("setup"), "/todo": need("todo"), "/map": need("project_map"), "/brief": need("brief"), "/runs": need("runs"), "/plans": need("plans"), "/bench": need("bench"), "/hypothesis": need("hypothesis"),
                 "/study": need("study"), "/survey": need("survey"), "/survey/map": need("survey_map"), "/survey/taxonomy": need("survey_taxonomy"), "/survey/roadmap": need("survey_roadmap"), "/readiness": lambda: dict(need("venue")(), research=self._research_info()), "/agent": self._agent_info, "/readiness/brief": need("venue_brief"), "/survey/brief": lambda: need("survey_brief")(q.get("page") or 1), "/numbers": need("numbers"), "/numbers/brief": need("numbers_brief"),
                 "/baselines": need("baselines"), "/baselines/brief": need("baselines_brief"), "/latex": need("latex")}
         if method == "GET":
@@ -457,6 +458,10 @@ class Handler(BaseHTTPRequestHandler):
                 with self.app.lock:
                     text = need("calendar_ics")()
                 return self._send(200, text.encode("utf-8"), "text/calendar; charset=utf-8", {"Content-Disposition": 'attachment; filename="lemmata-deadlines.ics"'})
+            if r == "/rebuttal.md":      # S49: the confirmed replies, by reviewer
+                with self.app.lock:
+                    md = need("rebuttal")()["markdown"]
+                return self._send(200, md.encode("utf-8"), "text/markdown; charset=utf-8", {"Content-Disposition": 'attachment; filename="rebuttal-draft.md"'})
             if r == "/claims.md":
                 with self.app.lock:
                     md = need("claims_markdown")()
@@ -508,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method_not_allowed", "use POST")
             raise ApiError(404, "not_found", "unknown route")
         # POST
-        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/latex", "/bench")
+        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/latex", "/bench")
         if r not in ("/scan", "/checkpoints", "/triage", "/links/decide", "/ask", "/runs") + RESEARCH:
             if r in gets or r in ("/events", "/analyze", "/export", "/file", "/raw"):
                 raise ApiError(405, "method_not_allowed", "use GET")
@@ -674,6 +679,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(need("set_note")(txt("node", True), txt("caveat"), txt("purpose")))
                 if r == "/feedback":
                     return self._json(need("add_feedback")(txt("text", True), txt("source")), 201)
+                if r == "/reviews":
+                    return self._json(need("add_review")(txt("text", True), txt("reviewer")), 201)
+                if r == "/reviews/remove":
+                    return self._json(need("remove_review")(txt("id", True)))
+                if r == "/reviews/sound":
+                    return self._json(need("mark_soundness")(txt("id", True), txt("state", True), txt("note")))
+                if r == "/reviews/point":
+                    ok = body.get("reply_ok")
+                    if ok is not None and not isinstance(ok, bool):
+                        raise ApiError(400, "bad_request", "reply_ok must be true or false")
+                    return self._json(need("set_review_point")(txt("id", True), txt("state"), txt("action"), txt("kind"), txt("reply"), ok, txt("note"),
+                                                               body.get("use_proposal") is True))
                 return self._json(need("set_task")(txt("id", True), txt("state"), txt("note"), txt("add_target"), txt("remove_target"), txt("text")))
         if r == "/scan":
             if not self.app.lock.acquire(blocking=False):
