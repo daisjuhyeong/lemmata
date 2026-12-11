@@ -293,10 +293,32 @@ function tabChecklist(d, r) {
       if (it.mark) acts.append(h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => mark(r.id, it.id, 'clear') }, 'Undo my mark'));
       ul.append(h('li', { class: 'd-item' }, h('span', { class: 'st ' + it.state, 'aria-label': it.state }, it.state === 'done' ? '✓' : ''),
         h('div', null, h('div', null, it.label, it.by === 'you' ? h('span', { class: 'by' }, 'you') : null), h('div', { class: 'why' }, it.why),
-          h('div', { class: 'basis' }, it.source ? h('a', { href: it.source, target: '_blank', rel: 'noopener' }, it.basis) : it.basis, it.aspect ? ' · ' + it.aspect : ''), acts.childNodes.length ? acts : null)));
+          h('div', { class: 'basis' }, it.source ? h('a', { href: it.source, target: '_blank', rel: 'noopener' }, it.basis) : it.basis, it.aspect ? ' · ' + it.aspect : ''), acts.childNodes.length ? acts : null,
+          it.children ? venueList(r, it, ax) : null)));
     }
     d.append(ul);
   }
+}
+/* The target venue's items, from Ready to submit? (founder 2026-12-11: the checklist is the garden's, Ready supports it).
+   They count together as the one item above; a mark here is kept with Ready to submit?, so both pages agree. */
+function venueList(r, it, ax) {
+  const L = r.links || {}, ready = L.lemmata ? L.lemmata + '#go=ready' : null;
+  if (!it.children.length) return h('div', { class: 'd-venue' }, h('p', { class: 'g-note' }, 'No target venue yet. ', ready ? h('a', { href: ready }, 'Name one on Ready to submit?') : 'Name one on Ready to submit?', ' and its requirements appear here.'));
+  const label = id => { for (const a of ['writing', 'experiments', 'design']) { const x = (r.axes[a].items || []).find(i => i.id === id); if (x) return x.label; } return null; };
+  const own = it.children.filter(c => !c.same_as), same = it.children.filter(c => c.same_as && label(c.same_as));
+  const done = own.filter(c => c.state === 'done').length, live = own.filter(c => c.state !== 'na').length;
+  return h('div', { class: 'd-venue' },
+    h('div', { class: 'g-note' }, (it.venue || 'Your venue') + ': ' + done + ' of ' + live + ' done. Researched by your agent and confirmed by you on ', ready ? h('a', { href: ready }, 'Ready to submit?') : 'Ready to submit?', '.'),
+    h('ul', { class: 'd-items d-sub' }, own.map(c => {
+      const acts = h('div', { class: 'acts' });
+      if (c.state === 'you' || c.state === 'open') acts.append(h('button', { class: 'g-btn sm', type: 'button', onclick: () => mark(r.id, c.id, 'yes') }, c.state === 'you' ? 'I have checked this' : 'Mark done'));
+      if (c.state !== 'na' && c.state !== 'done' && !c.mark) acts.append(h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => mark(r.id, c.id, 'na') }, 'Does not apply'));
+      if (c.mark) acts.append(h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => mark(r.id, c.id, 'clear') }, 'Undo my mark'));
+      return h('li', { class: 'd-item' }, h('span', { class: 'st ' + c.state, 'aria-label': c.state }, c.state === 'done' ? '✓' : ''),
+        h('div', null, h('div', null, c.label, c.by === 'you' ? h('span', { class: 'by' }, 'you') : null), c.why ? h('div', { class: 'why' }, c.why) : null,
+          h('div', { class: 'basis' }, c.step ? c.step + ' · ' : '', c.source ? h('a', { href: c.source, target: '_blank', rel: 'noopener' }, 'the venue\u2019s page') : ''), acts.childNodes.length ? acts : null));
+    })),
+    same.length ? h('p', { class: 'g-note' }, 'Also asked by the venue, and already in this checklist: ' + [...new Set(same.map(c => label(c.same_as)))].join('; ') + '.') : null);
 }
 async function mark(rid, item, state) {
   try { S.data = await api('POST', '/api/hub/garden/mark', { research: rid, item, state }); S.garden && S.garden.build(S.data); S.garden && S.garden.select(rid); openDrawer(rid); chips(); }

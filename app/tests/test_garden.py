@@ -140,6 +140,48 @@ class OnTheSample(unittest.TestCase):
             self.assertGreater(g2["axes"]["design"]["score"], g["axes"]["design"]["score"])
 
 
+class OneChecklist(unittest.TestCase):
+    """Founder 2026-12-11: the checklist is the garden's; Ready to submit? supports it with the venue's items."""
+    def _venue(self):
+        items = [{"key": "a" * 12, "id": "class", "label": "Uses the acmsmall class", "check": "class", "state": "done", "why": "ok", "source": "https://x.org/a", "mark": None},
+                 {"key": "b" * 12, "id": "forms", "label": "Copyright form", "check": "you", "state": "you", "why": "", "source": "https://x.org/b", "mark": None},
+                 {"key": "c" * 12, "id": "refs", "label": "References resolve", "check": "lemmata:refs", "state": "open", "why": "", "source": "https://x.org/c", "mark": None}]
+        return {"profile": {"venue": "ACM Computing Surveys", "track": "Long survey"},
+                "roadmap": {"steps": [{"id": "s1", "title": "Format", "items": items}], "counts": {"done": 1, "open": 1, "you": 1, "na": 0, "total": 3}}}
+
+    def test_venue_items_sit_under_their_one_item(self):
+        axes = G.evaluate(ctx(venue=self._venue()), {})
+        w = next(i for i in axes["writing"]["items"] if i["id"] == "w_venue")
+        self.assertEqual(w["venue"], "ACM Computing Surveys \u00b7 Long survey")
+        self.assertEqual([c["id"] for c in w["children"]], ["v:" + "a" * 12, "v:" + "b" * 12, "v:" + "c" * 12])
+        self.assertEqual(w["children"][2]["same_as"], "w_refs")      # shown as the same item, not counted twice
+        self.assertEqual(w["children"][1]["state"], "you")
+        self.assertEqual(sum(1 for i in axes["writing"]["items"] if i["id"].startswith("v:")), 0)      # still one item in the score
+
+    def test_no_venue_means_no_children(self):
+        w = next(i for i in G.evaluate(ctx(), {})["writing"]["items"] if i["id"] == "w_venue")
+        self.assertEqual(w["children"], [])
+        self.assertEqual(w["state"], "open")
+
+    def test_a_mark_in_the_garden_is_kept_by_ready_to_submit(self):
+        with tempfile.TemporaryDirectory() as t:
+            make_sample.build(Path(t))
+            e = Engine(Path(t))
+            e.venue_act("preset", preset="csur")
+            w = next(i for i in e.garden()["axes"]["writing"]["items"] if i["id"] == "w_venue")
+            mine = next(c for c in w["children"] if c["state"] in ("you", "open") and not c["same_as"])
+            g = e.garden_mark(mine["id"], "yes")
+            after = next(c for c in next(i for i in g["axes"]["writing"]["items"] if i["id"] == "w_venue")["children"] if c["id"] == mine["id"])
+            self.assertEqual((after["state"], after["mark"], after["by"]), ("done", "yes", "you"))
+            row = next(i for s in e.venue()["roadmap"]["steps"] for i in s["items"] if "v:" + i["key"] == mine["id"])
+            self.assertEqual(row["mark"], "fixed")
+            e.garden_mark(mine["id"], "clear")
+            row = next(i for s in e.venue()["roadmap"]["steps"] for i in s["items"] if "v:" + i["key"] == mine["id"])
+            self.assertIsNone(row["mark"])
+            with self.assertRaises(BadRequest):
+                e.garden_mark(mine["id"], "maybe")
+
+
 class HubUnits(unittest.TestCase):
     ROWS = [{"id": "td", "name": "temporal_dependency", "concepts": [{"id": "data-streams", "name": "Data streams", "weight": 9}, {"id": "anomaly-detection", "name": "AD", "weight": 9}]},
             {"id": "odad", "name": "ODAD", "concepts": [{"id": "data-streams", "name": "Data streams", "weight": 20}, {"id": "anomaly-detection", "name": "AD", "weight": 9},

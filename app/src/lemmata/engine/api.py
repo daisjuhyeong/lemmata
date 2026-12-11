@@ -1987,6 +1987,14 @@ class Engine:
         return out
 
     def garden_mark(self, item, state, note=None):
+        if isinstance(item, str) and item.startswith("v:"):      # a venue item: the mark lives with Ready to submit?, so it counts in both places
+            want = {"yes": "fixed", "na": "leave", "clear": "open"}.get(state)
+            if not want:
+                raise BadRequest("state must be yes, na or clear")
+            mk = taxmod.load_marks(self.hub)
+            surveymod.mark(mk, item[2:], want, now_iso())
+            self.hub.write_json(taxmod.MARKS_STORE, mk)
+            return self.garden()
         d = gardenmod.mark(gardenmod.load(self.hub), item, state, note, now_iso())
         self.hub.write_json(gardenmod.STORE, d)
         return self.garden()
