@@ -316,6 +316,16 @@ if HubBase is not None:
                 GH.BUDGET = old
 
 
+class Care(unittest.TestCase):
+    def test_adding_waters_editing_prunes(self):
+        evs = [{"kind": "commit", "repo": "p", "time": "2026-12-10T10:00:00Z", "subject": "intro", "files": [{"path": "main.tex", "status": "M"}]},
+               {"kind": "commit", "repo": "c", "time": "2026-12-09T10:00:00Z", "subject": "new exp", "files": [{"path": "exp2.py", "status": "A"}]},
+               {"kind": "run", "repo": "c", "time": "2026-12-11T09:00:00Z", "subject": "run 3", "files": []},
+               {"kind": "worktree", "repo": "c", "time": "2026-12-11T10:00:00Z", "files": []}]
+        out = G.care(evs, {"p": "paper", "c": "code"})
+        self.assertEqual([(c["act"], c["what"]) for c in out], [("water", "Ran an experiment"), ("prune", "Edited the paper"), ("water", "Added code or results")])
+
+
 class Lifecycle(unittest.TestCase):
     def test_stages(self):
         from lemmata.hub.garden import lifecycle

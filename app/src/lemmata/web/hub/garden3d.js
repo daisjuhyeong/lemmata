@@ -316,6 +316,10 @@ export function createGarden(canvas, labels, hooks) {
   const world = new THREE.Group(); scene.add(world);
   const groundGrp = new THREE.Group(); world.add(groundGrp);
   let plants = [], rootNodes = [], picks = [], labelEls = [], data = null, focus = null, hover = null;
+  // The garden moves (sway, a slow turn) for MOTION ms after something happens, then settles and stops drawing.
+  const MOTION = 5000;
+  let motionAt = performance.now(), renderUntil = 0, effects = [], raf = 0, visible = true;
+  function wake(motion) { const n = performance.now(); if (motion) motionAt = n; else renderUntil = Math.max(renderUntil, n + 400); if (!raf && visible) raf = requestAnimationFrame(frame); }
   const view = { az: -0.35, el: 0.32, dist: 14, target: new THREE.Vector3(0, 0.6, 0) };
   const goal = { az: view.az, el: view.el, dist: view.dist, target: view.target.clone() };
   let width = 1, height = 1, t0 = performance.now(), grow = reduce ? 1 : 0;
@@ -357,7 +361,7 @@ export function createGarden(canvas, labels, hooks) {
   }
 
   function build(d) {
-    data = d;
+    data = d; wake(true);
     for (const p of plants) world.remove(p.group);
     for (const n of rootNodes) world.remove(n.mesh);
     world.children.filter(o => o.userData && o.userData.shared).forEach(o => world.remove(o));
@@ -453,7 +457,7 @@ export function createGarden(canvas, labels, hooks) {
   }
 
   function overview(now) {
-    focus = null;
+    focus = null; wake(true);
     const n = plants.length || 1;
     const xs = plants.map(p => p.base.x);
     const span = plants.length ? Math.max(...xs) - Math.min(...xs) : 0;
@@ -468,7 +472,7 @@ export function createGarden(canvas, labels, hooks) {
   function select(rid) {
     const p = plants.find(q => q.r.id === rid);
     if (!p) return;
-    focus = rid;
+    focus = rid; wake(true);
     goal.dist = clamp(p.height * 2.6 + 3.2, 5.5, 11);
     goal.el = 0.2;
     // the drawer covers the right of the garden on a wide screen: put the plant in the left part of the view
@@ -494,11 +498,12 @@ export function createGarden(canvas, labels, hooks) {
   canvas.addEventListener('pointerdown', ev => {
     canvas.setPointerCapture(ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    drag = { x: ev.clientX, y: ev.clientY, az: goal.az, el: goal.el }; moved = 0;
+    drag = { x: ev.clientX, y: ev.clientY, az: goal.az, el: goal.el }; moved = 0; wake(true);
     canvas.classList.add('dragging');
     hooks.onInteract && hooks.onInteract();
   });
   canvas.addEventListener('pointermove', ev => {
+    wake(drag ? true : false);
     if (pointers.has(ev.pointerId)) {
       const prev = pointers.get(ev.pointerId);
       if (pointers.size === 2) {
@@ -541,6 +546,7 @@ export function createGarden(canvas, labels, hooks) {
   canvas.addEventListener('pointercancel', end);
   canvas.addEventListener('pointerleave', () => { hooks.onHover && hooks.onHover(null); });
   function zoom(f) {
+    wake(true);
     goal.dist = clamp(goal.dist * f, 2.8, 40);
     if (focus && goal.dist > 12) overview();
   }
@@ -551,28 +557,30 @@ export function createGarden(canvas, labels, hooks) {
     width = Math.max(1, b.width); height = Math.max(1, b.height);
     renderer.setSize(width, height, false);
     camera.aspect = width / height; camera.updateProjectionMatrix();
+    wake(false);
   }
   const ro = new ResizeObserver(resize); ro.observe(canvas.parentElement); resize();
 
   const v = new THREE.Vector3();
-  let raf = 0, visible = true;
   const io = new IntersectionObserver(es => { visible = es[0].isIntersecting; if (visible && !raf) raf = requestAnimationFrame(frame); });
   io.observe(canvas);
   function frame(now) {
     raf = 0;
     if (!visible) return;
     const t = (now - t0) / 1000;
+    const idle = now - motionAt;
+    const amp = reduce ? 0 : clamp((MOTION - idle) / 1200, 0, 1);      // sway and turn ease out over the last 1.2 s
     const k = reduce ? 1 : 0.09;
     view.az += (goal.az - view.az) * k; view.el += (goal.el - view.el) * k; view.dist += (goal.dist - view.dist) * k;
     view.target.lerp(goal.target, k);
-    if (!drag && !focus && !reduce) goal.az += 0.0006;      // a slow turn while nobody touches it
+    if (!drag && !focus && !reduce) goal.az += 0.0006 * amp;      // a slow turn, only for a few seconds
     camera.position.set(view.target.x + view.dist * Math.cos(view.el) * Math.sin(view.az), view.target.y + view.dist * Math.sin(view.el), view.target.z + view.dist * Math.cos(view.el) * Math.cos(view.az));
     camera.lookAt(view.target);
     if (grow < 1) grow = Math.min(1, grow + 0.018);
     for (const p of plants) {
       const s = ease(grow) * (0.85 + 0.25 * clamp((p.r.score || 0) / 100, 0, 1));
       p.group.scale.setScalar(Math.max(0.001, s));
-      if (!reduce) for (const w of p.sway) { w.g.rotation.z = Math.sin(t * 1.1 + w.phase) * w.amp; w.g.rotation.x = Math.cos(t * 0.9 + w.phase) * w.amp * 0.6; }
+      if (!reduce) for (const w of p.sway) { w.g.rotation.z = Math.sin(t * 1.1 + w.phase) * w.amp * amp; w.g.rotation.x = Math.cos(t * 0.9 + w.phase) * w.amp * 0.6 * amp; }
       const dim = focus && focus !== p.r.id;
       p.group.traverse(o => { if (o.isMesh && o.material && o.material.opacity !== undefined && !o.userData.keep) { o.material.transparent = true; o.material.opacity = dim ? 0.28 : (o.material.userData.base ?? (o.material.userData.base = o.material.opacity)); } });
     }
@@ -586,13 +594,58 @@ export function createGarden(canvas, labels, hooks) {
       L.el.style.top = ((1 - v.y) / 2 * height - 6) + 'px';
       L.el.classList.toggle('dim', L.kind === 'plant' && !!focus && L.p.r.id !== focus);
     }
+    effects = effects.filter(e => e.step(now));
     renderer.render(scene, camera);
-    raf = requestAnimationFrame(frame);
+    const settled = Math.abs(goal.az - view.az) < 1e-4 && Math.abs(goal.el - view.el) < 1e-4 && Math.abs(goal.dist - view.dist) < 1e-3 && view.target.distanceTo(goal.target) < 1e-3;
+    if (drag || grow < 1 || effects.length || idle < MOTION || now < renderUntil || !settled) raf = requestAnimationFrame(frame);
   }
-  raf = requestAnimationFrame(frame);
+  if (!raf) raf = requestAnimationFrame(frame);
+
+  // --- care: watering for work that added something, pruning for work that changed what was there
+  const dropMat = new THREE.MeshStandardMaterial({ color: 0x7fb6d6, roughness: 0.2, transparent: true, opacity: 0.9 });
+  const dropGeo = new THREE.SphereGeometry(0.06, 10, 8);
+  const clipGeo = new THREE.PlaneGeometry(0.09, 0.05);
+  function care(rid, act) {
+    const p = plants.find(q => q.r.id === rid);
+    if (!p || reduce) return;
+    const top = p.base.y + p.height * 0.95, born = performance.now(), parts = [];
+    if (act === 'water') {
+      for (let i = 0; i < 32; i++) {
+        const m = new THREE.Mesh(dropGeo, dropMat); m.userData.keep = true;
+        const a = Math.random() * TAU, r = 0.15 + 0.35 * Math.random();
+        m.position.set(p.base.x + Math.cos(a) * r, top + 0.5 + Math.random() * 0.8, p.base.z + Math.sin(a) * r);
+        m.userData.v = 0; m.userData.delay = i * 45; m.visible = false; m.scale.y = 1.5;
+        world.add(m); parts.push(m);
+      }
+    } else {
+      for (let i = 0; i < 7; i++) {
+        const m = new THREE.Mesh(clipGeo, new THREE.MeshStandardMaterial({ color: 0x7a9a5c, side: THREE.DoubleSide, transparent: true, opacity: 1 })); m.userData.keep = true;
+        const a = Math.random() * TAU, r = 0.25 + 0.4 * Math.random();
+        m.position.set(p.base.x + Math.cos(a) * r, p.base.y + p.height * (0.45 + 0.45 * Math.random()), p.base.z + Math.sin(a) * r);
+        m.rotation.set(Math.random() * 3, Math.random() * 3, 0); m.userData.v = 0; m.userData.delay = i * 120; m.visible = false;
+        world.add(m); parts.push(m);
+      }
+    }
+    effects.push({ step(now) {
+      const age = now - born;
+      let alive = false;
+      for (const m of parts) {
+        if (!m.parent) continue;
+        if (age < m.userData.delay) { alive = true; continue; }
+        m.visible = true;
+        m.userData.v += act === 'water' ? 0.0009 : 0.0005;
+        m.position.y -= m.userData.v * 16;
+        if (act !== 'water') { m.rotation.x += 0.05; m.rotation.z += 0.03; m.material.opacity = Math.max(0, m.material.opacity - 0.008); }
+        if (m.position.y < p.base.y + 0.25 || (act !== 'water' && m.material.opacity <= 0)) { world.remove(m); if (act !== 'water') m.material.dispose(); continue; }
+        alive = true;
+      }
+      return alive;
+    } });
+    wake(true);
+  }
 
   return {
-    build, select, overview,
+    build, select, overview, care,
     focused: () => focus,
     destroy() { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); renderer.dispose(); },
   };

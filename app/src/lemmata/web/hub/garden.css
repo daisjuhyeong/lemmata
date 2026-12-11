@@ -86,6 +86,9 @@ main#g-root { max-width: 1480px; margin: 0 auto; padding: 28px 24px 64px; }
 .d-aspects { display: flex; flex-wrap: wrap; gap: 6px; }
 .d-asp { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); display: inline-flex; gap: 6px; }
 .d-asp.thin { border-color: color-mix(in srgb, var(--garden-stale) 60%, var(--border)); }
+.d-care { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.d-care li { padding-left: 10px; border-left: 3px solid var(--garden-leaf); overflow: hidden; text-overflow: ellipsis; }
+.d-care li.prune { border-left-color: var(--garden-stem); }
 .g-status { position: absolute; right: 14px; bottom: 12px; max-width: min(60%, 520px); font-size: 12px; color: var(--muted); background: var(--g-glass); padding: 4px 10px; border-radius: 999px; }
 .g-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font: italic 400 16px var(--font-serif); }
 .g-stage.fallback { height: auto; min-height: 200px; padding: 16px; background: var(--surface); }

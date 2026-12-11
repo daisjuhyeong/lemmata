@@ -56,3 +56,9 @@ last_reviewed: 2026-12-11
   submit" when the score would bloom); submitted and rebuttal bloom, with the next date on the calendar; accepted bears
   fruit; rejected goes back to budding. Set in the drawer's Overview. [garden](screenshots/submission.png)
 - Python 355 OK, 2 skipped.
+- Care (founder's idea): recent commits and runs become care. A run, or a commit that adds files, waters the plant;
+  a commit that only edits or deletes prunes it (`engine/garden.py care`). On opening the garden, work done since the
+  last visit plays once (drops fall, or clippings fall). The drawer lists the recent care. [watering](screenshots/watering.png)
+- Motion: the garden sways and turns for 5 s after something happens (load, click, drag, zoom, care), eases out, then
+  stops drawing (no frames while still; checked in the browser).
+- Roots: add a root with its research, put research in or take it out of any root, delete suggested or own roots.

@@ -151,6 +151,25 @@ function renderGarden() {
   }
   S.garden.build(S.data);
   if (S.focus) S.garden.select(S.focus);
+  careSinceLastVisit();
+}
+// Work done since you last looked: water for what added something, pruning for what changed what was there.
+function careSinceLastVisit() {
+  let seen = {}; try { seen = JSON.parse(localStorage.getItem('lemmata.garden.seen') || '{}'); } catch (e) { /* none */ }
+  const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString();
+  let delay = 300;
+  for (const r of S.data.research || []) {
+    const cs = r.care || [];
+    if (!cs.length) continue;
+    const since = seen[r.id] || weekAgo;
+    const fresh = cs.filter(c => c.time > since);
+    seen[r.id] = cs[0].time > (seen[r.id] || '') ? cs[0].time : seen[r.id];
+    for (const act of ['water', 'prune']) {
+      if (!fresh.some(c => c.act === act)) continue;
+      setTimeout(() => S.garden && S.garden.care(r.id, act), delay); delay += 900;
+    }
+  }
+  try { localStorage.setItem('lemmata.garden.seen', JSON.stringify(seen)); } catch (e) { /* private mode */ }
 }
 function tip(u, ev) {
   const t = $('g-tip');
@@ -248,6 +267,12 @@ function tabOverview(d, r) {
   d.append(h('div', { class: 'd-sec' }, 'Open'), h('div', { class: 'd-open' },
     target('lemmata', L.lemmata, 'In Lemmata'), L.vscode && target('vscode', L.vscode), L.github && target('github', L.github), L.overleaf && target('overleaf', L.overleaf),
     !L.overleaf && L.paper && target('github', L.paper, 'Paper'), L.claude && target('claude', L.claude)));
+  if ((r.care || []).length) {
+    const day = x => x ? new Date(x).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+    d.append(h('div', { class: 'd-sec' }, 'Recent care'), h('ul', { class: 'd-care' }, r.care.slice(0, 5).map(c =>
+      h('li', { class: c.act }, h('b', null, c.act === 'water' ? 'Watered' : 'Pruned'), ' ' + c.what + (c.subject ? ': ' + c.subject : ''), h('span', { class: 'g-note' }, ' · ' + day(c.time))))),
+      h('p', { class: 'g-note' }, 'Adding something (a run, new files, new text) waters the plant; changing what is there prunes it.'));
+  }
   const mine = (S.data.roots || []).filter(x => (x.projects || []).includes(r.id));
   if (mine.length) d.append(h('div', { class: 'd-sec' }, 'Roots'), h('div', { class: 'g-chips' }, mine.map(x => h('button', { type: 'button', class: 'g-chip', onclick: () => openRoots(x.id) }, x.name))));
 }

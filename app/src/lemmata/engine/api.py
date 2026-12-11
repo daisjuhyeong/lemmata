@@ -1977,6 +1977,10 @@ class Engine:
         out = gardenmod.build(self._garden_ctx(), gardenmod.load(self.hub)["marks"])
         out["deadlines"] = trailmod.load_deadlines(self.hub)["deadlines"]
         try:
+            out["care"] = gardenmod.care(self._ensure()["events"], self._roles())
+        except Exception:      # care is decoration; the garden must not fail for it
+            out["care"] = []
+        try:
             out["todo"] = [{k: i.get(k) for k in ("key", "kind", "group", "text", "why", "target", "needs_you", "due")} for i in self.todo()["items"]][:30]
         except Exception:
             out["todo"] = []

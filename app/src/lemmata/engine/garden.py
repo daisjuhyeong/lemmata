@@ -325,6 +325,27 @@ def evaluate(ctx, marks):
     return axes
 
 
+def care(events, roles, limit=12):
+    """Recent work as garden care, newest first (the founder's idea, 2026-12-11): adding something waters the plant (an
+    experiment run, a commit that adds files, new text in the paper), changing what is there prunes it (a commit that only
+    edits or deletes)."""
+    out = []
+    for ev in sorted((e for e in events or [] if e.get("kind") in ("commit", "run")), key=lambda e: e.get("time") or "", reverse=True):
+        role = roles.get(ev.get("repo")) or "code"
+        st = {f.get("status") for f in ev.get("files") or []}
+        if ev["kind"] == "run":
+            act, what = "water", "Ran an experiment"
+        elif "A" in st:
+            act, what = "water", "Added to the paper" if role == "paper" else "Added code or results"
+        else:
+            act, what = "prune", "Edited the paper" if role == "paper" else "Edited the code"
+        out.append({"act": act, "what": what, "subject": (ev.get("subject") or "")[:120], "time": ev.get("time") or "", "repo": role,
+                    "files": len(ev.get("files") or [])})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def aspects(axes):
     """-> [{aspect, done, total, score}]: the checklist regrouped by the review aspects a reviewer writes about."""
     out = []

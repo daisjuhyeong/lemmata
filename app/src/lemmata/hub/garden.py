@@ -180,7 +180,7 @@ def build(mgr, user, owner, data, today=None):
                      "kind": gd["kind"], "title": gd.get("title"), "core": gd.get("core"), "stage": gd["stage"], "score": gd["score"],
                      "axes": gd["axes"], "plant": gd["plant"], "concepts": gd["concepts"], "links": research_links(sm, pref),
                      "code_repo": sm.get("code_repo"), "deadlines": gd.get("deadlines") or [], "todo": gd.get("todo") or [],
-                     "counts": sm.get("counts"), "last_sync": sm.get("last_sync"), "stale": stale, "aspects": gd.get("aspects") or []})
+                     "counts": sm.get("counts"), "last_sync": sm.get("last_sync"), "stale": stale, "aspects": gd.get("aspects") or [], "care": gd.get("care") or []})
         lifecycle(rows[-1], pref.get("submission"))
     ids = {r["id"] for r in rows}
     roots = [dict(r, projects=[p for p in r.get("projects") or [] if p in ids]) for r in g["roots"]]
