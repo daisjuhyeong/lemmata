@@ -1,7 +1,7 @@
 ---
 type: handoff
 owner_agent: lead
-status: built on s48-one-checklist, PR into s43-garden
+status: built on s48-one-checklist, PR #9 into next
 sources:
   - "founder in the project thread, 2026-12-11 09:42 UTC: '체크리스트가 정원으로 했으면 좋겠어. ready to submit이 support해줄 수 있게.'"
   - "feature review 2026-12-11: https://claude.ai/artifact/PP4ie7RN9X6XaQqnuEFmMW"
