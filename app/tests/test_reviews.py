@@ -282,5 +282,62 @@ class SoundRules(unittest.TestCase):
         self.assertIn("hyperparameter", p["lines"][0]["quote"])
 
 
+# S49-04: sentences shaped like the ones the real-paper run flagged wrongly (a name or a definition in the same sentence)
+PAPER3 = r"""\documentclass{article}
+\newcommand{\Pset}{\mathcal{P}}
+\newcommand{\B}{\mathcal{B}}
+\newcommand{\FA}{F_{\mathrm{alm}}}
+\begin{document}
+\section{Introduction}
+Alarms matter.
+\section{Preliminaries}
+The prediction set is defined as $\Pset = \{P_1, P_2\}$ and $\Pset$ is used in every metric.
+Then $\B = \{b_1, b_2\}$ is the set of alarm times, and $\B$ grows.
+\section{Framework}
+We report the F1 alarm $\FA$ for each detector.
+We threshold $\iota$ at 0.3 for every metric.
+Line one.
+Line two.
+Line three.
+Here $\FA$ is the correlation between ranks, and $\B$ is the alarm time of each range.
+Let $\iota$ be the inversion index of the ranking.
+The value $\rho$ is negative rather than because their scores move; $\rho$ is the alarm coupling.
+\end{document}
+"""
+
+
+class SameSentence(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        (root / ".lemmata").mkdir()
+        (root / ".lemmata" / "project.json").write_text(json.dumps({"schema": "lemmata.project/1", "name": "p3", "repos": [{"id": "paper", "role": "paper", "path": "paper"}]}))
+        paper = root / "paper"
+        paper.mkdir()
+        git(paper, "init", "-q")
+        (paper / "main.tex").write_text(PAPER3)
+        git(paper, "add", "-A")
+        git(paper, "commit", "-qm", "v1")
+        e = Engine(root)
+        e.scan()
+        self.items = {i["id"]: i for i in e.reviews()["soundness"]["items"]}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_named_in_the_same_sentence_is_not_used_before(self):
+        flow = [i["id"] for i in self.items["flow"]["issues"]]
+        self.assertNotIn("f:before:\\FA", flow)        # "the F1 alarm $\\FA$"
+        self.assertNotIn("f:before:\\B", flow)         # "$\\B = ...$ is the set of alarm times"
+        self.assertIn("f:before:\\iota", flow)         # "We threshold $\\iota$" names nothing
+
+    def test_macros_are_not_symbols_never_defined(self):
+        never = [i for i in self.items["notation"]["issues"] if i["id"].startswith("n:never:")]
+        self.assertFalse(any("Pset" in i["text"] for i in never), never)
+
+    def test_a_clause_is_not_a_second_meaning(self):
+        self.assertFalse(any(i["id"] == "n:conflict:\\rho" for i in self.items["notation"]["issues"]), self.items["notation"]["issues"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -443,14 +443,15 @@ def sound_rules(P, notation, findings, claims_doc, numbers=None, defined=None):
             continue
         m0 = s["meanings"][0]
         a, b = order.get((s["first"]["path"], s["first"]["line"])), order.get((m0["loc"]["path"], m0["loc"]["line"]))
-        if a is not None and b is not None and a >= front and b - a >= 3 and not m0.get("in_appendix"):
+        if a is not None and b is not None and a >= front and b - a >= 3 and not m0.get("in_appendix") and not _named_here(P, a, s["key"]):
             out["flow"].append({"id": "f:before:%s" % s["key"], "kind": "flow",
                                 "text": "$%s$ is used before the paper says what it is (“%s”, %d lines later)." % (s["key"], m0["text"], b - a),
                                 "where": [dict(s["first"], quote=s["key"]), dict(m0["loc"], quote=m0["text"])], "source": "rules"})
     out["flow"] += roadmap_gaps(P)
     # symbols the main text uses again and again without ever saying what they are: one issue for all of them
     never = [s for s in (notation or {}).get("symbols", []) if not s.get("meaning") and not s.get("ignored") and not s.get("appendix_only")
-             and s.get("uses", 0) >= 2 and s["key"] not in INDEX_SYMBOLS and s.get("first")]
+             and s.get("uses", 0) >= 2 and s["key"] not in INDEX_SYMBOLS and s.get("first") and s["key"] not in (defined or ())
+             and not _named_here(P, order.get((s["first"]["path"], s["first"]["line"])), s["key"])]
     if never:
         never.sort(key=lambda s: -s["uses"])
         out["notation"].append({"id": "n:never:" + "+".join(sorted(s["key"] for s in never))[:180], "kind": "notation",
@@ -691,9 +692,52 @@ WEAK_MEANING = set("highest lowest best worst small large big high low higher lo
                    "first last final main other new old good bad strong weak full total overall".split())
 
 
+CONNECTIVES = set("rather than because their which that whose since although though while whereas so thus hence therefore not".split())
+
+
 def _weak_meaning(t):
+    """A 'meaning' that is no name for a thing: a lone adjective ("highest") or a clause cut mid-sentence ("negative rather than because their")."""
     w = _sq(t).split()
-    return not w or (len(w) == 1 and (w[0] in WEAK_MEANING or w[0].endswith("est"))) or all(x in WEAK_MEANING for x in w)
+    return (not w or (len(w) == 1 and (w[0] in WEAK_MEANING or w[0].endswith("est"))) or all(x in WEAK_MEANING for x in w)
+            or any(x in CONNECTIVES for x in w))
+
+
+DEF_CUE = re.compile(r"\b(?:denote[sd]?|called|define[sd]?|we write|refer(?:red)? to as|is the|are the|is a|is an|stands for|represents?|"
+                     r"the set of|the number of|let)\b|:=|\\coloneqq|\\triangleq|\\equiv", re.I)
+NOT_NAMING = set("use uses using compute computes apply applies set get obtain where and or of with to by for from in on as is are be then "
+                 "than so if at that this when while between over under into via per".split())
+
+
+def _named_here(P, i, key):
+    """Does the sentence where a symbol first appears also say what it is? "the prediction set $\\Pset = ...$",
+    "$\\B = ...$ is the set of alarm times", "F1 alarm $\\FA$": a name right before it, a definition cue, or the symbol
+    on the left of '=' in its own math."""
+    if P is None or i is None or i >= len(P.lines):
+        return False
+    code = P.lines[i].code + " " + (P.lines[i + 1].code if i + 1 < len(P.lines) else "")
+    mk = re.search(re.escape(key) + r"(?![A-Za-z])", code)
+    k = mk.start() if mk else -1
+    if k < 0:
+        return bool(DEF_CUE.search(code))
+    if DEF_CUE.search(code[max(0, k - 60):k + len(key) + 80]):
+        return True
+    if re.match(r"\s*(?:_\{[^}]*\}|_\w)?\s*(?:=|:=|\\coloneqq|\\triangleq|\\equiv)", code[k + len(key):]):
+        return True
+    if "$" not in code and "\\(" not in code:
+        return False                              # a line of a display equation: no prose around the symbol
+    before = code[:k]
+    opened = max(before.rfind("$"), before.rfind("\\("))
+    if opened >= 0 and before.count("$") % 2 == 1 or before.rfind("\\(") > before.rfind("\\)"):
+        if before[opened:].strip("$\\( "):
+            return False                          # inside a formula after other terms: "a + F", no name
+        before = before[:opened]
+    before = re.sub(r"\\[A-Za-z]+\*?|[_^]\{[^}]*\}|[_^]\w", " ", before)
+    words = [w.lower() for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-]*", before[-40:])][-2:]
+    return len(words) == 2 and not any(w in NOT_NAMING or w in STOPW_EN for w in words)      # "F1 alarm $\\FA$", not "We threshold $\\iota$"
+
+
+STOPW_EN = set("the a an of in for to by with that which where and or at on from as when if then is are be we our this these those its "
+               "each every any all some such given".split())
 
 
 def count_mismatches(P):
