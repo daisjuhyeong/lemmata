@@ -24,7 +24,7 @@ function h(tag, attrs, ...kids) {
 const svgNS = 'http://www.w3.org/2000/svg';
 function s(tag, attrs, ...kids) { const el = document.createElementNS(svgNS, tag); for (const k in attrs || {}) el.setAttribute(k, attrs[k]); for (const c of kids.flat()) if (c) el.append(c); return el; }
 const clear = el => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
-const TAURI = !!(window.__TAURI__ || window.__TAURI_INTERNALS__);
+const APP = !!(window.__TAURI__ || window.__TAURI_INTERNALS__) || /Lemmata|Tauri/i.test(navigator.userAgent);
 
 async function api(method, path, body) {
   const opt = { method, cache: 'no-store', headers: {} };
@@ -55,13 +55,18 @@ const R = id => (S.data.research || []).find(r => r.id === id);
 
 /* ---------- boot ---------- */
 async function load() {
-  try { S.data = await api('GET', '/api/hub/garden?today=' + iso(new Date())); }
-  catch (e) {
+  try {
+    S.data = await api('GET', '/api/hub/garden?today=' + iso(new Date()));
+    try { localStorage.setItem('lemmata.garden.last', JSON.stringify({ at: new Date().toISOString(), data: S.data })); } catch (e) { /* full or private */ }
+  } catch (e) {
     if (e.status === 401) { location.replace('/'); return; }
-    $('g-loading').textContent = e.message;
-    return;
+    // offline (the hub is asleep, or Tailscale is off): show the garden as it was last seen, read-only
+    let last = null; try { last = JSON.parse(localStorage.getItem('lemmata.garden.last') || 'null'); } catch (x) { /* none */ }
+    if (!e.network || !last) { $('g-loading').textContent = e.message; return; }
+    S.data = last.data; S.offline = last.at;
   }
   render();
+  if (S.offline) toast('Lemmata is not reachable. This is your garden as of ' + new Date(S.offline).toLocaleString() + '.');
 }
 function render() {
   hero(); chips(); renderGarden(); renderCal(); renderOngoing();
@@ -152,13 +157,13 @@ function fallback() {
 }
 
 /* ---------- drawer: one research ---------- */
-const AXC = { writing: '#5f9a6a', experiments: '#6c5a44', design: '#b08a62' };
+const AXC = { writing: 'var(--garden-leaf)', experiments: 'var(--garden-stem)', design: 'var(--garden-root)' };
 function rings(r, size) {
   const svg = s('svg', { width: size, height: size, viewBox: '0 0 120 120', role: 'img', 'aria-label': 'Writing ' + r.axes.writing.score + ', experiments ' + r.axes.experiments.score + ', design ' + r.axes.design.score });
   [['writing', 50], ['experiments', 38], ['design', 26]].forEach(([a, rad]) => {
     const c = 2 * Math.PI * rad, v = r.axes[a].score / 100;
     svg.append(s('circle', { cx: 60, cy: 60, r: rad, fill: 'none', stroke: 'currentColor', 'stroke-opacity': '.1', 'stroke-width': 9 }));
-    svg.append(s('circle', { cx: 60, cy: 60, r: rad, fill: 'none', stroke: AXC[a], 'stroke-width': 9, 'stroke-linecap': 'round', 'stroke-dasharray': (c * v) + ' ' + c, transform: 'rotate(-90 60 60)' }));
+    svg.append(s('circle', { cx: 60, cy: 60, r: rad, fill: 'none', style: 'stroke:' + AXC[a], 'stroke-width': 9, 'stroke-linecap': 'round', 'stroke-dasharray': (c * v) + ' ' + c, transform: 'rotate(-90 60 60)' }));
   });
   const t = s('text', { x: 60, y: 66, 'text-anchor': 'middle', 'font-size': 19, 'font-weight': 600, fill: 'currentColor' }); t.textContent = r.score + '%';
   svg.append(t);
@@ -176,12 +181,10 @@ function icon(k) { const p = s('path', { d: ICON[k] || ICON.url, fill: k === 'ur
 function openLink(url) {
   if (!url) return;
   if (url.startsWith('/')) { location.href = url; return; }
-  if (TAURI) {
-    const t = window.__TAURI__;
-    const inv = t && (t.core && t.core.invoke || t.invoke);
-    if (inv) { inv('open_external', { url }).catch(() => window.open(url, '_blank', 'noopener')); return; }
-  }
-  if (/^https:/.test(url)) window.open(url, '_blank', 'noopener'); else location.href = url;      // vscode://, cursor://, claude:// open the app
+  // In the desktop app the window may not open a new one: navigating hands the link to macOS (desktop server.rs), which
+  // opens the browser for https and VS Code, Cursor or Claude for their own links. In a browser https opens a new tab.
+  if (/^https:/.test(url) && !APP) { const w = window.open(url, '_blank', 'noopener'); if (w !== null) return; }
+  location.href = url;
 }
 function target(k, url, label) {
   return h('a', { class: 'tg', href: url || '#', onclick: ev => { ev.preventDefault(); openLink(url); }, title: url || '' }, icon(k), label || TWORD[k] || k);

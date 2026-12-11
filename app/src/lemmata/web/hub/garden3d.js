@@ -68,7 +68,7 @@ function growPlant(r, opts) {
   grp.userData = { type: 'plant', rid: r.id };
   const ax = r.axes || {};
   const exp = (ax.experiments ? ax.experiments.score : 0) / 100, wri = (ax.writing ? ax.writing.score : 0) / 100, des = (ax.design ? ax.design.score : 0) / 100;
-  const tint = new THREE.Color(r.color || '#8aa');
+  const tint = new THREE.Color(r.color || getComputedStyle(document.documentElement).getPropertyValue('--garden-fallback').trim() || 'gray');
   const picks = [], tips = [];
 
   // pot, tinted by the research colour; its rim carries the colour band

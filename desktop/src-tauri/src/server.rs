@@ -117,12 +117,20 @@ pub fn allow_navigation(app: &AppHandle, u: &Url) -> bool {
             open_external(app, u);
             false
         }
+        // S46: the research garden's on-going links open the researcher's own apps (VS Code, Cursor, Claude), not the window
+        s if APP_SCHEMES.contains(&s) => {
+            open_external(app, u);
+            false
+        }
         _ => true,
     }
 }
 
+/// Link schemes the garden may hand to macOS to open an app. Anything else is not opened.
+const APP_SCHEMES: &[&str] = &["vscode", "vscode-insiders", "cursor", "claude"];
+
 pub fn open_external(app: &AppHandle, u: &Url) {
-    if matches!(u.scheme(), "http" | "https") {
+    if matches!(u.scheme(), "http" | "https") || APP_SCHEMES.contains(&u.scheme()) {
         let _ = app.opener().open_url(u.as_str(), None::<&str>);
     }
 }
