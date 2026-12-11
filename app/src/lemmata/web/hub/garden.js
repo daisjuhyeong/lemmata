@@ -463,12 +463,15 @@ function calWeek() {
     el.title = e.title + ' · ' + e.label;
     el.style.setProperty('--c', e.color);
     el.style.left = `calc(${s0 * colW}% + 4px)`; el.style.width = `calc(${(s1 - s0 + 1) * colW}% - 8px)`;
-    requestAnimationFrame(() => { el.style.top = (headH() + 10 + ln[i] * 38) + 'px'; });
+    el.dataset.lane = ln[i];
     el.addEventListener('keydown', ev => { if (ev.key === 'Enter') editEvent(e, el); });
     if (e.editable) dragEvent(el, e, cols, first, n);
     else el.addEventListener('click', () => editEvent(e, el));
     layer.append(el);
   });
+  // one layout read for every event (reading the header height per event forced a layout each time)
+  const hh = headH();
+  for (const el of layer.children) el.style.top = (hh + 10 + Number(el.dataset.lane) * 38) + 'px';
   // drag across days to add a goal
   let sel = null;
   cols.addEventListener('pointerdown', ev => {
@@ -476,9 +479,13 @@ function calWeek() {
     sel = { a: c.dataset.d, b: c.dataset.d, ghost: h('div', { class: 'ev ghost' }) };
     layer.append(sel.ghost); place(); cols.setPointerCapture(ev.pointerId);
   });
-  cols.addEventListener('pointermove', ev => { if (!sel) return; const c = document.elementFromPoint(ev.clientX, ev.clientY); const dd = c && c.closest && c.closest('[data-d]'); if (dd) { sel.b = dd.dataset.d; place(); } });
+  cols.addEventListener('pointermove', ev => {
+    if (!sel) return;
+    const b = cols.getBoundingClientRect(), k = Math.max(0, Math.min(n - 1, Math.floor((ev.clientX - b.left) / (b.width / n))));
+    const d = iso(days[k]); if (d !== sel.b) { sel.b = d; place(); }
+  });
   cols.addEventListener('pointerup', ev => { if (!sel) return; const [a, b] = [sel.a, sel.b].sort(); sel.ghost.remove(); sel = null; newGoal(a, b, ev); });
-  function place() { const [a, b] = [sel.a, sel.b].sort(); const s0 = daysBetween(first, a), s1 = daysBetween(first, b); sel.ghost.style.left = `calc(${s0 * colW}% + 4px)`; sel.ghost.style.width = `calc(${(s1 - s0 + 1) * colW}% - 8px)`; sel.ghost.style.top = (headH() + 10 + (Math.max(-1, ...ln) + 1) * 38) + 'px'; }
+  function place() { const [a, b] = [sel.a, sel.b].sort(); const s0 = daysBetween(first, a), s1 = daysBetween(first, b); sel.ghost.style.left = `calc(${s0 * colW}% + 4px)`; sel.ghost.style.width = `calc(${(s1 - s0 + 1) * colW}% - 8px)`; sel.ghost.style.top = (hh + 10 + (Math.max(-1, ...ln) + 1) * 38) + 'px'; }
 }
 function dragEvent(el, e, cols, first, n) {
   el.addEventListener('pointerdown', ev => {
@@ -511,18 +518,38 @@ function calMonth() {
   const start = monday(m0), today = iso(new Date());
   $('g-cal-title').textContent = MONTH[m0.getMonth()] + ' ' + m0.getFullYear();
   const body = clear($('g-cal-body'));
-  const g = h('div', { class: 'cm' }, DAY.map(d => h('div', { class: 'hd' }, d)));
+  const g = h('div', { class: 'cm' }, h('div', { class: 'cm-hd' }, DAY.map(d => h('div', null, d))));
   const evs = calEvents();
-  for (let i = 0; i < 42; i++) {
-    const d = addDays(start, i), k = iso(d);
-    if (i >= 35 && d.getMonth() !== m0.getMonth()) break;
-    const cell = h('div', { class: (d.getMonth() !== m0.getMonth() ? 'out ' : '') + (k === today ? 'today' : ''), 'data-d': k }, h('span', { class: 'dn' }, d.getDate()));
-    const here = evs.filter(e => e.start <= k && e.end >= k).slice(0, 3);
-    for (const e of here) { const m = h('span', { class: 'mev ' + e.kind, title: e.title + ' · ' + e.label }, e.title); m.style.setProperty('--c', e.color); m.addEventListener('click', ev => { ev.stopPropagation(); editEvent(e, m); }); cell.append(m); }
-    const more = evs.filter(e => e.start <= k && e.end >= k).length - here.length;
-    if (more > 0) cell.append(h('span', { class: 'g-note' }, '+' + more));
-    cell.addEventListener('click', ev => newGoal(k, k, ev));
-    g.append(cell);
+  const LANES = 3;
+  for (let w = 0; w < 6; w++) {
+    const w0 = addDays(start, w * 7);
+    if (w >= 5 && w0.getMonth() !== m0.getMonth()) break;
+    const first = iso(w0), last = iso(addDays(w0, 6));
+    const row = h('div', { class: 'cm-wk' });
+    const cells = h('div', { class: 'cm-days' });
+    const inWeek = evs.filter(e => e.end >= first && e.start <= last).sort((x, y) => x.start.localeCompare(y.start) || y.end.localeCompare(x.end));
+    const ln = lanes(inWeek);
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(w0, i), k = iso(d);
+      const cell = h('div', { class: (d.getMonth() !== m0.getMonth() ? 'out ' : '') + (k === today ? 'today' : ''), 'data-d': k }, h('span', { class: 'dn' }, d.getDate()));
+      const hidden = inWeek.filter((e, j) => ln[j] >= LANES && e.start <= k && e.end >= k).length;
+      if (hidden) cell.append(h('span', { class: 'cm-more' }, '+' + hidden));
+      cell.addEventListener('click', ev => newGoal(k, k, ev));
+      cells.append(cell);
+    }
+    const bars = h('div', { class: 'cm-bars' });
+    inWeek.forEach((e, j) => {
+      if (ln[j] >= LANES) return;
+      const s0 = Math.max(0, daysBetween(first, e.start)), s1 = Math.min(6, daysBetween(first, e.end));
+      const cls = 'mev ' + e.kind + (e.done ? ' done' : '') + (e.start < first ? ' cont-l' : '') + (e.end > last ? ' cont-r' : '');
+      const m = h('button', { type: 'button', class: cls, title: e.title + ' · ' + e.label + ' · ' + e.start + (e.end !== e.start ? ' – ' + e.end : '') }, e.kind === 'deadline' ? '⚑ ' : '', e.title);
+      m.style.setProperty('--c', e.color);
+      m.style.left = `calc(${s0 * 100 / 7}% + 3px)`; m.style.width = `calc(${(s1 - s0 + 1) * 100 / 7}% - 6px)`; m.style.top = (24 + ln[j] * 21) + 'px';
+      m.addEventListener('click', ev => { ev.stopPropagation(); editEvent(e, m); });
+      bars.append(m);
+    });
+    row.append(cells, bars);
+    g.append(row);
   }
   body.append(g);
 }
@@ -568,9 +595,25 @@ function editEvent(e, anchor) {
   f.addEventListener('submit', async ev => { ev.preventDefault(); p.hidden = true; await goalAct({ action: 'goal_edit', id: e.id, title: title.value.trim() || e.title, research: rs.value, start: sd.value, end: ed.value || sd.value, done: done.checked }); });
   p.append(f);
 }
+// Calendar changes show at once (optimistic); the hub's answer replaces them, and a refusal puts the old calendar back.
 async function goalAct(body) {
-  try { S.data = await api('POST', '/api/hub/garden', body); renderCal(); hero(); }
-  catch (e) { toast(e.message); renderCal(); }
+  const before = S.data.calendar, cal = (S.data.calendar || []).map(e => Object.assign({}, e));
+  const r = R(body.research);
+  if (body.action === 'goal_remove') S.data.calendar = cal.filter(e => e.id !== body.id);
+  else if (body.action === 'goal_edit') {
+    S.data.calendar = cal.map(e => e.id !== body.id ? e : Object.assign(e, ['title', 'research', 'start', 'end', 'done', 'kind'].reduce((o, k) => (k in body ? Object.assign(o, { [k]: body[k] }) : o), {}),
+      r ? { color: r.color, label: r.short || r.name } : {}));
+  } else if (body.action === 'goal_add' && r) {
+    cal.push({ id: 'tmp:' + Date.now(), research: r.id, title: body.title, start: body.start, end: body.end || body.start, kind: body.kind || 'goal', color: r.color, label: r.short || r.name, editable: false });
+    S.data.calendar = cal;
+  }
+  S.data.calendar.sort((a, b) => (a.start + a.end) < (b.start + b.end) ? -1 : 1);
+  renderCal();
+  const seq = (goalAct.seq = (goalAct.seq || 0) + 1);
+  try {
+    const d = await api('POST', '/api/hub/garden', body);
+    if (seq === goalAct.seq) { S.data = d; renderCal(); hero(); }      // a later change is already on screen: keep it
+  } catch (e) { S.data.calendar = before; toast(e.message); renderCal(); }
 }
 
 /* ---------- on-going ---------- */
@@ -591,7 +634,11 @@ function renderOngoing() {
     list.append(row);
   });
 }
-async function ongoingAct(body) { try { S.data = await api('POST', '/api/hub/garden', body); renderOngoing(); } catch (e) { toast(e.message); } }
+async function ongoingAct(body) {
+  const before = S.data.ongoing;
+  if (body.action === 'ongoing_remove' || body.action === 'ongoing_done') { S.data.ongoing = (S.data.ongoing || []).filter(o => o.id !== body.id); renderOngoing(); }
+  try { S.data = await api('POST', '/api/hub/garden', body); renderOngoing(); } catch (e) { S.data.ongoing = before; renderOngoing(); toast(e.message); }
+}
 function addOngoing(ev) {
   if (!(S.data.research || []).length) return toast('Add a research first.');
   const p = popAt(ev.currentTarget);

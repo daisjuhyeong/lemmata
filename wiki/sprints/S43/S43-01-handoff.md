@@ -62,3 +62,8 @@ last_reviewed: 2026-12-11
 - Motion: the garden sways and turns for 5 s after something happens (load, click, drag, zoom, care), eases out, then
   stops drawing (no frames while still; checked in the browser).
 - Roots: add a root with its research, put research in or take it out of any root, delete suggested or own roots.
+- Speed (founder found the calendar slow on real data): a garden change (goal, root, on-going, colour) no longer reads
+  every research again; the hub answers from the last read in memory (valid while the project's last sync is unchanged;
+  a checklist mark drops it). Calendar changes show at once and are put back if the hub refuses. One layout read per
+  week view instead of one per event. Drop to redraw: about 0.1 s on the demo hub.
+- Month view: a goal over several days is one bar, continued on the next row when the week changes. [month](screenshots/month.png)

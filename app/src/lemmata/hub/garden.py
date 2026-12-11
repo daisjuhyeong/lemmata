@@ -47,6 +47,16 @@ CACHE = "garden_last.json"
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="garden")
 _inflight = {}
 _flock = threading.Lock()
+# The last read of each research, kept in memory: a calendar or root change does not touch any research, so it answers
+# from here instead of reading every project again (that made dragging a goal slow). Valid while the project's last sync
+# is unchanged; a page load uses it for MEMO_LOAD seconds, a garden change for MEMO_ACT seconds. A checklist mark drops it.
+MEMO_LOAD, MEMO_ACT = 30.0, 900.0
+_memo = {}
+
+
+def forget(pid):
+    with _flock:
+        _memo.pop(pid, None)
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -142,25 +152,35 @@ def suggest_roots(rows, g):
     return out[:12]
 
 
-def build(mgr, user, owner, data, today=None):
+def build(mgr, user, owner, data, today=None, reuse=MEMO_LOAD):
     path = folder(data, user, owner)
     with _lock:
         g = load(path)
     today = today or date.today().isoformat()
     rows, errors, pending = [], [], []
     pids = list(mgr.ids(user))
+    memo = {}
+    for pid in pids:
+        m = _memo.get(pid)
+        if m and time.time() - m["at"] < reuse and m["key"] == _sync_key(mgr, pid):
+            memo[pid] = m
     with _flock:
         futs = {}
         for pid in pids:
+            if pid in memo:
+                continue
             f, started = _inflight.get(pid) or (None, 0)
             if f is None or (f.done() and time.time() - started > 60):    # a finished read left from long ago: read again
                 f = _pool.submit(_read_one, mgr, pid)
                 _inflight[pid] = (f, time.time())
             futs[pid] = f
-    _wait(list(futs.values()), timeout=BUDGET)
+    if futs:
+        _wait(list(futs.values()), timeout=BUDGET)
     for i, pid in enumerate(pids):
-        f, stale = futs[pid], None
-        if f.done():
+        f, stale = futs.get(pid), None
+        if f is None:
+            sm, gd = memo[pid]["sm"], memo[pid]["gd"]
+        elif f.done():
             with _flock:
                 if (_inflight.get(pid) or (None,))[0] is f:
                     del _inflight[pid]
@@ -215,8 +235,16 @@ def lifecycle(row, sub):
     return row
 
 
+def _sync_key(mgr, pid):
+    try:
+        return mgr.meta(pid).get("last_sync")
+    except Exception:
+        return None
+
+
 def _read_one(mgr, pid):
     t0 = time.time()
+    key = _sync_key(mgr, pid)
     sm = mgr.summary(pid)
     a = mgr.app(pid)
     with a.lock:
@@ -225,6 +253,8 @@ def _read_one(mgr, pid):
             a.engine.hub.write_json(CACHE, {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "summary": sm, "garden": gd})
         except Exception:       # the copy is only a fallback
             pass
+    with _flock:
+        _memo[pid] = {"at": time.time(), "key": key, "sm": sm, "gd": gd}
     dt = time.time() - t0
     if dt > 3:
         print("lemmata hub: garden read %s in %.1fs" % (pid, dt), file=sys.stderr, flush=True)

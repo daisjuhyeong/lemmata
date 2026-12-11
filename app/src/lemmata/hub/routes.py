@@ -569,7 +569,9 @@ class HubHandler(Handler):
                     raise ApiError(400, "bad_request", e.message)
             elif method != "GET":
                 raise ApiError(405, "method_not_allowed", "method not allowed")
-            return self._json(gardenhub.build(hub.mgr, user, owner, hub.data, q.get("today") if gardenhub.DATE_RE.match(q.get("today") or "") else None))
+            # a garden change (goal, root, on-going, colour) touches no research: answer from the last read of each one
+            return self._json(gardenhub.build(hub.mgr, user, owner, hub.data, q.get("today") if gardenhub.DATE_RE.match(q.get("today") or "") else None,
+                                              reuse=gardenhub.MEMO_ACT if method == "POST" else gardenhub.MEMO_LOAD))
         if (method, r) == ("POST", "/garden/mark"):
             body = self._body()
             pid = body.get("research")
@@ -578,7 +580,8 @@ class HubHandler(Handler):
             a = hub.mgr.app(pid)
             with a.lock:
                 a.engine.garden_mark(body.get("item"), body.get("state"), body.get("note"))
-            return self._json(gardenhub.build(hub.mgr, user, c.get("owner"), hub.data))
+            gardenhub.forget(pid)
+            return self._json(gardenhub.build(hub.mgr, user, c.get("owner"), hub.data, reuse=gardenhub.MEMO_ACT))
         if (method, r) == ("GET", "/admin/ab"):
             if not self._is_admin(dev):
                 raise ApiError(404, "not_found", "unknown route")

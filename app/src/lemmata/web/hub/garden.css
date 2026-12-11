@@ -169,14 +169,23 @@ main#g-root { max-width: 1480px; margin: 0 auto; padding: 28px 24px 64px; }
 .ev.done .tt { text-decoration: line-through; color: var(--muted); }
 .ev .grip { position: absolute; right: 0; top: 0; bottom: 0; width: 9px; cursor: ew-resize; }
 .ev.ghost { background: color-mix(in srgb, var(--accent) 18%, transparent); border-style: dashed; pointer-events: none; }
-.cm { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-.cm > div { min-height: 84px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 4px 5px; font-size: 11.5px; cursor: pointer; }
-.cm > div:nth-child(7n) { border-right: 0; }
-.cm > div.out { color: var(--muted-light); background: var(--surface); }
-.cm > div.hd { min-height: 0; background: var(--surface); color: var(--muted); cursor: default; text-align: center; padding: 6px; }
+.cm { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.cm-hd, .cm-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cm-hd > div { background: var(--surface); color: var(--muted); text-align: center; padding: 6px; font-size: 11.5px; border-bottom: 1px solid var(--border); }
+.cm-wk { position: relative; border-bottom: 1px solid var(--border); }
+.cm-wk:last-child { border-bottom: 0; }
+.cm-days > div { min-height: 96px; border-right: 1px solid var(--border); padding: 4px 5px; font-size: 11.5px; cursor: pointer; position: relative; }
+.cm-days > div:nth-child(7n) { border-right: 0; }
+.cm-days > div.out { color: var(--muted-light); background: var(--surface); }
 .cm .dn { font-weight: 600; }
-.cm > div.today .dn { color: var(--bg); background: var(--accent-dark); border-radius: 6px; padding: 0 5px; }
-.cm .mev { --c: var(--accent); display: block; margin-top: 2px; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--c) 28%, var(--bg)); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cm-days > div.today .dn { color: var(--bg); background: var(--accent-dark); border-radius: 6px; padding: 0 5px; }
+.cm-more { position: absolute; left: 5px; bottom: 3px; color: var(--muted); }
+.cm-bars { position: absolute; inset: 0; pointer-events: none; }
+.cm .mev { --c: var(--accent); position: absolute; height: 19px; pointer-events: auto; padding: 0 7px; border: 0; border-radius: 6px; font: inherit; font-size: 11.5px; text-align: left; color: var(--text); cursor: pointer;
+  background: color-mix(in srgb, var(--c) 28%, var(--bg)); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cm .mev.cont-l { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -3px; }
+.cm .mev.cont-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.cm .mev.done { opacity: .55; text-decoration: line-through; }
 .cm .mev.deadline { background: var(--bg); border-left: 3px solid var(--c); }
 
 /* --- on-going */

@@ -278,6 +278,24 @@ if HubBase is not None:
                 self.assertEqual(s, 200, g)
             self.assertFalse([x for x in g["roots"] if x["name"] in ("Streams", "Drift")])
 
+        def test_a_calendar_change_does_not_read_the_research_again(self):
+            from unittest import mock
+            self.signin()
+            s, r = self.api("POST", "/api/hub/projects", {"code_repo": "alice/demo-code"})
+            pid = r.get("id") or self.api("GET", "/api/hub/projects")[1]["projects"][0]["id"]
+            GH._memo.clear(); GH._inflight.clear()
+            self.api("GET", "/api/hub/garden")
+            with mock.patch.object(GH, "_read_one", side_effect=AssertionError("read again")) as ro:
+                s, g = self.api("POST", "/api/hub/garden", {"action": "goal_add", "research": pid, "title": "Fast", "start": "2026-12-16", "end": "2026-12-21"})
+                self.assertEqual(s, 200, g)
+                self.assertEqual(ro.call_count, 0)
+            self.assertIn(("Fast", "2026-12-16", "2026-12-21"), [(e["title"], e["start"], e["end"]) for e in g["calendar"]])
+            s, g = self.api("POST", "/api/hub/garden/mark", {"research": pid, "item": "d_who", "state": "yes"})
+            self.assertEqual(s, 200, g)     # a mark reads that research again
+            self.api("POST", "/api/hub/garden/mark", {"research": pid, "item": "d_who", "state": "clear"})
+            gid = next(e["id"] for e in g["calendar"] if e["title"] == "Fast")
+            self.assertEqual(self.api("POST", "/api/hub/garden", {"action": "goal_remove", "id": gid})[0], 200)
+
         def test_busy_research_waits_then_uses_last_copy(self):
             """A research whose lock is held (a sync) does not hold up the page: pending at first, the last copy later."""
             from lemmata.hub import garden as GH
@@ -290,7 +308,7 @@ if HubBase is not None:
                 mgr = self.hub.mgr
                 mgr.app(pid).engine.hub.write_json(GH.CACHE, {})
                 lock = mgr.app(pid).lock
-                GH._inflight.clear()      # a read left by an earlier test would answer at once
+                GH._inflight.clear(); GH._memo.clear()      # a read left by an earlier test would answer at once
                 lock.acquire()
                 try:
                     s, g = self.api("GET", "/api/hub/garden")
@@ -306,7 +324,7 @@ if HubBase is not None:
                 GH.BUDGET = 0.5
                 lock.acquire()
                 try:
-                    GH._inflight.clear()
+                    GH._inflight.clear(); GH._memo.clear()
                     s, g = self.api("GET", "/api/hub/garden")
                     self.assertEqual(g["pending"], [])
                     self.assertTrue(next(x for x in g["research"] if x["id"] == pid)["stale"])
