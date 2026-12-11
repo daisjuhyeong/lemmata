@@ -406,6 +406,10 @@ def sound_rules(P, notation, findings, claims_doc, numbers=None, defined=None):
         if sym is None or sym.get("ignored"):
             continue
         if i["kind"] == "conflict":
+            ms = [m for m in i["meanings"] if not _weak_meaning(m["text"])]
+            if len({_sq(m["text"]) for m in ms}) < 2:
+                continue                          # what is left is one meaning, or words like "highest", "small"
+            i = dict(i, meanings=ms)
             text = "$%s$ is used for different things: %s." % (i["symbol"], "; ".join("“%s”" % m["text"] for m in i["meanings"]))
             where = [dict(m["loc"], quote=m["text"]) for m in i["meanings"]]
         elif i["kind"] == "synonym":
@@ -588,7 +592,7 @@ def defined_macros(P, extra_texts=()):
     environments from \\newtheorem (their names are not commands, but keep them out of the way)."""
     from . import notation as nt
     names = set(nt.macros(P.lines)) if P is not None else set()
-    rx = re.compile(r"\\(?:(?:re|provide)?newcommand\*?|def|DeclareMathOperator\*?|DeclareRobustCommand\*?|NewDocumentCommand|newcommandx|let|"
+    rx = re.compile(r"\\(?:(?:re)?newcommand\*?|providecommand\*?|(?:g|e|x)?def|DeclareMathOperator\*?|DeclareRobustCommand\*?|NewDocumentCommand|newcommandx|let|"
                     r"DeclarePairedDelimiter(?:X|XPP)?|newacronym|SetMathAlphabet|DeclareMathSymbol|DeclareMathAlphabet)\s*\{?\s*\\([A-Za-z]+)")
     texts = [l.code for l in (P.lines if P is not None else [])] + list(extra_texts)
     for t in texts:
@@ -681,6 +685,17 @@ NUM_WORDS = {w: i for i, w in enumerate("zero one two three four five six seven 
 COUNT_RE = re.compile(r"\b(\d{1,4}|" + "|".join(NUM_WORDS) + r")\s+(?:(?:[A-Za-z\-]+)\s+){0,2}?(" + "|".join(COUNT_NOUNS) + r")\b", re.I)
 
 
+SUBSET_RE = re.compile(r"(?:\b(?:subset|only|top|first|last|remaining|selected|among|excluding|except|including|of these|of them|of which|out of)\b[^.;]{0,25}$)|(?:\bof\s*$)")
+SUBSET_AFTER = re.compile(r"^\s*(?:of|out of|from|in the subset|selected)\b")
+WEAK_MEANING = set("highest lowest best worst small large big high low higher lower larger smaller positive negative same different "
+                   "first last final main other new old good bad strong weak full total overall".split())
+
+
+def _weak_meaning(t):
+    w = _sq(t).split()
+    return not w or (len(w) == 1 and (w[0] in WEAK_MEANING or w[0].endswith("est"))) or all(x in WEAK_MEANING for x in w)
+
+
 def count_mismatches(P):
     """The same thing counted differently ("29 metrics" in the abstract, "20 metrics" in a section): one issue per noun."""
     if P is None:
@@ -696,9 +711,16 @@ def count_mismatches(P):
             if n is None or n < 4:
                 continue
             noun = COUNT_NOUNS[m.group(2).lower()]
+            before = code[max(0, m.start() - 40):m.start()].lower()
+            if SUBSET_RE.search(before) or SUBSET_AFTER.match(code[m.end():m.end() + 30].lower()):
+                continue                          # "9 of the 29 metrics", "a subset of 20 metrics": a part, not a recount
             by.setdefault(noun, {}).setdefault(n, []).append(i)
     out = []
     for noun, vals in by.items():
+        top = max(vals)
+        # a smaller number on a line that also states the full count is that count's part ("20 of the 29 metrics")
+        vals = {v: [i for i in ix if v == top or not re.search(r"\b%d\b" % top, P.lines[i].code)] for v, ix in vals.items()}
+        vals = {v: ix for v, ix in vals.items() if ix}
         if len(vals) < 2:
             continue
         ks = sorted(vals, key=lambda v: -len(vals[v]))

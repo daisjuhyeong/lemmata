@@ -59,7 +59,7 @@ def macros(lines):
     out = {}
     for ln in lines:
         c = ln.code
-        for m in re.finditer(r"\\(?:re|provide)?newcommand\*?\s*\{?\s*(\\[A-Za-z]+)\s*\}?\s*(?:\[(\d)\])?\s*(?:\[[^\]]*\])?\s*(?=\{)", c):
+        for m in re.finditer(r"\\(?:(?:re)?newcommand|providecommand|DeclareRobustCommand)\*?\s*\{?\s*(\\[A-Za-z]+)\s*\}?\s*(?:\[(\d)\])?\s*(?:\[[^\]]*\])?\s*(?=\{)", c):
             body, _ = _group(c, m.end())
             out[m.group(1)] = body
         for m in re.finditer(r"\\def\s*(\\[A-Za-z]+)\s*(?:#\d)*\s*(?=\{)", c):

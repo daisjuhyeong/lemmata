@@ -63,6 +63,11 @@ class Split(unittest.TestCase):
         self.assertEqual(parts, ["summary", "strength", "weakness", "weakness", "weakness", "question"])
         self.assertTrue(pts[2][1].startswith("Equation (1)"))
 
+    def test_weak_meanings_do_not_make_a_conflict(self):      # persona run: rho_alm "highest" vs "small"
+        self.assertTrue(R._weak_meaning("highest"))
+        self.assertTrue(R._weak_meaning("small"))
+        self.assertFalse(R._weak_meaning("alarm rate"))
+
     def test_paragraph_review_without_bullets(self):
         meta, pts = R.split_review("The method is interesting.\nBut the evaluation is thin and\nuses one dataset.\n\nThe writing is fine.")
         self.assertEqual(len(pts), 2)
@@ -243,6 +248,7 @@ class SoundRules(unittest.TestCase):
         self.assertNotIn("n:macro:coup", ids)          # defined in the paper's own .sty
         self.assertNotIn("n:macro:rhoalm", ids)        # defined in main.tex
         self.assertNotIn("n:macro:bm", ids)            # a package command
+        self.assertNotIn("n:macro:PrecA", ids)         # \\providecommand (the persona run on the real paper: 17 false alarms)
         self.assertNotIn("n:macro:mathcal", ids)       # KaTeX knows it
 
     def test_symbols_never_defined(self):
@@ -253,6 +259,7 @@ class SoundRules(unittest.TestCase):
         c = next(i for i in self.items["contradiction"]["issues"] if i["id"].startswith("k:count:metrics"))
         self.assertIn("29 (2 places)", c["text"])
         self.assertIn("20 (1 place)", c["text"])
+        self.assertNotIn("5 (", c["text"])            # "a subset of 5 metrics" is a part, not a recount
         self.assertFalse(any(i["id"].startswith("k:count:corpora") for i in self.items["contradiction"]["issues"]))    # said once
 
     def test_roadmap_that_skips_a_subsection(self):
