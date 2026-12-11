@@ -4,7 +4,7 @@
    pulsing marker on it: "you are here". The founder asked for it "for fun", so it stays light: one small canvas, drawn
    only while something moves, and still when the computer asks for less motion.
 
-   createPot(canvas, row, hooks) -> { focus(spot), resize(), destroy() } or null without WebGL.
+   createPot(canvas, row, hooks) -> { focus(spot), resize(), destroy(), highlight(ids), atDate(iso) } or null without WebGL.
      row   one research as GET /api/hub/garden/plant returns it (the garden's row)
      spot  { part: 'plant'|'roots'|'stem'|'branch'|'leaves'|'crown'|'pot', branch: <branch id or null> }
      hooks.onMark(x, y, visible)  where the marker is, in canvas pixels, after each frame
@@ -153,6 +153,10 @@ export function createPot(canvas, row, hooks) {
   resize(); place(); focus(spot);
   return {
     focus, resize,
+    /* Room for the history view the feature review proposes (not approved yet): light the branches (claim ids) and leaves
+       (experiment ids) an event touched, and draw the plant as it was on a date. Both do nothing until then. */
+    highlight(ids) { return ids; },
+    atDate(iso) { return iso; },
     destroy() {
       alive = false; if (raf) cancelAnimationFrame(raf);
       ro.disconnect(); if (io) io.disconnect(); document.removeEventListener('visibilitychange', onVis);
