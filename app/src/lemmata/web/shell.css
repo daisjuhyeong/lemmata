@@ -104,6 +104,15 @@
 .pot-mini { width: 48px; height: 48px; border-radius: 14px; border: 1px solid var(--gh-line); background: var(--bg); box-shadow: var(--gh-shadow); color: var(--garden-leaf); cursor: pointer; display: grid; place-items: center; }
 .pot-mini:hover { box-shadow: var(--gh-shadow-lg); }
 .pot-mini .sd-ic { width: 26px; height: 26px; }
+/* a date on this research's calendar within a week: a star above the pot (S47-03) */
+.pot-star { position: absolute; left: 10px; top: 10px; right: 10px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px;
+  background: color-mix(in srgb, var(--highlight) 28%, var(--bg)); border: 1px solid var(--highlight-edge); font-size: 12.5px; color: var(--text); box-shadow: var(--garden-shadow-xs); }
+.pot-star i { font-style: normal; color: var(--highlight-edge); font-size: 15px; animation: gh-pulse 2.4s ease-in-out infinite; }
+.pot-star span { flex: none; font-weight: 600; }
+.pot-star b { font-weight: 400; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pot-mini.due::after { content: "★"; position: absolute; transform: translate(16px, -16px); color: var(--highlight-edge); font-size: 14px; }
+.pot-mini { position: relative; }
+@media (prefers-reduced-motion: reduce) { .pot-star i { animation: none; } }
 @keyframes gh-ring { from { transform: scale(.4); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
 @keyframes gh-pulse { 50% { transform: scale(1.35); } }
 @media (prefers-reduced-motion: reduce) { .pot-mark i::after, #app.gh .sd-g.here .sd-h::after { animation: none; } }

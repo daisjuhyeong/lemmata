@@ -46,3 +46,10 @@ last_reviewed: 2026-12-11
   No page, data or record was deleted: the founder said the history is very important and its view is still open.
   [sidebar](screenshots/sidebar-seven.png)
 - Checklist into the garden and the history view are the feature-review thread's part.
+
+## Follow-up S47-03 (founder, 2026-12-11: "when a due date nears, put a star on my pot")
+- `hub/plant.py due_soon`: the nearest open date on this research's calendar (deadline, submission date, or a goal
+  not marked done) within 7 days. The pot shows a star bar ("Due in 4 days · WWW rebuttal"); the folded pot button
+  carries a star. [star](screenshots/due-star.png)
+- Before/after: [project page](screenshots/ba_project.png), [project list](screenshots/ba_list.png). PR retargeted
+  to `next` after #7 merged.

@@ -2210,7 +2210,7 @@ function potBuild() {
   clear(box);
   if (POT.ctl) { POT.ctl.destroy(); POT.ctl = null; }
   const toggle = open => { POT.open = open; lsSet('lemmata.pot.open', open); potBuild(); };
-  if (!POT.open) { box.append(h('button', { class: 'pot-mini', title: 'Show your plant', 'aria-label': 'Show your plant', style: '--c:' + P.color, onclick: () => toggle(true) }, h('span', { class: 'pot-mini-ic', 'aria-hidden': 'true' }, partIcon('plant')))); return; }
+  if (!POT.open) { box.append(h('button', { class: 'pot-mini' + (P.due ? ' due' : ''), title: P.due ? 'Show your plant. ' + P.due.title + ' is due ' + P.due.date : 'Show your plant', 'aria-label': 'Show your plant', style: '--c:' + P.color, onclick: () => toggle(true) }, h('span', { class: 'pot-mini-ic', 'aria-hidden': 'true' }, partIcon('plant')))); return; }
   const ax = P.axes || {}, pct = a => Math.round((ax[a] && ax[a].score) || 0);
   const stage = P.submission && P.submission.state && P.submission.state !== 'drafting' ? P.submission.word : STAGE_WORD[P.stage] || P.stage;
   const cv = h('canvas', { class: 'pot-cv', role: 'img', 'aria-label': 'Your research as a plant. Drag to turn it; click a branch to open its claim.' });
@@ -2218,7 +2218,8 @@ function potBuild() {
   box.append(h('div', { class: 'pot-card', style: '--c:' + P.color },
     h('div', { class: 'pot-head' }, h('div', { class: 'pot-name' }, h('i', { class: 'cr-dot', style: '--c:' + P.color }), h('span', null, P.short || P.name)),
       h('span', { class: 'pot-stage' }, stage), h('button', { class: 'pot-x', title: 'Hide the plant', 'aria-label': 'Hide the plant', onclick: () => toggle(false) }, '×')),
-    h('div', { class: 'pot-view' }, cv, mark, h('div', { class: 'pot-fall hidden' }, partIcon('plant'))),
+    h('div', { class: 'pot-view' }, cv, mark, h('div', { class: 'pot-fall hidden' }, partIcon('plant')),
+      P.due ? h('div', { class: 'pot-star', role: 'status', title: P.due.title + ' · ' + P.due.date }, h('i', { 'aria-hidden': 'true' }, '★'), h('span', null, P.due.days === 0 ? 'Due today' : 'Due in ' + plural(P.due.days, 'day')), h('b', null, P.due.title)) : null),
     h('div', { class: 'pot-here', 'aria-live': 'polite' }, h('small', null, 'You are here'), h('b', { id: 'pot-t' }, ''), h('span', { id: 'pot-w' }, '')),
     h('div', { class: 'pot-axes' }, [['design', 'Roots', 'design'], ['experiments', 'Stem', 'experiments'], ['writing', 'Leaves', 'writing']].map(([a, l, w]) =>
       h('div', { class: 'pot-ax', 'data-ax': a, title: l + ': ' + w + ', ' + pct(a) + '% of the checklist' }, h('span', null, l), h('div', { class: 'pot-bar' }, h('i', { style: 'width:' + pct(a) + '%' })), h('b', null, pct(a) + '%')))),

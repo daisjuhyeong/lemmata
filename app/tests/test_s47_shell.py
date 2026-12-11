@@ -60,3 +60,13 @@ class PlantRouteUnit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DueStar(unittest.TestCase):
+    def test_nearest_open_date_within_a_week(self):
+        from datetime import date
+        row = {"id": "p", "name": "p", "color": "#000", "deadlines": [{"date": "2026-12-30", "title": "Far"}, {"date": "2026-12-15", "title": "Rebuttal"}]}
+        g = {"goals": [{"id": "g1", "research": "p", "title": "Draft", "start": "2026-12-12", "done": True},
+                       {"id": "g2", "research": "p", "title": "Old", "start": "2026-12-01"}]}
+        self.assertEqual(plant.due_soon(row, g, date(2026, 12, 11)), {"title": "Rebuttal", "date": "2026-12-15", "days": 4})
+        self.assertIsNone(plant.due_soon(dict(row, deadlines=[{"date": "2026-12-30"}]), {"goals": []}, date(2026, 12, 11)))

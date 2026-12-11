@@ -5,6 +5,7 @@ reading every other project. Route: GET /api/hub/garden/plant?id=<project id>.
 A fresh read gets FRESH seconds; past that the last copy the garden kept (garden_last.json) is used, and the page asks again.
 """
 import time
+from datetime import date
 from concurrent.futures import TimeoutError as _Timeout
 
 from . import garden as gardenhub
@@ -38,6 +39,29 @@ def one(mgr, user, owner, data, pid):
     row = {"id": pid, "name": sm.get("name") or pid, "short": pref.get("short"),
            "color": pref.get("color") or gardenhub.PALETTE[i % len(gardenhub.PALETTE)],
            "kind": gd["kind"], "title": gd.get("title"), "stage": gd["stage"], "score": gd["score"], "axes": gd["axes"],
-           "plant": gd["plant"], "care": gd.get("care") or [], "stale": stale}
+           "plant": gd["plant"], "care": gd.get("care") or [], "stale": stale, "deadlines": gd.get("deadlines") or []}
     gardenhub.lifecycle(row, pref.get("submission"))
+    row["due"] = due_soon(row, g)
     return row
+
+
+SOON = 7      # days: a date this close puts a star on the pot (founder, 2026-12-11: "when a due date nears, a star on my pot")
+
+
+def due_soon(row, g, today=None):
+    """The nearest open date on this research's calendar (deadline, submission date or goal) within SOON days, or None."""
+    today = today or date.today()
+    best = None
+    for e in gardenhub.calendar([row], g):
+        if e.get("done"):
+            continue
+        try:
+            start, end = date.fromisoformat(e["start"][:10]), date.fromisoformat((e.get("end") or e["start"])[:10])
+        except (TypeError, ValueError):
+            continue
+        if end < today:
+            continue
+        days = max(0, (start - today).days)
+        if days <= SOON and (best is None or days < best["days"]):
+            best = {"title": e.get("title") or "Due", "date": e["start"][:10], "days": days}
+    return best
