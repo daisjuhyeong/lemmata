@@ -53,3 +53,13 @@ last_reviewed: 2026-12-11
   carries a star. [star](screenshots/due-star.png)
 - Before/after: [project page](screenshots/ba_project.png), [project list](screenshots/ba_list.png). PR retargeted
   to `next` after #7 merged.
+
+## Follow-up S47-04: the growth record (founder approved the feature review's "기록 시각화 제안": "너무 좋고 이대로 실행 해")
+- `web/record.js`, at the top of Trail: four lanes (Paper, Code, Runs, Feedback and decisions) of what happened when,
+  from `/api/trail`. Click an event: its claims (branches) and experiments (leaves) glow on the pot and a panel lists the
+  claims, experiments (stale ones marked), files, and opens the commit or claim. Drag the date handle: the pot regrows
+  as it was that day (a branch or leaf is born on the first record that touches it). Leaving Trail resets the pot.
+- `pot3d.js`: `highlight(ids)` and `atDate(day, births)` are real now. The export inlines `record.js`.
+- Touch rule: a claim entry touches its own branch; a commit touches every experiment whose files (result, script,
+  settings) it changed, and that experiment's claim. [event](screenshots/record-event.png), [date](screenshots/record-date.png)
+- The Growth page's slider still exists under More; it can go once this is accepted.

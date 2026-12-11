@@ -2239,6 +2239,9 @@ function potBuild() {
 function potFollow() {
   if (!POT.row || !POT.open) return;
   const sp = potSpot(); if (!sp) return;
+  const onTrail = t => t && (t.k === 'history' || t.k === 'trail');
+  if (!onTrail(S.tabs[S.active]) && POT.ctl && (RX.recSel != null || RX.recAt)) { RX.recSel = null; RX.recAt = null; POT.ctl.highlight([]); POT.ctl.atDate(null); }
+  if (onTrail(S.tabs[S.active]) && (RX.recSel != null || RX.recAt)) { sp.part = 'plant'; sp.title = RX.recAt ? 'Your plant on ' + dmon(RX.recAt) : 'What this event touched'; sp.why = RX.recSel != null ? 'Lit on the branches and leaves' : 'Drag the handle back to today to see it now'; }
   const tt = $('#pot-t'), tw = $('#pot-w'); if (tt) tt.textContent = sp.title; if (tw) tw.textContent = sp.why;
   document.querySelectorAll('.pot-ax').forEach(e => e.classList.toggle('on', e.dataset.ax === AXIS_OF[sp.part]));
   const key = sp.part + '|' + (sp.branch || '');

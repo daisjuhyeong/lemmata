@@ -70,3 +70,15 @@ class DueStar(unittest.TestCase):
                        {"id": "g2", "research": "p", "title": "Old", "start": "2026-12-01"}]}
         self.assertEqual(plant.due_soon(row, g, date(2026, 12, 11)), {"title": "Rebuttal", "date": "2026-12-15", "days": 4})
         self.assertIsNone(plant.due_soon(dict(row, deadlines=[{"date": "2026-12-30"}]), {"goals": []}, date(2026, 12, 11)))
+
+
+class GrowthRecord(unittest.TestCase):
+    def test_strip_has_the_four_lanes_and_drives_the_pot(self):
+        js = (WEB / "record.js").read_text(encoding="utf-8")
+        self.assertIn("[['paper', 'Paper'], ['code', 'Code'], ['runs', 'Runs'], ['talk', 'Feedback and decisions']]", js)
+        self.assertIn("POT.ctl.highlight(", js)
+        self.assertIn("POT.ctl.atDate(", js)
+        pot = (WEB / "hub" / "pot3d.js").read_text(encoding="utf-8")
+        self.assertIn("focus, resize, highlight, atDate,", pot)
+        self.assertNotIn("MeshBasicMaterial", pot)      # the vendored three.js subset does not export it
+        self.assertIn('<script src="record.js"></script>', (WEB / "index.html").read_text(encoding="utf-8"))

@@ -241,6 +241,7 @@ class App:
         html = html.replace('<link rel="stylesheet" href="vendor/katex/katex.min.css">\n', "").replace('<script src="vendor/katex/katex.min.js"></script>\n', "")
         rjs = (WEB / "research.js").read_text(encoding="utf-8")
         html = html.replace('<script src="research.js"></script>', "<script>\n%s\n</script>" % esc_script(rjs))
+        html = html.replace('<script src="record.js"></script>', "<script>\n%s\n</script>" % esc_script((WEB / "record.js").read_text(encoding="utf-8")))      # S47-04
         html = html.replace('<script src="app.js"></script>',
                             '<script type="application/json" id="lemmata-snapshot">%s</script>\n<script>\n%s\n</script>' % (data, esc_script(js)))
         return html, snap["project"].get("name", "project")

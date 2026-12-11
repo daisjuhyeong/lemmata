@@ -4,7 +4,7 @@
    pulsing marker on it: "you are here". The founder asked for it "for fun", so it stays light: one small canvas, drawn
    only while something moves, and still when the computer asks for less motion.
 
-   createPot(canvas, row, hooks) -> { focus(spot), resize(), destroy(), highlight(ids), atDate(iso) } or null without WebGL.
+   createPot(canvas, row, hooks) -> { focus(spot), resize(), destroy(), highlight(ids), atDate(day, births) } or null without WebGL.
      row   one research as GET /api/hub/garden/plant returns it (the garden's row)
      spot  { part: 'plant'|'roots'|'stem'|'branch'|'leaves'|'crown'|'pot', branch: <branch id or null> }
      hooks.onMark(x, y, visible)  where the marker is, in canvas pixels, after each frame
@@ -43,13 +43,16 @@ export function createPot(canvas, row, hooks) {
   const lawn = new THREE.Mesh(new THREE.CircleGeometry(1.05, 40), new THREE.MeshStandardMaterial({ color: 0x9bbf8e, roughness: 1, transparent: true, opacity: 0.55 }));
   lawn.rotation.x = -Math.PI / 2; lawn.position.y = -0.015; lawn.receiveShadow = true; scene.add(lawn);
 
-  const P = growPlant(row, {});
-  const plant = P.group; scene.add(plant);
+  const glowMat = new THREE.MeshStandardMaterial({ color: 0xf2c94c, emissive: 0xf2c94c, emissiveIntensity: 1, transparent: true, opacity: 0.9, depthTest: false });
+  const glow = new THREE.Group(); glow.renderOrder = 10; scene.add(glow);
+  let lit = [], shownDay = null;
+  let P = growPlant(row, {});
+  let plant = P.group; scene.add(plant);
   plant.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
   const H = P.height;
 
   // where each part is, in the plant group's own coordinates (scaled with it)
-  const s = plant.scale.x;
+  let s = plant.scale.x;
   const tipOf = id => P.tips.find(t => t.branch && (t.branch.id === id)) || null;
   const anyTip = () => P.tips.length ? P.tips[Math.floor(P.tips.length / 2)] : null;
   function anchor(spot) {
@@ -103,6 +106,7 @@ export function createPot(canvas, row, hooks) {
     const idle = !drag && now - lastUser > 2500;
     if (!reduce && idle) { goal.az += dt * 0.12; view.az += dt * 0.12; moving = true; }   // a slow turn, like a plant on a turntable
     if (!reduce) for (const w of P.sway) w.g.rotation.z = Math.sin(now / 1000 * 1.3 + w.phase) * w.amp;
+    if (!reduce) for (const g of glow.children) if (g.userData.pulse) g.scale.setScalar(1 + 0.25 * Math.sin(now / 260));
     place(); renderer.render(scene, camera); reportMark();
     if ((moving || !reduce) && visible) raf = requestAnimationFrame(frame);
   }
@@ -151,12 +155,42 @@ export function createPot(canvas, row, hooks) {
   document.addEventListener('visibilitychange', onVis);
 
   resize(); place(); focus(spot);
+  /* S47-04, the growth record (record.js): light what an event touched, and grow the plant back to a day. */
+  function highlight(ids) {
+    lit = (ids || []).map(String);
+    while (glow.children.length) glow.remove(glow.children[0]);
+    const want = new Set(lit);
+    for (const t of P.tips) {
+      if (!t.branch) continue;
+      const leaves = (t.branch.leaves || []).filter(lf => want.has(String(lf.id)));
+      if (!want.has(String(t.branch.id)) && !leaves.length) continue;
+      const at = plant.localToWorld(t.local.clone());
+      const core = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), glowMat); core.position.copy(at); glow.add(core);
+      const halo = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), new THREE.MeshStandardMaterial({ color: 0xf2c94c, emissive: 0xf2c94c, emissiveIntensity: 1, transparent: true, opacity: 0.25, depthTest: false }));
+      halo.position.copy(at); halo.userData.pulse = true; glow.add(halo);
+      leaves.forEach((lf, k) => {      // one small light per touched experiment, around the branch tip
+        const a = k * 2.399963 + 0.6, m = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), glowMat);
+        m.position.copy(at).add(new THREE.Vector3(Math.cos(a) * 0.16, -0.08 - 0.03 * k, Math.sin(a) * 0.16)); glow.add(m);
+      });
+    }
+    if (glow.children.length) { const c = glow.children[0].position; mark = c.clone(); } else mark = anchor(spot);
+    kick();
+  }
+  function atDate(day, births) {
+    if ((day || null) === shownDay) return;
+    shownDay = day || null;
+    let r = row;
+    if (day && births) {
+      const keep = id => (births.get(String(id)) || '') <= day;
+      r = Object.assign({}, row, { plant: Object.assign({}, row.plant, { branches: (row.plant.branches || []).filter(b => keep(b.id)).map(b => Object.assign({}, b, { leaves: (b.leaves || []).filter(lf => keep(lf.id)) })) }) });
+    }
+    scene.remove(plant);
+    P = growPlant(r, {}); plant = P.group; s = plant.scale.x; scene.add(plant);
+    plant.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    highlight(lit);
+  }
   return {
-    focus, resize,
-    /* Room for the history view the feature review proposes (not approved yet): light the branches (claim ids) and leaves
-       (experiment ids) an event touched, and draw the plant as it was on a date. Both do nothing until then. */
-    highlight(ids) { return ids; },
-    atDate(iso) { return iso; },
+    focus, resize, highlight, atDate,
     destroy() {
       alive = false; if (raf) cancelAnimationFrame(raf);
       ro.disconnect(); if (io) io.disconnect(); document.removeEventListener('visibilitychange', onVis);
