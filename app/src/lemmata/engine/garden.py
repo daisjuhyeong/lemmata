@@ -326,6 +326,10 @@ def plant(ctx):
                 continue
             branches.append({"id": c["id"], "label": c.get("short") or c.get("label") or c["id"], "text": c.get("text") or "", "kind": "claim",
                              "stage": c.get("stage") or "hypothesis", "state": c.get("state"), "leaves": ctx["leaves"].get(c["id"], [])[:40]})
+    if not branches:      # no claims or taxonomy yet: the paper's own sections grow as young branches, so the plant shows its shape
+        for s in [s for s in ctx["sections"] if s["title"] and not re.match(r"(?i)(appendix|acknowledg|reference)", s["title"])][:10]:
+            branches.append({"id": "sec:" + sha(s["path"], s["title"])[:10], "label": s["title"][:28], "text": "Section: %s" % s["title"], "kind": "section",
+                             "stage": "hypothesis", "leaves": []})
     return {"branches": branches[:24], "sections": [s["title"] for s in ctx["sections"] if s["title"]][:30]}
 
 

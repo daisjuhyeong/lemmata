@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lemmata · Research garden</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="garden.css">
+</head>
+<body class="garden-page">
+<header class="g-top">
+  <a class="g-brand" href="/garden.html" aria-label="Lemmata, research garden">Lemmata</a>
+  <span class="g-grow"></span>
+  <button class="g-kbd" id="g-palette" type="button" aria-label="Search and commands">Search <kbd>⌘K</kbd></button>
+  <a class="g-link" href="/?projects=1">Projects</a>
+  <button class="g-icon" id="g-theme" type="button" aria-label="Switch light and dark">◐</button>
+</header>
+<main id="g-root" tabindex="-1">
+  <section class="g-hero">
+    <p class="g-date" id="g-date"></p>
+    <h1 id="g-hello">Welcome back, let Lemmata assist you!</h1>
+    <p class="g-sub" id="g-sub"></p>
+  </section>
+  <section class="g-grid">
+    <article class="g-card g-garden" aria-labelledby="g-garden-h">
+      <div class="g-card-head">
+        <h2 id="g-garden-h">Visualization of research</h2>
+        <div class="g-chips" id="g-plant-chips" role="toolbar" aria-label="Research"></div>
+        <span class="g-grow"></span>
+        <button class="g-btn ghost sm" id="g-roots-btn" type="button">Roots</button>
+        <button class="g-btn ghost sm" id="g-overview" type="button" aria-label="Show the whole garden">Whole garden</button>
+      </div>
+      <div class="g-stage" id="g-stage">
+        <canvas id="g-canvas" aria-label="Your research as plants. Drag to turn, scroll to zoom, click a plant to open it." role="img"></canvas>
+        <div class="g-labels" id="g-labels" aria-hidden="true"></div>
+        <div class="g-tip" id="g-tip" role="tooltip" hidden></div>
+        <div class="g-hint" id="g-hint">Drag to turn · Scroll to zoom · Click a plant</div>
+        <div class="g-legend" aria-hidden="true"><span><i class="lg-root"></i>Roots: design logic and novelty</span><span><i class="lg-stem"></i>Stem and branches: experiments</span><span><i class="lg-leaf"></i>Leaves and flowers: writing</span></div>
+        <aside class="g-drawer" id="g-drawer" hidden aria-live="polite"></aside>
+        <div class="g-loading" id="g-loading">Growing your garden…</div>
+      </div>
+    </article>
+    <article class="g-card g-cal" aria-labelledby="g-cal-h">
+      <div class="g-card-head">
+        <h2 id="g-cal-h">Calendar</h2>
+        <span class="g-grow"></span>
+        <div class="g-seg" role="group" aria-label="Range"><button type="button" data-mode="week" aria-pressed="true">Week</button><button type="button" data-mode="month" aria-pressed="false">Month</button></div>
+        <button class="g-icon" id="g-cal-prev" type="button" aria-label="Previous">‹</button>
+        <button class="g-btn ghost sm" id="g-cal-today" type="button">Today</button>
+        <button class="g-icon" id="g-cal-next" type="button" aria-label="Next">›</button>
+      </div>
+      <div class="g-cal-filter" id="g-cal-filter" role="toolbar" aria-label="Show research"></div>
+      <div class="g-cal-title" id="g-cal-title"></div>
+      <div class="g-cal-body" id="g-cal-body"></div>
+      <p class="g-foot">Drag across days to add a goal. Drag a goal to move it, its edge to stretch it. Deadlines come from each project's calendar.</p>
+    </article>
+    <article class="g-card g-ongoing" aria-labelledby="g-on-h">
+      <div class="g-card-head">
+        <h2 id="g-on-h">On-going</h2>
+        <span class="g-note">Press 1 to 9 to open</span>
+        <span class="g-grow"></span>
+        <button class="g-btn sm" id="g-on-add" type="button">Add</button>
+      </div>
+      <div id="g-on-list" class="g-on-list"></div>
+    </article>
+  </section>
+</main>
+<div class="g-pop" id="g-pop" hidden role="dialog" aria-modal="false"></div>
+<div class="g-palette" id="g-pal" hidden role="dialog" aria-modal="true" aria-label="Search and commands">
+  <div class="g-pal-box"><input id="g-pal-in" type="text" placeholder="Search research, on-going, actions…" autocomplete="off" aria-label="Search"><ul id="g-pal-list" role="listbox"></ul></div>
+</div>
+<div class="g-toast" id="g-toast" role="status" aria-live="polite" hidden></div>
+<script type="module" src="garden.js"></script>
+</body>
+</html>

@@ -85,6 +85,8 @@
     if (S.view === 'welcome') return viewWelcome();
     if (S.view === 'account') return viewAccount();
     if (S.view === 'new') return viewNew();
+    // S43: the research garden is the start screen; ?projects=1 (or the Projects link there) shows this list
+    if (S.view === 'home' && !/[?&]projects=1/.test(location.search) && !lsGet('lemmata.garden.off', false)) { location.replace('/garden.html'); return; }
     return viewHome();
   }
   function renderWho() {
