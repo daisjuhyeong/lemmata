@@ -36,6 +36,25 @@ PINEAU = "https://www.cs.mcgill.ca/~jpineau/ReproducibilityChecklist.pdf"
 HEILMEIER = "https://www.darpa.mil/about/heilmeier-catechism"
 CSUR = "https://dl.acm.org/journal/csur/author-guidelines"
 KINDS = ("method", "benchmark", "survey")
+REVIEW_ASPECTS = "https://arxiv.org/abs/2102.00176"     # ReviewAdvisor (Yuan, Liu, Neubig 2022), aspects from the ACL review form
+AI_SCIENTIST = "https://arxiv.org/abs/2408.06292"       # the AI Scientist's automated reviewer: NeurIPS form, soundness/presentation/contribution
+
+# Each axis is one sub-score of the NeurIPS review form, the form that automated reviewers such as the AI Scientist's fill in.
+AXIS_REVIEW = {"writing": "Presentation", "experiments": "Soundness", "design": "Contribution"}
+# Each item also answers one review aspect of the ACL review form as ReviewAdvisor annotates reviews, so the garden can say
+# which aspects a reviewer would find thin.
+ASPECTS = ("Motivation", "Originality", "Soundness", "Substance", "Replicability", "Meaningful comparison", "Clarity")
+ASPECT = {
+    "w_abstract": "Clarity", "w_intro": "Motivation", "w_related": "Meaningful comparison", "w_method": "Clarity", "w_taxonomy": "Clarity",
+    "w_results": "Substance", "w_limits": "Soundness", "w_conclusion": "Clarity", "w_claims": "Soundness", "w_refs": "Clarity",
+    "w_consistent": "Soundness", "w_venue": "Clarity",
+    "x_deps": "Replicability", "x_train": "Replicability", "x_eval": "Replicability", "x_models": "Replicability", "x_readme": "Replicability",
+    "x_linked": "Soundness", "x_numbers": "Soundness", "x_fresh": "Replicability", "x_error": "Soundness", "x_ablation": "Substance",
+    "x_setup": "Replicability", "x_compute": "Replicability", "x_rerun": "Replicability", "x_baselines": "Meaningful comparison",
+    "x_models_list": "Substance", "x_coverage": "Substance",
+    "d_what": "Motivation", "d_today": "Meaningful comparison", "d_new": "Originality", "d_who": "Motivation", "d_risks": "Soundness",
+    "d_checks": "Soundness", "d_closest": "Originality", "d_sound": "Soundness", "d_core": "Motivation",
+}
 
 # id, axis, label, basis (short name of the source), source url, check, kinds it applies to (None = all)
 RUBRIC = [
@@ -62,6 +81,7 @@ RUBRIC = [
     ("x_numbers", "experiments", "Numbers in the paper match the result files", "ML Reproducibility Checklist (Pineau)", PINEAU, ("numbers",), ("method", "benchmark")),
     ("x_fresh", "experiments", "No result is older than the code or config it depends on", "ML Reproducibility Checklist (Pineau)", PINEAU, ("fresh",), ("method", "benchmark")),
     ("x_error", "experiments", "Error bars, seeds or significance reported", "NeurIPS checklist 7 (Statistical significance)", NEURIPS_CHECKLIST, ("tex_text", ["standard deviation", "std", "\\pm", "±", "confidence interval", "error bar", "seeds", "significan", "p-value", "averaged over"]), ("method", "benchmark")),
+    ("x_ablation", "experiments", "Ablations or sensitivity analyses show what each part contributes", "ACL review form (Substance) · ReviewAdvisor", REVIEW_ASPECTS, ("tex_text", ["ablation", "ablate", "sensitivity analysis", "w/o "]), ("method", "benchmark")),
     ("x_setup", "experiments", "Datasets, splits and hyperparameters given", "NeurIPS checklist 6 (Experimental setting)", NEURIPS_CHECKLIST, ("tex_text", ["hyperparameter", "learning rate", "batch size", "split", "window size", "implementation detail", "experimental setting", "experimental setup"]), ("method", "benchmark")),
     ("x_compute", "experiments", "Compute used is stated", "NeurIPS checklist 8 (Compute resources)", NEURIPS_CHECKLIST, ("tex_text", ["GPU", "CPU", "A100", "V100", "H100", "RTX", "hours", "runtime", "compute"]), ("method", "benchmark")),
     ("x_rerun", "experiments", "Another team could re-run the benchmark (data access, docs)", "NeurIPS Evaluations & Datasets guidelines", NEURIPS_ED, ("tex_text", ["publicly available", "open source", "github.com", "datasheet", "data card", "croissant", "license", "available at"]), ("benchmark",)),
@@ -293,15 +313,27 @@ def evaluate(ctx, marks):
         elif mk and mk["state"] == "na":
             st, by = "na", "you"
         axes[axis]["items"].append({"id": iid, "label": label, "basis": basis, "source": src, "state": st, "why": why, "where": where,
-                                     "value": round(val, 3), "by": by, "mark": mk["state"] if mk else None})
+                                     "value": round(val, 3), "by": by, "mark": mk["state"] if mk else None, "aspect": ASPECT.get(iid)})
     for a, d in axes.items():
         its = [i for i in d["items"] if i["state"] != "na"]
         d["total"] = len(its)
         d["done"] = sum(1 for i in its if i["state"] == "done")
         d["score"] = round(100 * sum(i["value"] for i in its) / len(its)) if its else 0
         d["word"] = AXIS_WORDS[a]
+        d["review"] = AXIS_REVIEW[a]
         d["next"] = next(({"id": i["id"], "label": i["label"]} for i in its if i["state"] == "open"), None) or next(({"id": i["id"], "label": i["label"]} for i in its if i["state"] in ("part", "you")), None)
     return axes
+
+
+def aspects(axes):
+    """-> [{aspect, done, total, score}]: the checklist regrouped by the review aspects a reviewer writes about."""
+    out = []
+    for asp in ASPECTS:
+        its = [i for a in AXES for i in axes[a]["items"] if i.get("aspect") == asp and i["state"] != "na"]
+        if its:
+            out.append({"aspect": asp, "done": sum(1 for i in its if i["state"] == "done"), "total": len(its),
+                        "score": round(100 * sum(i["value"] for i in its) / len(its))})
+    return out
 
 
 def stage(axes):
@@ -338,7 +370,7 @@ def build(ctx, marks):
     stg, mean = stage(axes)
     core = ctx.get("core") or {}
     return {"schema": SCHEMA, "kind": ctx["kind"], "title": core.get("title") or core.get("text"), "core": core.get("text"), "core_state": core.get("state"),
-            "axes": axes, "stage": stg, "score": mean, "plant": plant(ctx), "concepts": concepts(ctx)}
+            "axes": axes, "aspects": aspects(axes), "stage": stg, "score": mean, "plant": plant(ctx), "concepts": concepts(ctx)}
 
 
 # ------------------------------------------------------------------ shared roots: concepts the hub can match across projects

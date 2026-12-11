@@ -101,6 +101,12 @@ function growPlant(r, opts) {
   };
   const leafColor = lf => lf && lf.stale ? PAL.withered : lf && lf.state === 'loose' ? PAL.leafPale : (R() < 0.5 ? PAL.leaf : PAL.leafHi);
 
+  // the crown: a bud while drafting, a flower once submitted (and through review and rebuttal), fruit once accepted
+  const crownAt = at => {
+    if (r.stage === 'fruiting') { flowers.push({ at, kind: 'flower', branch: null }); flowers.push({ at: at.clone().add(new THREE.Vector3(0.1, -0.07, 0.05)), kind: 'fruit', branch: null }); flowers.push({ at: at.clone().add(new THREE.Vector3(-0.09, -0.1, -0.04)), kind: 'fruit', branch: null }); }
+    else if (r.stage === 'blooming') flowers.push({ at, kind: 'flower', branch: null });
+    else if (r.stage === 'budding') flowers.push({ at, kind: 'bud', branch: null });
+  };
   if (kind === 'tree') {
     const H = 1.1 + 1.6 * vigor;
     const bark = new THREE.MeshStandardMaterial({ color: PAL.bark, roughness: 0.9 });
@@ -144,7 +150,7 @@ function growPlant(r, opts) {
       const p = top.clone().add(new THREE.Vector3(Math.cos(a) * rr, (R() - 0.3) * 0.35, Math.sin(a) * rr)).add(plant.position);
       addLeaf(p, new THREE.Vector3(Math.cos(a), 0.7, Math.sin(a)), 0.7 + 0.5 * R(), leafColor(null), { type: 'plant', rid: r.id });
     }
-    if (r.stage === 'blooming' || r.stage === 'budding') flowers.push({ at: top.clone().add(plant.position).add(new THREE.Vector3(0, 0.08, 0)), kind: r.stage === 'blooming' ? 'flower' : 'bud', branch: null });
+    crownAt(top.clone().add(plant.position).add(new THREE.Vector3(0, 0.08, 0)));
   } else if (kind === 'fern') {
     const fronds = branches;
     fronds.forEach((b, i) => {
@@ -178,6 +184,7 @@ function growPlant(r, opts) {
       }
       if (b.stage === 'finding' && wri > 0.5) flowers.push({ at: p3.clone().add(plant.position), kind: 'bud', branch: b });
     });
+    crownAt(new THREE.Vector3(0, 0.55 + 0.4 * vigor, 0).add(plant.position));
   } else {      // cactus
     const H = 0.9 + 1.5 * vigor, rad = 0.2 + 0.08 * exp;
     const mat = new THREE.MeshStandardMaterial({ color: PAL.cactus, roughness: 0.7 });
@@ -232,7 +239,7 @@ function growPlant(r, opts) {
       spines.setMatrixAt(k, m);
     }
     plant.add(spines);
-    if (r.stage === 'blooming' || r.stage === 'budding') flowers.push({ at: new THREE.Vector3(0, H + 0.02, 0).add(plant.position), kind: r.stage === 'blooming' ? 'flower' : 'bud', branch: null });
+    crownAt(new THREE.Vector3(0, H + 0.02, 0).add(plant.position));
   }
 
   // leaves: one instanced mesh per plant, with a colour per leaf
@@ -250,7 +257,7 @@ function growPlant(r, opts) {
   }
   // flowers and fruit: the research colour, a finding made visible
   for (const f of flowers) {
-    const fg = new THREE.Group(); fg.position.copy(f.at);
+    const fg = new THREE.Group(); fg.position.copy(f.at); if (!f.branch) fg.scale.setScalar(2.1);   // the crown (submitted, accepted) reads from the overview
     if (f.kind === 'fruit') {
       const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 12), new THREE.MeshStandardMaterial({ color: tint, roughness: 0.35, emissive: tint, emissiveIntensity: 0.12 }));
       fruit.position.y = -0.06; fg.add(fruit);
@@ -429,7 +436,8 @@ export function createGarden(canvas, labels, hooks) {
     };
     const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
     for (const p of plants) {
-      const el = mk('plant', '<i></i>' + esc(p.r.short || p.r.name) + ' <small>' + esc(p.r.score) + '%</small>', p.r.color, () => select(p.r.id));
+      const sub = p.r.submission || {}, phase = sub.state && sub.state !== 'drafting' ? sub.word : (p.r.ready ? 'Ready to submit' : '');
+      const el = mk('plant', '<i></i>' + esc(p.r.short || p.r.name) + ' <small>' + (phase ? esc(phase) + ' · ' : '') + esc(p.r.score) + '%</small>', p.r.color, () => select(p.r.id));
       labelEls.push({ el, kind: 'plant', p, at: () => p.group.localToWorld(new THREE.Vector3(0, p.height / p.group.scale.x + 0.25, 0)) });
       for (const t of p.tips) {
         if (!t.branch || t.branch.id === '_bud') continue;

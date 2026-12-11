@@ -42,3 +42,17 @@ last_reviewed: 2026-12-11
 - A hub that is fully down still shows the launcher's error (the desktop app loads hub pages from the hub).
 - The local-only desktop mode (one project, no hub) has no garden.
 - The VS Code version is a later side project.
+
+## Follow-up (2026-12-11, after the founder's preview)
+- The page no longer waits on a slow research: each one is read on a worker, the page shows what is ready in 12 s,
+  the last copy (`garden_last.json`) or "Still reading" for the rest and asks again; reads over 3 s are logged.
+- Grounding the score (founder asked for prior work and paper-writing / reviewing agents): each axis is one sub-score
+  of the NeurIPS review form that the AI Scientist's automated reviewer fills in (writing = Presentation, experiments =
+  Soundness, design = Contribution; https://arxiv.org/abs/2408.06292), and each item is tagged with an ACL review-form
+  aspect as ReviewAdvisor annotates reviews (Motivation, Originality, Soundness, Substance, Replicability, Meaningful
+  comparison, Clarity; https://arxiv.org/abs/2102.00176). New item: ablations or sensitivity analyses (Substance).
+  The drawer shows the aspects, with the thin ones outlined. [aspects](screenshots/aspects.png)
+- Submission (founder's card choice "flower at submission, fruit at acceptance"): drafting grows up to budding ("Ready to
+  submit" when the score would bloom); submitted and rebuttal bloom, with the next date on the calendar; accepted bears
+  fruit; rejected goes back to budding. Set in the drawer's Overview. [garden](screenshots/submission.png)
+- Python 355 OK, 2 skipped.

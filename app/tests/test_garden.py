@@ -235,6 +235,32 @@ if HubBase is not None:
             self.assertEqual(next(i for i in row["axes"]["design"]["items"] if i["id"] == "d_who")["state"], "done")
             self.assertEqual(self.api("POST", "/api/hub/garden/mark", {"research": pid, "item": "nope", "state": "yes"})[0], 400)
 
+        def test_submission_flowers_and_fruits(self):
+            """Juhyeong's choice: it flowers when submitted (and through rebuttal), bears fruit when accepted."""
+            self.signin()
+            s, r = self.api("POST", "/api/hub/projects", {"code_repo": "alice/demo-code"})
+            pid = r.get("id") or self.api("GET", "/api/hub/projects")[1]["projects"][0]["id"]
+            s, g = self.api("GET", "/api/hub/garden")
+            row = next(x for x in g["research"] if x["id"] == pid)
+            self.assertEqual(row["submission"]["state"], "drafting")
+            self.assertNotIn(row["stage"], ("blooming", "fruiting"))
+            self.assertTrue(row["aspects"] and all(a["aspect"] in G.ASPECTS for a in row["aspects"]))
+            self.assertEqual(row["axes"]["experiments"]["review"], "Soundness")
+            s, g = self.api("POST", "/api/hub/garden", {"action": "submission", "research": pid, "state": "rebuttal", "venue": "KDD 2027",
+                                                        "date": "2026-11-20", "due": "2026-12-17", "due_label": "Rebuttal due"})
+            self.assertEqual(s, 200, g)
+            row = next(x for x in g["research"] if x["id"] == pid)
+            self.assertEqual((row["stage"], row["submission"]["word"]), ("blooming", "Rebuttal"))
+            self.assertIn(("Rebuttal due", "2026-12-17"), [(e["title"], e["start"]) for e in g["calendar"]])
+            s, g = self.api("POST", "/api/hub/garden", {"action": "submission", "research": pid, "state": "accepted", "venue": "KDD 2027"})
+            row = next(x for x in g["research"] if x["id"] == pid)
+            self.assertEqual(row["stage"], "fruiting")
+            self.assertNotIn("Rebuttal due", [e["title"] for e in g["calendar"]])
+            self.assertIn("Accepted", (self.data / "garden" / "log.md").read_text())
+            self.assertEqual(self.api("POST", "/api/hub/garden", {"action": "submission", "research": pid, "state": "won"})[0], 400)
+            self.assertEqual(self.api("POST", "/api/hub/garden", {"action": "submission", "research": pid, "state": "submitted", "due": "soon"})[0], 400)
+            self.api("POST", "/api/hub/garden", {"action": "submission", "research": pid, "state": "drafting"})
+
         def test_busy_research_waits_then_uses_last_copy(self):
             """A research whose lock is held (a sync) does not hold up the page: pending at first, the last copy later."""
             from lemmata.hub import garden as GH
@@ -270,6 +296,18 @@ if HubBase is not None:
                     lock.release()
             finally:
                 GH.BUDGET = old
+
+
+class Lifecycle(unittest.TestCase):
+    def test_stages(self):
+        from lemmata.hub.garden import lifecycle
+        base = lambda st: {"stage": st}
+        self.assertEqual(lifecycle(base("blooming"), None)["stage"], "budding")
+        self.assertTrue(lifecycle(base("blooming"), None)["ready"])
+        self.assertEqual(lifecycle(base("leafing"), {"state": "submitted"})["stage"], "blooming")
+        self.assertEqual(lifecycle(base("sprout"), {"state": "accepted"})["stage"], "fruiting")
+        self.assertEqual(lifecycle(base("leafing"), {"state": "rejected"})["stage"], "leafing")
+        self.assertEqual(lifecycle(base("leafing"), {"state": "nonsense"})["submission"]["state"], "drafting")
 
 
 if __name__ == "__main__":

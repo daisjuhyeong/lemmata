@@ -167,7 +167,7 @@ function tip(u, ev) {
   t.style.left = (ev.clientX - b.left) + 'px'; t.style.top = (ev.clientY - b.top) + 'px';
   t.hidden = false;
 }
-function stageWord(st) { return ({ seed: 'Seed', sprout: 'Sprout', leafing: 'Leafing', budding: 'Budding', blooming: 'Blooming', hypothesis: 'Hypothesis', testing: 'Being tested', finding: 'Finding', refuted: 'Not supported', exploration: 'Exploration' })[st] || st || ''; }
+function stageWord(st) { return ({ seed: 'Seed', sprout: 'Sprout', leafing: 'Leafing', budding: 'Budding', blooming: 'Blooming', fruiting: 'Bearing fruit', hypothesis: 'Hypothesis', testing: 'Being tested', finding: 'Finding', refuted: 'Not supported', exploration: 'Exploration' })[st] || st || ''; }
 function fallback() {
   const st = $('g-stage'); st.classList.add('fallback'); clear(st);
   st.append(h('p', { class: 'g-note' }, 'This browser cannot draw the 3D garden, so here is the same garden as a list.'));
@@ -228,13 +228,20 @@ function openDrawer(rid) {
 function closeDrawer() { const d = $('g-drawer'); if (d) d.hidden = true; S.drawerTab = 'overview'; S.branch = null; }
 
 function tabOverview(d, r) {
+  d.append(submissionBlock(r));
   const axes = h('div', { class: 'd-axes' });
   for (const a of ['writing', 'experiments', 'design']) {
     const ax = r.axes[a];
-    axes.append(h('button', { type: 'button', class: 'd-axis', onclick: () => { S.drawerTab = 'checklist'; S.axisOpen = a; openDrawer(r.id); } }, h('i', { style: 'background:' + AXC[a] }), ax.word + ' · ' + ax.done + '/' + ax.total, h('b', null, ax.score)));
+    axes.append(h('button', { type: 'button', class: 'd-axis', title: 'The ' + ax.review + ' score of the NeurIPS review form', onclick: () => { S.drawerTab = 'checklist'; S.axisOpen = a; openDrawer(r.id); } }, h('i', { style: 'background:' + AXC[a] }), ax.word + ' · ' + ax.done + '/' + ax.total, h('b', null, ax.score)));
   }
   d.append(h('div', { class: 'd-rings' }, rings(r, 112), axes));
-  d.append(h('p', { class: 'g-note', style: 'margin:10px 0 0' }, h('span', { class: 'd-stage' }, stageWord(r.stage)), ' Scores count the items of published checklists that pass. Open one to see which.'));
+  d.append(h('p', { class: 'g-note', style: 'margin:10px 0 0' }, h('span', { class: 'd-stage' }, stageWord(r.stage)),
+    ' Each ring is one score of the NeurIPS review form (presentation, soundness, contribution), counted from published checklist items that pass. The flower opens when the paper is submitted, the fruit when it is accepted.'));
+  if ((r.aspects || []).length) {
+    d.append(h('div', { class: 'd-sec' }, 'What a reviewer reads for'),
+      h('div', { class: 'd-aspects' }, r.aspects.map(x => h('span', { class: 'd-asp' + (x.score < 50 ? ' thin' : ''), title: x.done + ' of ' + x.total + ' items pass' }, x.aspect, h('b', null, x.score)))),
+      h('p', { class: 'g-note' }, 'Aspects of the ACL review form, as ', h('a', { href: 'https://arxiv.org/abs/2102.00176', target: '_blank', rel: 'noopener' }, 'ReviewAdvisor'), ' annotates reviews.'));
+  }
   const nexts = ['design', 'experiments', 'writing'].map(a => r.axes[a].next && Object.assign({ a }, r.axes[a].next)).filter(Boolean);
   if (nexts.length) d.append(h('div', { class: 'd-next' }, h('b', null, 'Next to grow: '), nexts[0].label, h('div', { class: 'g-note' }, r.axes[nexts[0].a].word)));
   const L = r.links || {};
@@ -261,7 +268,7 @@ function tabChecklist(d, r) {
       if (it.mark) acts.append(h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => mark(r.id, it.id, 'clear') }, 'Undo my mark'));
       ul.append(h('li', { class: 'd-item' }, h('span', { class: 'st ' + it.state, 'aria-label': it.state }, it.state === 'done' ? '✓' : ''),
         h('div', null, h('div', null, it.label, it.by === 'you' ? h('span', { class: 'by' }, 'you') : null), h('div', { class: 'why' }, it.why),
-          h('div', { class: 'basis' }, it.source ? h('a', { href: it.source, target: '_blank', rel: 'noopener' }, it.basis) : it.basis), acts.childNodes.length ? acts : null)));
+          h('div', { class: 'basis' }, it.source ? h('a', { href: it.source, target: '_blank', rel: 'noopener' }, it.basis) : it.basis, it.aspect ? ' · ' + it.aspect : ''), acts.childNodes.length ? acts : null)));
     }
     d.append(ul);
   }
@@ -282,6 +289,37 @@ function tabBranches(d, r) {
     if (S.branch === b.id) setTimeout(() => el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 50);
   }
   d.append(h('div', { class: 'd-open' }, target('lemmata', r.links.lemmata + (r.kind === 'survey' ? '#survey' : '#claims'), 'Open in Lemmata')));
+}
+
+const SUBMIT = [['drafting', 'Drafting'], ['submitted', 'Submitted, under review'], ['rebuttal', 'Rebuttal'], ['accepted', 'Accepted'], ['rejected', 'Rejected, revising']];
+function submissionBlock(r) {
+  const s = r.submission || { state: 'drafting', word: 'Drafting' };
+  const fmt = x => parse(x).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const line = s.state === 'drafting' ? (r.ready ? 'Ready to submit. Mark it submitted and it flowers.' : 'Not submitted yet. It flowers when you submit.')
+    : [s.venue, s.date && 'submitted ' + fmt(s.date), s.due && (s.due_label || (s.state === 'rebuttal' ? 'rebuttal due' : 'next date')) + ' ' + fmt(s.due)].filter(Boolean).join(' · ');
+  const box = h('div', { class: 'd-sub ' + s.state }, h('div', null, h('b', null, s.word), h('div', { class: 'g-note' }, line)));
+  const btn = h('button', { class: 'g-btn ghost sm', type: 'button' }, s.state === 'drafting' ? 'I submitted it' : 'Update');
+  box.append(btn);
+  btn.onclick = () => {
+    btn.remove();
+    const st = h('select', null, SUBMIT.map(([k, w]) => h('option', { value: k }, w)));
+    st.value = s.state === 'drafting' ? 'submitted' : s.state;
+    const venue = h('input', { type: 'text', value: s.venue || '', placeholder: 'NeurIPS 2026', maxlength: 80 });
+    const date = h('input', { type: 'date', value: s.date || iso(new Date()) });
+    const due = h('input', { type: 'date', value: s.due || '' });
+    const lab = h('input', { type: 'text', value: s.due_label || '', placeholder: 'Rebuttal due', maxlength: 60 });
+    const f = h('form', { class: 'd-form', style: 'margin-top:10px;width:100%' }, h('label', null, 'Where it is', st), h('label', null, 'Venue', venue), h('label', null, 'Submitted on', date),
+      h('label', null, 'Next date (on the calendar)', due), h('label', null, 'What that date is', lab), h('div', { class: 'd-open' }, h('button', { class: 'g-btn primary sm', type: 'submit' }, 'Save')));
+    f.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      try {
+        S.data = await api('POST', '/api/hub/garden', { action: 'submission', research: r.id, state: st.value, venue: venue.value.trim() || null, date: st.value === 'drafting' ? null : (date.value || null), due: due.value || null, due_label: lab.value.trim() || null });
+        render(); toast(st.value === 'accepted' ? 'Congratulations!' : 'Saved');
+      } catch (e) { toast(e.message); }
+    });
+    box.append(f);
+  };
+  return box;
 }
 
 function tabSettings(d, r) {

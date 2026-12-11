@@ -32,6 +32,11 @@ PALETTE = ["#d98c7a", "#6fb3c4", "#c9a94f", "#8f7fc8", "#6fa77f", "#c77fa6", "#5
 # a suggested root sits under another one when both are suggested or confirmed
 PARENT = {"concept-drift": "data-streams", "temporal-dependency": "time-series", "data-streams": "anomaly-detection",
           "time-series": "anomaly-detection", "evaluation-metrics": "anomaly-detection"}
+# Where a paper is on its way out (the founder's choice, 2026-12-11): it flowers when it is submitted and bears fruit when it
+# is accepted. Before submission the plant grows by its checklist score but stops at "budding" ("ready" when the score
+# would have bloomed); under review and rebuttal it blooms and waits; a rejection goes back to budding to be revised.
+SUBMIT_STATES = ("drafting", "submitted", "rebuttal", "accepted", "rejected")
+SUBMIT_WORDS = {"drafting": "Drafting", "submitted": "Under review", "rebuttal": "Rebuttal", "accepted": "Accepted", "rejected": "Revise and resubmit"}
 TARGETS = ("lemmata", "vscode", "github", "overleaf", "claude", "url")
 _lock = threading.Lock()
 # Reading a research for the garden can take long the first time (a cold engine, or a sync holding the project's lock), so
@@ -175,7 +180,8 @@ def build(mgr, user, owner, data, today=None):
                      "kind": gd["kind"], "title": gd.get("title"), "core": gd.get("core"), "stage": gd["stage"], "score": gd["score"],
                      "axes": gd["axes"], "plant": gd["plant"], "concepts": gd["concepts"], "links": research_links(sm, pref),
                      "code_repo": sm.get("code_repo"), "deadlines": gd.get("deadlines") or [], "todo": gd.get("todo") or [],
-                     "counts": sm.get("counts"), "last_sync": sm.get("last_sync"), "stale": stale})
+                     "counts": sm.get("counts"), "last_sync": sm.get("last_sync"), "stale": stale, "aspects": gd.get("aspects") or []})
+        lifecycle(rows[-1], pref.get("submission"))
     ids = {r["id"] for r in rows}
     roots = [dict(r, projects=[p for p in r.get("projects") or [] if p in ids]) for r in g["roots"]]
     out = {"schema": SCHEMA, "today": today, "research": rows, "roots": roots, "suggested": suggest_roots(rows, g),
@@ -191,6 +197,22 @@ def build(mgr, user, owner, data, today=None):
     except OSError as e:
         out["mirror_error"] = str(e)[:200]
     return out
+
+
+def lifecycle(row, sub):
+    """Set the row's stage from its checklist growth and where the paper is in submission (SUBMIT_STATES)."""
+    sub = dict(sub) if isinstance(sub, dict) else {}
+    st = sub.get("state") if sub.get("state") in SUBMIT_STATES else "drafting"
+    growth = row["stage"]
+    if st in ("submitted", "rebuttal"):
+        stage = "blooming"
+    elif st == "accepted":
+        stage = "fruiting"
+    else:
+        stage = "budding" if growth == "blooming" else growth
+    sub["state"], sub["word"] = st, SUBMIT_WORDS[st]
+    row.update(stage=stage, growth=growth, ready=(st in ("drafting", "rejected") and growth == "blooming"), submission=sub)
+    return row
 
 
 def _read_one(mgr, pid):
@@ -234,6 +256,10 @@ def calendar(rows, g):
                 continue
             ev.append({"id": "dl:%s:%s" % (r["id"], dl.get("id") or dl["date"]), "research": r["id"], "title": dl.get("title") or "Deadline",
                        "start": dl["date"][:10], "end": dl["date"][:10], "kind": "deadline", "color": color[r["id"]], "label": name[r["id"]], "editable": False})
+        sub = r.get("submission") or {}
+        if sub.get("due") and sub.get("state") in ("submitted", "rebuttal"):
+            ev.append({"id": "sub:%s" % r["id"], "research": r["id"], "title": (sub.get("due_label") or ("Rebuttal due" if sub["state"] == "rebuttal" else "Decision")),
+                       "start": sub["due"], "end": sub["due"], "kind": "deadline", "color": color[r["id"]], "label": name[r["id"]], "editable": False})
     for gl in g["goals"]:
         if gl.get("research") in color:
             ev.append({"id": gl["id"], "research": gl["research"], "title": gl["title"], "start": gl["start"], "end": gl.get("end") or gl["start"],
@@ -302,6 +328,28 @@ def act(data, user, owner, body, research_ids):
                 for k in ("vscode", "claude", "overleaf", "github"):
                     if k in body["links"]:
                         links[k] = _url(body["links"][k], k)
+        elif a == "submission":      # where the paper is: drafting, submitted, rebuttal, accepted, rejected
+            pid = body.get("research")
+            if pid not in research_ids:
+                raise GardenError("unknown research")
+            st = body.get("state")
+            if st not in SUBMIT_STATES:
+                raise GardenError("state must be one of " + ", ".join(SUBMIT_STATES))
+            sub = {"state": st}
+            for k in ("date", "due"):
+                v = body.get(k)
+                if v not in (None, ""):
+                    if not isinstance(v, str) or not DATE_RE.match(v):
+                        raise GardenError("%s must be YYYY-MM-DD" % k)
+                    sub[k] = v
+            for k, n in (("venue", 80), ("due_label", 60)):
+                v = _text(body.get(k) or None, n, k, False)
+                if v:
+                    sub[k] = v.strip()
+            p = g["projects"].setdefault(pid, {})
+            if (p.get("submission") or {}).get("state") != st:
+                _log(path, "submission", "%s: %s%s" % (pid, SUBMIT_WORDS[st], (" (" + sub["venue"] + ")") if sub.get("venue") else ""))
+            p["submission"] = sub
         elif a in ("root_confirm", "root_edit"):
             rid = body.get("id")
             if not isinstance(rid, str) or not ID_RE.match(rid):
@@ -433,7 +481,7 @@ def mirror(path, out, g):
     _write(path / "index.md", "\n".join(lines) + "\n")
     for r in rows:
         rts = [rootname[x["id"]] for x in out["roots"] if r["id"] in (x.get("projects") or [])]
-        md = ["---", "type: research", "kind: %s" % r["kind"], "stage: %s" % r["stage"], "lemmata_id: %s" % r["id"],
+        md = ["---", "type: research", "kind: %s" % r["kind"], "stage: %s" % r["stage"], "submission: %s" % (r.get("submission") or {}).get("state", "drafting"), "lemmata_id: %s" % r["id"],
               "scores: {writing: %d, experiments: %d, design: %d}" % tuple(r["axes"][a]["score"] for a in gardenmod.AXES), "---",
               "# %s" % r["name"], ""]
         if r.get("core"):
