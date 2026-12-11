@@ -43,6 +43,7 @@ from . import venues as venuesmod
 from . import triage as triagemod
 from . import understand as undmod
 from . import hypo as hypomod
+from . import garden as gardenmod
 from .errors import BadRequest, NotFound
 
 VERSION = "0.1.0"
@@ -1926,6 +1927,69 @@ class Engine:
         st = trailmod.add_venue(trailmod.load_deadlines(self.hub), found, kinds)
         self.hub.write_json("deadlines.json", st)
         return self.trail()
+
+    # ------------------------------------------------------------------ the research garden (S43): three-axis completeness and the plant
+    def _garden_ctx(self):
+        s = self._ensure()
+        files, _places = self._paper_tex()
+        kind = self.study()["kind"]
+        def safe(f, d=None):
+            try:
+                return f()
+            except Exception:      # the garden must never fail because one page does
+                return d
+        C = safe(self.claims, {"core": None, "claims": []})
+        leaves = {}
+        E = safe(self.experiments, {"sections": []})
+        for sec in E.get("sections") or []:
+            cid = sec.get("claim_id") or sec.get("id")
+            for x in sec.get("experiments") or []:
+                leaves.setdefault(cid, []).append({"id": x["id"], "name": x.get("name") or x["id"], "kind": "experiment", "type": x.get("type"),
+                                                   "state": "ok" if x.get("connected") else "loose", "stale": bool(x.get("stale"))})
+        code_files, readme = [], ""
+        _dec = lambda b: b.decode("utf-8", "replace")[:200000] if isinstance(b, (bytes, bytearray)) else (b or "")[:200000]
+        for r in s["repos"]:
+            if r["role"] == "code":
+                fl = safe(lambda: s["trees"][r["id"]].list_files(), []) or []
+                code_files += fl
+                if not readme:
+                    rd = next((f for f in fl if f.lower() in ("readme.md", "readme.rst", "readme.txt", "readme")), None)
+                    if rd:
+                        readme = safe(lambda: _dec(s["trees"][r["id"]].read(rd)), "") or ""
+        H = safe(self.hypothesis, {}) or {}
+        tax = []
+        if kind == "survey":
+            conf = safe(lambda: surveymod.load_map(self.hub)["confirmed"]) or {}
+            tax = [{"axis": ax.get("name") or ax.get("axis") or "", "name": c.get("name") or "", "models": list(c.get("models") or [])}
+                   for ax in conf.get("taxonomy") or [] for c in ax.get("categories") or []]
+        tri = {}
+        for ent in (s["tri"]["entries"] or {}).values():
+            tri[ent.get("target_id")] = ent.get("state")
+        text = gardenmod._text(files)
+        return {"kind": kind, "files": files, "text": text, "sections": gardenmod._sections(files), "claims": C.get("claims") or [], "core": C.get("core"),
+                "leaves": leaves, "findings": s["findings"]["findings"], "triage": tri, "code_files": code_files, "readme": readme,
+                "venue": safe(self.venue), "numbers": safe(self.numbers), "baselines": safe(self.baselines), "taxonomy": tax,
+                "problem": H.get("problem"), "hypotheses": H.get("hypotheses") or []}
+
+    def garden(self):
+        """How complete this research is on three axes (paper writing, experiments, design logic and novelty), each item
+        from a published checklist, and the branches and leaves of its plant (engine/garden.py)."""
+        out = gardenmod.build(self._garden_ctx(), gardenmod.load(self.hub)["marks"])
+        out["deadlines"] = trailmod.load_deadlines(self.hub)["deadlines"]
+        try:
+            out["care"] = gardenmod.care(self._ensure()["events"], self._roles())
+        except Exception:      # care is decoration; the garden must not fail for it
+            out["care"] = []
+        try:
+            out["todo"] = [{k: i.get(k) for k in ("key", "kind", "group", "text", "why", "target", "needs_you", "due")} for i in self.todo()["items"]][:30]
+        except Exception:
+            out["todo"] = []
+        return out
+
+    def garden_mark(self, item, state, note=None):
+        d = gardenmod.mark(gardenmod.load(self.hub), item, state, note, now_iso())
+        self.hub.write_json(gardenmod.STORE, d)
+        return self.garden()
 
     def calendar(self, action=None):
         """The subscription link's secret token for this project's deadlines: create, revoke, or read."""
