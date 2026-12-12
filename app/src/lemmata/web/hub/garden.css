@@ -35,7 +35,7 @@ main#g-root { max-width: 1480px; margin: 0 auto; padding: 28px 24px 64px; }
 .g-sub { margin: 8px 0 0; color: var(--text-secondary); font-size: 15px; }
 .g-sub button { background: none; border: 0; padding: 0; color: var(--accent-dark); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
-.g-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-areas: "garden cal" "on on"; gap: 20px; }
+.g-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "garden garden" "cal on"; gap: 20px; }   /* garden + table on top (S51) */
 .g-garden { grid-area: garden; } .g-cal { grid-area: cal; } .g-ongoing { grid-area: on; }
 @media (max-width: 1100px) { .g-grid { grid-template-columns: 1fr; grid-template-areas: "garden" "cal" "on"; } }
 .g-card { background: var(--bg); border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: var(--g-radius); box-shadow: var(--g-shadow); padding: 16px 18px 18px; min-width: 0; }
@@ -254,12 +254,19 @@ body.cal-drag-start, body.cal-drag-start *, body.cal-drag-end, body.cal-drag-end
 @media (prefers-reduced-motion: reduce) { .g-drawer, .g-pop, .g-palette { animation: none; } }
 @media (max-width: 600px) { .g-legend { display: none; } .g-hint { display: none; } }
 
-/* table view (S50 demo): the garden as a Notion-style database; it takes the full width, the calendar moves below */
-.g-grid.tabled { grid-template-columns: minmax(0, 1fr); grid-template-areas: "garden" "cal" "on"; }
-.g-stage.tabled { height: auto; min-height: 420px; background: var(--surface); touch-action: auto; }
-.g-stage.tabled canvas, .g-stage.tabled .g-labels, .g-stage.tabled .g-hint, .g-stage.tabled .g-legend, .g-stage.tabled .g-tip { display: none; }
-.g-table { position: relative; padding: 14px 16px 16px; }
-.g-stage.tabled .g-drawer { position: absolute; }
+/* the table under the garden (S50, S51): same card, picks linked both ways */
+.g-table { margin-top: 14px; }
+.tb-wrap { max-height: 460px; overflow: auto; }
+.tb thead th { position: sticky; top: 0; z-index: 1; }
+.tb tr.pick { cursor: pointer; transition: opacity var(--motion); }
+.tb tr.sel td { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
+.tb tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.tb tr.dim { opacity: .45; }
+.tb-sel.mine { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
+.tb-sel.ph-review, .tb-sel.ph-accepted { background: color-mix(in srgb, var(--accent) 18%, var(--bg)); }
+.tb-sel.ph-revision { background: color-mix(in srgb, var(--garden-star-urgent) 14%, var(--bg)); }
+.g-lbl.hl { outline: 2px solid var(--accent); outline-offset: 1px; z-index: 2; }
+.g-lbl.dim { filter: opacity(.35); }
 .tb-tool { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .tb-tool input[type="search"] { height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; width: 180px; }
 .tb-grp { font-size: 13px; color: var(--text-secondary); display: inline-flex; gap: 6px; align-items: center; }
@@ -269,7 +276,7 @@ body.cal-drag-start, body.cal-drag-start *, body.cal-drag-end, body.cal-drag-end
 .tb-props summary::-webkit-details-marker { display: none; }
 .tb-props > div { position: absolute; right: 0; top: 36px; z-index: 5; display: grid; gap: 4px; padding: 10px 12px; min-width: 170px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); box-shadow: var(--garden-shadow-sm); }
 .tb-props label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
-.tb-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.tb-wrap { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
 .tb { width: 100%; border-collapse: collapse; font-size: 13px; }
 .tb th, .tb td { text-align: left; white-space: nowrap; padding: 8px 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent); vertical-align: middle; }
 .tb td + td, .tb th + th { border-left: 1px solid color-mix(in srgb, var(--border) 45%, transparent); }

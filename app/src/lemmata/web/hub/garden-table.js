@@ -5,14 +5,15 @@
    in localStorage (lemmata.garden.table). */
 
 const KIND = { method: 'Method', benchmark: 'Benchmark / metric', survey: 'Survey' };
-const STAGES = ['seed', 'sprout', 'leafing', 'budding', 'blooming', 'fruiting'];
-const SUBS = [['drafting', 'Drafting'], ['submitted', 'Submitted'], ['rebuttal', 'Rebuttal'], ['accepted', 'Accepted'], ['rejected', 'Rejected']];
+const PHASES = [['ideation', 'Ideation'], ['developing', 'Developing'], ['drafting', 'Drafting'], ['review', 'Review'], ['revision', 'Revision'], ['accepted', 'Accepted']];
+const PHASE_HINT = { ideation: 'The beginning', developing: 'Motivation thorough, idea fixed', drafting: 'Experiments mostly done, writing in LaTeX / Overleaf', review: 'Submitted', revision: 'Not accepted, being revised', accepted: 'Accepted' };
+const SUBS = [['drafting', 'Not submitted'], ['submitted', 'Submitted'], ['rebuttal', 'Rebuttal'], ['accepted', 'Accepted'], ['rejected', 'Rejected']];
 const AXW = { writing: 'Writing', experiments: 'Experiments', design: 'Design' };
 
 const RCOLS = [
   { k: 'name', w: 'Research', always: true },
   { k: 'kind', w: 'Type' },
-  { k: 'stage', w: 'Stage' },
+  { k: 'phase', w: 'Phase' },
   { k: 'status', w: 'Status' },
   { k: 'score', w: 'Completeness' },
   { k: 'writing', w: 'Writing', off: true },
@@ -31,7 +32,7 @@ const OCOLS = [
   { k: 'due', w: 'Next due' },
   { k: 'state', w: 'State' },
 ];
-const GROUPS = { research: [['', 'No grouping'], ['root', 'Root'], ['stage', 'Stage'], ['status', 'Status'], ['kind', 'Type']], roots: [['', 'No grouping'], ['top', 'Top-level root']] };
+const GROUPS = { research: [['', 'No grouping'], ['root', 'Root'], ['phase', 'Phase'], ['status', 'Status'], ['kind', 'Type']], roots: [['', 'No grouping'], ['top', 'Top-level root']] };
 
 function load() {
   try { return Object.assign({ tab: 'research', sort: {}, group: {}, hide: {}, q: '' }, JSON.parse(localStorage.getItem('lemmata.garden.table') || '{}')); }
@@ -40,7 +41,8 @@ function load() {
 const save = v => { try { localStorage.setItem('lemmata.garden.table', JSON.stringify(v)); } catch (e) { /* private mode */ } };
 
 export function createTable(box, ctx) {
-  const { h, clear, onResearch, onRoot, onStatus } = ctx;
+  const { h, clear, onResearch, onRoot, onStatus, onPhase, onHover } = ctx;
+  let SEL = { rids: [], roots: [] };
   const V = load();
   let D = null;
 
@@ -58,7 +60,7 @@ export function createTable(box, ctx) {
   const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - Date.parse(t)) / 6e4); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
 
   const rval = (r, k) => ({
-    name: (r.short || r.name || '').toLowerCase(), kind: KIND[r.kind] || r.kind, stage: STAGES.indexOf(r.stage),
+    name: (r.short || r.name || '').toLowerCase(), kind: KIND[r.kind] || r.kind, phase: PHASES.findIndex(p => p[0] === r.phase),
     status: SUBS.findIndex(s => s[0] === ((r.submission || {}).state || 'drafting')), score: r.score || 0,
     writing: ((r.axes || {}).writing || {}).score || 0, experiments: ((r.axes || {}).experiments || {}).score || 0, design: ((r.axes || {}).design || {}).score || 0,
     roots: rootsOf(r.id).length, due: (nextDue(r.id) || {}).start || '9999', activity: lastAct(r) || '', links: 0,
@@ -75,7 +77,14 @@ export function createTable(box, ctx) {
         b.style.setProperty('--c', r.color); return b;
       }
       case 'kind': return tag(KIND[r.kind] || r.kind, 'k-' + r.kind);
-      case 'stage': return tag((r.stage || '').replace(/^./, c => c.toUpperCase()), 'st st-' + r.stage);
+      case 'phase': {
+        const auto = r.phase_auto || r.phase, mine = r.phase !== auto;
+        const sel = h('select', { class: 'tb-sel ph-' + r.phase + (mine ? ' mine' : ''), title: r.phase_why || '', 'aria-label': 'Phase of ' + (r.short || r.name) },
+          h('option', { value: '' }, 'Auto: ' + ((PHASES.find(p => p[0] === auto) || [0, auto])[1])),
+          PHASES.map(([v, w]) => h('option', { value: v, title: PHASE_HINT[v], selected: mine && r.phase === v }, w)));
+        sel.onchange = () => onPhase(r, sel.value);
+        return sel;
+      }
       case 'status': {
         const sel = h('select', { class: 'tb-sel s-' + (sub.state || 'drafting'), 'aria-label': 'Status of ' + (r.short || r.name) }, SUBS.map(([v, w]) => h('option', { value: v, selected: (sub.state || 'drafting') === v }, w)));
         sel.onchange = () => onStatus(r, sel.value);
@@ -133,7 +142,7 @@ export function createTable(box, ctx) {
   /* ---------- research table ---------- */
   function researchRows() {
     const q = V.q.trim().toLowerCase();
-    let rows = (D.research || []).filter(r => !q || [r.name, r.short, r.title, r.kind, r.stage, (r.submission || {}).word, ...rootsOf(r.id).map(x => x.name)].join(' ').toLowerCase().includes(q));
+    let rows = (D.research || []).filter(r => !q || [r.name, r.short, r.title, r.kind, r.phase_word, (r.submission || {}).word, ...rootsOf(r.id).map(x => x.name)].join(' ').toLowerCase().includes(q));
     const s = V.sort.research;
     if (s && s.k) rows = rows.slice().sort((a, b) => { const x = rval(a, s.k), y = rval(b, s.k); return (x > y ? 1 : x < y ? -1 : 0) * s.dir; });
     return rows;
@@ -147,8 +156,8 @@ export function createTable(box, ctx) {
       const none = rows.filter(r => !rootsOf(r.id).length); if (none.length) out.push(['No root', none]);
       return out;
     }
-    const key = r => g === 'stage' ? r.stage : g === 'status' ? ((r.submission || {}).word || 'Drafting') : (KIND[r.kind] || r.kind);
-    const order = g === 'stage' ? STAGES : g === 'status' ? SUBS.map(s => s[1]) : null;
+    const key = r => g === 'phase' ? (r.phase_word || r.phase) : g === 'status' ? ((r.submission || {}).word || 'Not submitted') : (KIND[r.kind] || r.kind);
+    const order = g === 'phase' ? PHASES.map(p => p[1]) : g === 'status' ? SUBS.map(s => s[1]) : null;
     const keys = [...new Set(rows.map(key))].sort((a, b) => order ? order.indexOf(a) - order.indexOf(b) : String(a).localeCompare(String(b)));
     return keys.map(k => [k, rows.filter(r => key(r) === k)]);
   }
@@ -208,19 +217,47 @@ export function createTable(box, ctx) {
       const rows = researchRows();
       for (const [g, rs] of groupsOf(rows)) {
         if (g !== null) tbody.append(h('tr', { class: 'tb-group' }, h('th', { colspan: cols.length, scope: 'rowgroup' }, g, h('small', null, String(rs.length)))));
-        for (const r of rs) tbody.append(h('tr', null, cols.map(c => h('td', { class: 'c-' + c.k }, rcell(r, c.k)))));
+        for (const r of rs) tbody.append(row(h('tr', { 'data-rid': r.id }, cols.map(c => h('td', { class: 'c-' + c.k }, rcell(r, c.k)))), () => onResearch(r.id), { rids: [r.id], roots: rootsOf(r.id).map(x => x.id) }));
       }
-      foot.textContent = rows.length + ' of ' + (D.research || []).length + ' research · click a name to open it in the garden';
+      foot.textContent = rows.length + ' of ' + (D.research || []).length + ' research · click a row to find it in the garden';
     } else {
       const rows = rootRows(); const g = V.group.roots || '';
       const groups = g === 'top' ? [...new Set(rows.map(o => o.top))].map(t => [t, rows.filter(o => o.top === t)]) : [[null, rows]];
       for (const [t, os] of groups) {
         if (t !== null) tbody.append(h('tr', { class: 'tb-group' }, h('th', { colspan: cols.length, scope: 'rowgroup' }, t, h('small', null, String(os.length)))));
-        for (const o of os) tbody.append(h('tr', { class: o.x.ok ? '' : 'sug' }, cols.map(c => h('td', { class: 'c-' + c.k }, ocell(o, c.k)))));
+        for (const o of os) tbody.append(row(h('tr', { class: o.x.ok ? '' : 'sug', 'data-root': o.x.id }, cols.map(c => h('td', { class: 'c-' + c.k }, ocell(o, c.k)))), () => onRoot(o.x.id), { rids: o.rs.map(r => r.id), roots: [o.x.id] }));
       }
-      foot.textContent = (D.roots || []).length + ' confirmed, ' + rows.filter(o => !o.x.ok).length + ' suggested · click a root to edit it';
+      foot.textContent = (D.roots || []).length + ' confirmed, ' + rows.filter(o => !o.x.ok).length + ' suggested · click a row to find the root in the garden';
     }
+    mark();
   }
 
-  return { update(data) { D = data; draw(); } };
+  // a whole row picks its research or root; hovering a row points at it in the garden
+  function row(tr, pick, point) {
+    tr.classList.add('pick');
+    tr.addEventListener('click', ev => { if (ev.target.closest('select, a, button, input')) return; pick(); });
+    tr.addEventListener('mouseenter', () => onHover && onHover(point));
+    tr.addEventListener('mouseleave', () => onHover && onHover(null));
+    return tr;
+  }
+  // mark what the garden has picked: its rows light up, the tab follows a picked root, the row scrolls into view
+  function select(sel, scroll) {
+    SEL = sel || { rids: [], roots: [] };
+    if (SEL.roots.length && !SEL.rids.length && V.tab !== 'roots') { V.tab = 'roots'; draw(); }
+    mark(scroll);
+  }
+  function mark(scroll) {
+    if (!tbody) return;
+    const any = SEL.rids.length || SEL.roots.length;
+    let first = null;
+    for (const tr of tbody.querySelectorAll('tr.pick')) {
+      const on = tr.dataset.rid ? SEL.rids.includes(tr.dataset.rid) : SEL.roots.includes(tr.dataset.root);
+      tr.classList.toggle('sel', !!on);
+      tr.classList.toggle('dim', !!(any && !on));
+      if (on && !first) first = tr;
+    }
+    if (scroll && first) { const w = box.querySelector('.tb-wrap'); const b = first.getBoundingClientRect(), c = w.getBoundingClientRect(); if (b.top < c.top || b.bottom > c.bottom) w.scrollTop += b.top - c.top - 40; }
+  }
+
+  return { update(data) { D = data; draw(); }, select };
 }

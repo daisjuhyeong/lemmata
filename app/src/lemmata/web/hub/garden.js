@@ -112,8 +112,8 @@ function hero() {
   const next = (S.data.calendar || []).filter(e => e.kind === 'deadline' && e.start >= today).sort((a, b) => a.start.localeCompare(b.start))[0];
   const sub = clear($('g-sub'));
   if (!rows.length) { sub.append('No research yet. ', h('a', { href: '/?projects=1' }, 'Add your first project'), ' and it will be planted here.'); return; }
-  const blooming = rows.filter(r => r.stage === 'blooming').length;
-  sub.append(rows.length + (rows.length === 1 ? ' research is' : ' research are') + ' growing' + (blooming ? ', ' + blooming + ' in bloom' : '') + '. ');
+  const review = rows.filter(r => r.phase === 'review').length;
+  sub.append(rows.length + (rows.length === 1 ? ' research is' : ' research are') + ' growing' + (review ? ', ' + review + ' in review' : '') + '. ');
   if (next) {
     const d = daysBetween(today, next.start);
     sub.append('Next due: ', h('button', { type: 'button', onclick: () => { S.cal.anchor = monday(parse(next.start)); S.cal.mode = 'week'; renderCal(); $('g-cal-h').scrollIntoView({ behavior: 'smooth', block: 'center' }); } },
@@ -134,11 +134,11 @@ function chips() {
 }
 
 function focusOn(rid) {
-  S.focus = rid;
+  S.focus = rid; if (rid) S.rootFocus = null;
   if (S.garden) { rid ? S.garden.select(rid) : S.garden.overview(); }
   else if (rid) openDrawer(rid);
   if (!rid) closeDrawer();
-  chips();
+  chips(); pointAt();
 }
 
 /* ---------- garden ---------- */
@@ -146,10 +146,10 @@ function renderGarden() {
   $('g-loading').hidden = true;
   if (!S.garden) {
     S.garden = createGarden($('g-canvas'), $('g-labels'), {
-      onFocus: rid => { if (rid) { S.focus = rid; openDrawer(rid); } else { S.focus = null; closeDrawer(); } chips(); },
+      onFocus: rid => { if (rid) { S.focus = rid; S.rootFocus = null; openDrawer(rid); } else { S.focus = null; if (!S.rootFocus) closeDrawer(); } chips(); pointAt(); },
       onBranch: (rid, b) => { S.focus = rid; S.drawerTab = 'branches'; S.branch = b.id; openDrawer(rid); },
       onLeaf: (rid, lf, b) => { S.focus = rid; S.drawerTab = 'branches'; S.branch = b && b.id; openDrawer(rid); },
-      onRoot: root => openRoots(root.id),
+      onRoot: root => { openRoots(root.id); pointAt({ roots: [root.id] }); },
       onHover: (u, ev) => tip(u, ev),
       onInteract: () => { $('g-hint').style.opacity = 0; },
     });
@@ -185,7 +185,7 @@ function tip(u, ev) {
   if (u.type === 'leaf') { head = u.leaf.name; body = (u.branch ? (u.branch.label + ' · ') : '') + (u.leaf.stale ? 'Older than a change it depends on' : u.leaf.state === 'loose' ? 'Not traced to a file yet' : u.leaf.kind === 'model' ? 'Surveyed model' : 'Experiment'); }
   else if (u.type === 'branch' && u.branch) { head = (u.branch.label ? u.branch.label + ': ' : '') + (u.branch.text || ''); body = stageWord(u.branch.stage) + ' · ' + (u.branch.leaves || []).length + ' ' + (r && r.kind === 'survey' ? 'models' : 'experiments'); }
   else if (u.type === 'root') { head = u.root.name; body = u.root.state === 'suggested' ? 'Suggested root, click to confirm' : 'Shared root of ' + (u.root.projects || []).length + ' research'; }
-  else if (r) { head = r.name; body = stageWord(r.stage) + ' · writing ' + r.axes.writing.score + ' · experiments ' + r.axes.experiments.score + ' · design ' + r.axes.design.score; }
+  else if (r) { head = r.name; body = (r.phase_word || stageWord(r.stage)) + ' · writing ' + r.axes.writing.score + ' · experiments ' + r.axes.experiments.score + ' · design ' + r.axes.design.score; }
   if (!head) { t.hidden = true; return; }
   clear(t).append(h('b', null, head.length > 110 ? head.slice(0, 108) + '…' : head), body);
   const b = $('g-stage').getBoundingClientRect();
@@ -197,7 +197,7 @@ function fallback() {
   const st = $('g-stage'); st.classList.add('fallback'); clear(st);
   st.append(h('p', { class: 'g-note' }, 'This browser cannot draw the 3D garden, so here is the same garden as a list.'));
   for (const r of S.data.research || []) {
-    const row = h('button', { type: 'button', class: 'd-axis', style: 'width:100%', onclick: () => openDrawer(r.id) }, h('i', { style: 'background:' + r.color }), r.name + ' · ' + stageWord(r.stage), h('b', null, r.score + '%'));
+    const row = h('button', { type: 'button', class: 'd-axis', style: 'width:100%', onclick: () => openDrawer(r.id) }, h('i', { style: 'background:' + r.color }), r.name + ' · ' + (r.phase_word || stageWord(r.stage)), h('b', null, r.score + '%'));
     st.append(row);
   }
   st.append(h('aside', { class: 'g-drawer', id: 'g-drawer', hidden: true }));
@@ -250,7 +250,7 @@ function openDrawer(rid) {
   d.append(tabs);
   ({ overview: tabOverview, checklist: tabChecklist, branches: tabBranches, settings: tabSettings })[S.drawerTab](d, r);
 }
-function closeDrawer() { const d = $('g-drawer'); if (d) d.hidden = true; S.drawerTab = 'overview'; S.branch = null; }
+function closeDrawer() { const d = $('g-drawer'); if (d) d.hidden = true; S.drawerTab = 'overview'; S.branch = null; if (S.rootFocus) { S.rootFocus = null; pointAt(); } }
 
 function tabOverview(d, r) {
   if (r.alert) d.append(h('div', { class: 'd-due' + (r.alert.urgent ? ' urgent' : '') }, h('b', null, '★ Coming up'),
@@ -262,7 +262,7 @@ function tabOverview(d, r) {
     axes.append(h('button', { type: 'button', class: 'd-axis', title: 'The ' + ax.review + ' score of the NeurIPS review form', onclick: () => { S.drawerTab = 'checklist'; S.axisOpen = a; openDrawer(r.id); } }, h('i', { style: 'background:' + AXC[a] }), ax.word + ' · ' + ax.done + '/' + ax.total, h('b', null, ax.score)));
   }
   d.append(h('div', { class: 'd-rings' }, rings(r, 112), axes));
-  d.append(h('p', { class: 'g-note', style: 'margin:10px 0 0' }, h('span', { class: 'd-stage' }, stageWord(r.stage)),
+  d.append(h('p', { class: 'g-note', style: 'margin:10px 0 0' }, h('span', { class: 'd-stage', title: r.phase_why || '' }, r.phase_word || stageWord(r.stage)),
     ' Each ring is one score of the NeurIPS review form (presentation, soundness, contribution), counted from published checklist items that pass. The flower opens when the paper is submitted, the fruit when it is accepted.'));
   if ((r.aspects || []).length) {
     d.append(h('div', { class: 'd-sec' }, 'What a reviewer reads for'),
@@ -755,7 +755,7 @@ function palette() {
   pal.hidden = false; inp.value = ''; inp.focus();
   let sel = 0, items = [];
   const all = () => [
-    ...(S.data.research || []).map(r => ({ label: r.name, hint: stageWord(r.stage) + ' · ' + r.score + '%', c: r.color, run: () => { focusOn(r.id); $('g-garden-h').scrollIntoView({ behavior: 'smooth', block: 'start' }); } })),
+    ...(S.data.research || []).map(r => ({ label: r.name, hint: (r.phase_word || stageWord(r.stage)) + ' · ' + r.score + '%', c: r.color, run: () => { focusOn(r.id); $('g-garden-h').scrollIntoView({ behavior: 'smooth', block: 'start' }); } })),
     ...(S.data.ongoing || []).map(o => ({ label: o.title, hint: o.label + ' · ' + TWORD[o.target], c: o.color, run: () => openLink(o.url) })),
     { label: 'Add a goal', hint: 'Calendar', run: () => newGoal(iso(new Date()), iso(new Date()), { clientX: innerWidth / 2 - 150, clientY: 140 }) },
     { label: 'Roots', hint: 'Shared themes', run: () => openRoots() },
@@ -785,27 +785,36 @@ function palette() {
 function renderTable() {
   if (!S.table) S.table = createTable($('g-table'), {
     h, clear,
-    onResearch: rid => { S.focus = rid; S.drawerTab = 'overview'; openDrawer(rid); chips(); },
-    onRoot: id => openRoots(id),
+    onResearch: rid => { focusOn(rid); },
+    onRoot: id => { openRoots(id); pointAt({ roots: [id] }); },
+    onHover: o => { if (S.garden) S.garden.highlight(o || selection()); },
     onStatus: async (r, st) => {
       const sub = r.submission || {};
-      try { S.data = await api('POST', '/api/hub/garden', { action: 'submission', research: r.id, state: st, venue: sub.venue || null, date: st === 'drafting' ? null : (sub.date || null), due: sub.due || null, due_label: sub.due_label || null }); render(); toast((r.short || r.name) + ': ' + st); }
+      try { S.data = await api('POST', '/api/hub/garden', { action: 'submission', research: r.id, state: st, venue: sub.venue || null, date: st === 'drafting' ? null : (sub.date || null), due: sub.due || null, due_label: sub.due_label || null }); render(); toast((r.short || r.name) + ': ' + (R(r.id) || r).submission.word); }
+      catch (e) { toast(e.message); renderTable(); }
+    },
+    onPhase: async (r, ph) => {
+      try { S.data = await api('POST', '/api/hub/garden', { action: 'phase', research: r.id, phase: ph || null }); render(); toast((r.short || r.name) + ': ' + (R(r.id) || r).phase_word); }
       catch (e) { toast(e.message); renderTable(); }
     },
   });
   S.table.update(S.data);
-  setView(S.view || localStorage.getItem('lemmata.garden.view') || 'garden');
+  S.table.select(selection());
 }
-function setView(v) {
-  S.view = v; try { localStorage.setItem('lemmata.garden.view', v); } catch (e) { /* private mode */ }
-  $('g-table').hidden = v !== 'table';
-  $('g-stage').classList.toggle('tabled', v === 'table');
-  document.querySelector('.g-grid').classList.toggle('tabled', v === 'table');
-  document.querySelectorAll('#g-view button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === v ? 'true' : 'false'));
+/* what is picked, in garden and table alike: a research (and its roots) or a root (and its research) */
+function selection() {
+  if (S.focus) return { rids: [S.focus], roots: (S.data.roots || []).filter(x => (x.projects || []).includes(S.focus)).map(x => x.id) };
+  if (S.rootFocus) { const x = [...(S.data.roots || []), ...(S.data.suggested || [])].find(y => y.id === S.rootFocus); return { rids: x ? x.projects || [] : [], roots: [S.rootFocus] }; }
+  return { rids: [], roots: [] };
+}
+function pointAt(o) {
+  if (o && o.roots && o.roots.length && !(o.rids || []).length) S.rootFocus = o.roots[0];
+  const sel = selection();
+  if (S.garden) S.garden.highlight(sel);
+  if (S.table) S.table.select(sel, true);
 }
 
 /* ---------- wiring ---------- */
-document.querySelectorAll('#g-view button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
 document.querySelectorAll('.g-cal .g-seg button').forEach(b => b.addEventListener('click', () => { S.cal.mode = b.dataset.mode; localStorage.setItem('lemmata.garden.cal', S.cal.mode); if (S.cal.mode === 'week') { const t = new Date(); S.cal.anchor = (t.getMonth() === S.cal.anchor.getMonth() && t.getFullYear() === S.cal.anchor.getFullYear()) ? monday(t) : monday(S.cal.anchor); } renderCal(); }));
 $('g-cal-prev').onclick = () => { S.cal.anchor = S.cal.mode === 'month' ? new Date(S.cal.anchor.getFullYear(), S.cal.anchor.getMonth() - 1, 1) : addDays(S.cal.anchor, -7); renderCal(); };
 $('g-cal-next').onclick = () => { S.cal.anchor = S.cal.mode === 'month' ? new Date(S.cal.anchor.getFullYear(), S.cal.anchor.getMonth() + 1, 1) : addDays(S.cal.anchor, 7); renderCal(); };
