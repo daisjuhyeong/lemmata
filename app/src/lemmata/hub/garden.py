@@ -36,7 +36,16 @@ PARENT = {"concept-drift": "data-streams", "temporal-dependency": "time-series",
 # is accepted. Before submission the plant grows by its checklist score but stops at "budding" ("ready" when the score
 # would have bloomed); under review and rebuttal it blooms and waits; a rejection goes back to budding to be revised.
 SUBMIT_STATES = ("drafting", "submitted", "rebuttal", "accepted", "rejected")
-SUBMIT_WORDS = {"drafting": "Drafting", "submitted": "Under review", "rebuttal": "Rebuttal", "accepted": "Accepted", "rejected": "Revise and resubmit"}
+SUBMIT_WORDS = {"drafting": "Not submitted", "submitted": "Under review", "rebuttal": "Rebuttal", "accepted": "Accepted", "rejected": "Revise and resubmit"}
+# Where the research is, in the founder's own words (2026-12-12), shown instead of the plant words (sprout, leafing...):
+#   ideation   the beginning
+#   developing the motivation is thorough and the research idea is fixed
+#   drafting   the experiments are somewhat done and the LaTeX / Overleaf writing has started
+#   review     after submission (submitted, rebuttal)
+#   revision   the work was not accepted
+# plus "accepted" at the end. Lemmata reads the phase from the checklist and the submission state; the researcher can set it.
+PHASES = ("ideation", "developing", "drafting", "review", "revision", "accepted")
+PHASE_WORDS = {"ideation": "Ideation", "developing": "Developing", "drafting": "Drafting", "review": "Review", "revision": "Revision", "accepted": "Accepted"}
 TARGETS = ("lemmata", "vscode", "github", "overleaf", "claude", "url")
 _lock = threading.Lock()
 # Reading a research for the garden can take long the first time (a cold engine, or a sync holding the project's lock), so
@@ -202,6 +211,7 @@ def build(mgr, user, owner, data, today=None, reuse=MEMO_LOAD):
                      "code_repo": sm.get("code_repo"), "deadlines": gd.get("deadlines") or [], "todo": gd.get("todo") or [],
                      "counts": sm.get("counts"), "last_sync": sm.get("last_sync"), "stale": stale, "aspects": gd.get("aspects") or [], "care": gd.get("care") or []})
         lifecycle(rows[-1], pref.get("submission"))
+        phase(rows[-1], pref.get("phase"))
     ids = {r["id"] for r in rows}
     roots = [dict(r, projects=[p for p in r.get("projects") or [] if p in ids]) for r in g["roots"]]
     cal = calendar(rows, g)
@@ -220,6 +230,35 @@ def build(mgr, user, owner, data, today=None, reuse=MEMO_LOAD):
     except OSError as e:
         out["mirror_error"] = str(e)[:200]
     return out
+
+
+def _items(row):
+    return {i["id"]: i for a in (row.get("axes") or {}).values() for i in a.get("items") or []}
+
+
+def phase(row, chosen=None):
+    """Set row["phase"] (PHASES): the researcher's choice if any, else read from the submission state and the checklist."""
+    st = (row.get("submission") or {}).get("state")
+    it = _items(row)
+    on = lambda k, full=False: (it.get(k) or {}).get("state") in (("done",) if full else ("done", "part"))
+    motive = sum(on(k, True) for k in ("d_what", "d_today", "d_new", "d_who"))
+    writing = sum(on(k) for k in ("w_abstract", "w_intro", "w_method", "w_results"))
+    runs = sum(on(k) for k in ("x_train", "x_eval", "x_readme", "x_linked"))
+    if st in ("submitted", "rebuttal"):
+        auto, why = "review", "Submitted, waiting for the reviews."
+    elif st == "rejected":
+        auto, why = "revision", "Not accepted; being revised."
+    elif st == "accepted":
+        auto, why = "accepted", "Accepted."
+    elif writing >= 2 and runs >= 2:
+        auto, why = "drafting", "Experiments are under way and the paper has %d of 4 main parts written." % writing
+    elif on("d_core", True) or motive >= 3:
+        auto, why = "developing", "The idea is fixed: %s." % ("you confirmed the core message" if on("d_core", True) else "%d of 4 motivation questions answered" % motive)
+    else:
+        auto, why = "ideation", "The motivation and the core idea are still open (%d of 4 motivation questions answered)." % motive
+    p = chosen if chosen in PHASES else auto
+    row.update(phase=p, phase_word=PHASE_WORDS[p], phase_auto=auto, phase_why=why if p == auto else "Set by you (Lemmata reads: %s)." % PHASE_WORDS[auto])
+    return row
 
 
 def lifecycle(row, sub):
@@ -385,6 +424,19 @@ def act(data, user, owner, body, research_ids):
                 for k in ("vscode", "claude", "overleaf", "github"):
                     if k in body["links"]:
                         links[k] = _url(body["links"][k], k)
+        elif a == "phase":           # the researcher sets where the research is; null goes back to what Lemmata reads
+            pid = body.get("research")
+            if pid not in research_ids:
+                raise GardenError("unknown research")
+            ph = body.get("phase")
+            if ph not in PHASES + (None, ""):
+                raise GardenError("phase must be one of " + ", ".join(PHASES))
+            p = g["projects"].setdefault(pid, {})
+            if ph:
+                p["phase"] = ph
+                _log(path, "phase", "%s: %s (set by you)" % (pid, PHASE_WORDS[ph]))
+            else:
+                p.pop("phase", None)
         elif a == "submission":      # where the paper is: drafting, submitted, rebuttal, accepted, rejected
             pid = body.get("research")
             if pid not in research_ids:
@@ -538,15 +590,15 @@ def mirror(path, out, g):
     rootname = {r["id"]: r.get("name") or r["id"] for r in out["roots"]}
     rows = out["research"]
     lines = ["---", "type: index", "updated: %s" % _now()[:10], "---", "# Research garden", "",
-             "| Research | Kind | Stage | Writing | Experiments | Design | Roots |", "| --- | --- | --- | --- | --- | --- | --- |"]
+             "| Research | Kind | Phase | Writing | Experiments | Design | Roots |", "| --- | --- | --- | --- | --- | --- | --- |"]
     for r in rows:
         rts = ", ".join("[[%s]]" % _slug(rootname[x["id"]]) for x in out["roots"] if r["id"] in (x.get("projects") or []))
-        lines.append("| [[%s]] | %s | %s | %d | %d | %d | %s |" % (_slug(r["name"]), r["kind"], r["stage"], r["axes"]["writing"]["score"],
+        lines.append("| [[%s]] | %s | %s | %d | %d | %d | %s |" % (_slug(r["name"]), r["kind"], r.get("phase_word") or r["stage"], r["axes"]["writing"]["score"],
                                                               r["axes"]["experiments"]["score"], r["axes"]["design"]["score"], rts))
     _write(path / "index.md", "\n".join(lines) + "\n")
     for r in rows:
         rts = [rootname[x["id"]] for x in out["roots"] if r["id"] in (x.get("projects") or [])]
-        md = ["---", "type: research", "kind: %s" % r["kind"], "stage: %s" % r["stage"], "submission: %s" % (r.get("submission") or {}).get("state", "drafting"), "lemmata_id: %s" % r["id"],
+        md = ["---", "type: research", "kind: %s" % r["kind"], "phase: %s" % r.get("phase", ""), "stage: %s" % r["stage"], "submission: %s" % (r.get("submission") or {}).get("state", "drafting"), "lemmata_id: %s" % r["id"],
               "scores: {writing: %d, experiments: %d, design: %d}" % tuple(r["axes"][a]["score"] for a in gardenmod.AXES), "---",
               "# %s" % r["name"], ""]
         if r.get("core"):
