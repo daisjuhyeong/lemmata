@@ -255,8 +255,17 @@ body.cal-drag-start, body.cal-drag-start *, body.cal-drag-end, body.cal-drag-end
 @media (max-width: 600px) { .g-legend { display: none; } .g-hint { display: none; } }
 
 /* the table under the garden (S50, S51): same card, picks linked both ways */
-.g-table { margin-top: 14px; }
-.tb-wrap { max-height: 460px; overflow: auto; }
+/* garden and table side by side (S52), stacked on a narrow screen */
+.g-split { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.g-split { position: relative; }
+.g-table { min-width: 0; }
+/* details open over the table column, so the garden beside stays in view */
+.g-split > .g-drawer { top: 0; right: 0; bottom: auto; height: clamp(420px, 56vh, 640px); width: calc((100% - 16px) / 2.05); box-sizing: border-box; z-index: 4; }
+.tb-wrap { max-height: calc(clamp(420px, 56vh, 640px) - 66px); overflow: auto; }
+.g-table .tb-tool { margin-bottom: 8px; gap: 8px; }
+.g-table .tb-tool input[type="search"] { width: 130px; }
+.g-table .tb-name small { max-width: 200px; }
+@media (max-width: 1100px) { .g-split { grid-template-columns: 1fr; } .tb-wrap { max-height: 460px; } .g-split > .g-drawer { position: static; width: auto; height: auto; max-height: 640px; } }
 .tb thead th { position: sticky; top: 0; z-index: 1; }
 .tb tr.pick { cursor: pointer; transition: opacity var(--motion); }
 .tb tr.sel td { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }

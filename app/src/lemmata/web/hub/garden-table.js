@@ -12,9 +12,9 @@ const AXW = { writing: 'Writing', experiments: 'Experiments', design: 'Design' }
 
 const RCOLS = [
   { k: 'name', w: 'Research', always: true },
-  { k: 'kind', w: 'Type' },
+  { k: 'kind', w: 'Type', off: true },
   { k: 'phase', w: 'Phase' },
-  { k: 'status', w: 'Status' },
+  { k: 'status', w: 'Status', off: true },
   { k: 'score', w: 'Completeness' },
   { k: 'writing', w: 'Writing', off: true },
   { k: 'experiments', w: 'Experiments', off: true },
@@ -22,7 +22,7 @@ const RCOLS = [
   { k: 'roots', w: 'Roots' },
   { k: 'due', w: 'Next due' },
   { k: 'activity', w: 'Last activity', off: true },
-  { k: 'links', w: 'Open in' },
+  { k: 'links', w: 'Open in', off: true },
 ];
 const OCOLS = [
   { k: 'root', w: 'Root', always: true },

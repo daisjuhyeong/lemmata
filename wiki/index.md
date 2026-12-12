@@ -58,6 +58,7 @@ last_reviewed: 2026-11-02
   - S47 Garden calendar like Google Calendar, due-date stars, labels that do not overlap: [handoff S47-01](sprints/S47/S47-01-handoff.md)
   - S50 Garden as a Notion-style table of research and roots (demo): [handoff S50-01](sprints/S50/S50-01-handoff.md)
   - S51 Garden and table in one card with linked picks; phases ideation/developing/drafting/review/revision: [handoff S51-01](sprints/S51/S51-01-handoff.md)
+  - S52 Garden and table side by side, details over the table column: [handoff S52-01](sprints/S52/S52-01-handoff.md)
 - [Product](product/README.md) — [Demo spec S02](product/demo-spec.md)
 - Code: [app/ (localhost demo)](../app/README.md) — working name "Lemmata" / `lemmata`
 - [Research: problem evidence](research/problem-evidence/README.md) · [interviews](research/interviews/README.md) — [interview template](research/interviews/interview-template.md) · [market](research/market/README.md) — [naming screen 2026-11-04](research/market/naming-screen-2026-11-04.md) (draft, rounds 1-2)

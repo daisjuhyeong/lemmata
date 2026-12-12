@@ -506,8 +506,8 @@ export function createGarden(canvas, labels, hooks) {
     focus = rid; wake(true);
     goal.dist = clamp(p.height * 2.6 + 3.2, 5.5, 11);
     goal.el = 0.2;
-    // the drawer covers the right of the garden on a wide screen: put the plant in the left part of the view
-    const off = width > 720 ? goal.dist * 0.2 : 0;
+    // the details open beside the garden (over the table), so the plant goes in the middle of the view (S52)
+    const off = 0;
     goal.target.copy(p.base).add(new THREE.Vector3(Math.cos(goal.az) * off, p.height * 0.5, -Math.sin(goal.az) * off));
     hooks.onFocus && hooks.onFocus(rid);
   }
