@@ -26,6 +26,7 @@ from . import store
 from . import track as trackmod
 from . import tree as treemod
 from . import review as reviewmod
+from . import reviews as reviewsmod
 from . import plans as plansmod
 from . import runs as runsmod
 from . import sessions as sessionsmod
@@ -2031,6 +2032,100 @@ class Engine:
         processmod.set_task(st, s["G"].nodes, task_id, state, note, add_target, remove_target, text, now_iso())
         self.hub.write_json("tasks.json", st)
         return self.tasks()
+
+    # ------------------------------------------------------------------ S49: reviews -> plan, and the soundness checklist
+    def reviews(self):
+        s = self._ensure()
+        st = reviewsmod.load(self.hub)
+        d = reviewsmod.view(st, processmod.load_tasks(self.hub), s["G"].nodes)
+        d["soundness"] = self.soundness(st)
+        return d
+
+    def add_review(self, text, reviewer=None):
+        s = self._ensure()
+        st = reviewsmod.load(self.hub)
+        reviewsmod.add_review(st, reviewer, text, s["G"].nodes, s["G"].edge_list(), self.claims(), now_iso(), s["G"].paper)
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
+    def remove_review(self, review_id):
+        st = reviewsmod.load(self.hub)
+        reviewsmod.remove_review(st, review_id)
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
+    def set_review_point(self, point_id, state=None, action=None, kind=None, reply=None, reply_ok=None, note=None, use_proposal=False):
+        self._ensure()
+        st, tasks = reviewsmod.load(self.hub), processmod.load_tasks(self.hub)
+        reviewsmod.decide(st, tasks, point_id, state, action, kind, reply, reply_ok, note, use_proposal, now_iso())
+        self.hub.write_json("tasks.json", tasks)
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
+    def reviews_brief(self, page=1):
+        s = self._ensure()
+        return reviewsmod.brief(reviewsmod.load(self.hub), s["G"].paper, page)
+
+    def propose_review_plan(self, points, by="agent"):
+        s = self._ensure()
+        st = reviewsmod.load(self.hub)
+        notes = reviewsmod.propose(st, s["G"].paper, points, by, now_iso())
+        self.hub.write_json(reviewsmod.STORE, st)
+        return {"notes": notes}
+
+    def rebuttal(self):
+        s = self._ensure()
+        return {"markdown": reviewsmod.rebuttal(reviewsmod.load(self.hub), s["man"].get("name", self.root.name))}
+
+    def soundness(self, st=None):
+        s = self._ensure()
+        st = st or reviewsmod.load(self.hub)
+        try:
+            nums = self.numbers()
+        except Exception:      # the page must not fail because key numbers cannot be read
+            nums = None
+        try:
+            nt = self.notation()
+        except Exception:
+            nt = None
+        rules = reviewsmod.sound_rules(s["G"].paper, nt, s["findings"]["findings"], self.claims(), nums,
+                                       reviewsmod.defined_macros(s["G"].paper, self._paper_macro_files()))
+        return reviewsmod.soundness(st, rules)
+
+    def _paper_macro_files(self):
+        """Text of the paper repository's own .sty, .cls and .tex files: macros are often defined outside main.tex."""
+        s = self._ensure()
+        paper = next((r for r in s["repos"] if r["role"] == "paper"), None)
+        tr = s["trees"].get(paper["id"]) if paper else None
+        out = []
+        if tr is None:
+            return out
+        try:
+            for path in tr.list_files():
+                if path.endswith((".sty", ".cls", ".tex")) and (tr.size(path) or 0) <= 1000000:
+                    out.append(tr.read(path).decode("utf-8", "replace"))
+                if len(out) >= 200:
+                    break
+        except Exception:      # a tree that cannot list its files: the paper's own lines still count
+            pass
+        return out
+
+    def sound_brief(self, page=1):
+        s = self._ensure()
+        return reviewsmod.sound_brief(s["G"].paper, page)
+
+    def propose_soundness(self, issues, by="agent"):
+        s = self._ensure()
+        st = reviewsmod.load(self.hub)
+        notes = reviewsmod.propose_sound(st, s["G"].paper, issues, by, now_iso())
+        self.hub.write_json(reviewsmod.STORE, st)
+        return {"notes": notes}
+
+    def mark_soundness(self, issue_id, state, note=None):
+        st = reviewsmod.load(self.hub)
+        reviewsmod.mark_sound(st, issue_id, state, note, now_iso())
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
 
     def digest(self, days=7):
         s = self._ensure()

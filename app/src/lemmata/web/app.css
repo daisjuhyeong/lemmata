@@ -1222,3 +1222,32 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 /* S42: Claude runs a proposal step */
 .ag-run { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* S49: Reviews (reviews.js) */
+.rv2-paste textarea { width:100%; box-sizing:border-box; }
+.rv2-paste .btnrow input { flex:1; min-width:12em; }
+.rv2-claude { margin:var(--s-3) 0; gap:var(--s-3); align-items:center; }
+.rv2-rev h3 { display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; }
+.rv2-pt { border-left:4px solid var(--border); }
+.rv2-pt.open { border-left-color:var(--accent-vivid); }
+.rv2-pt.done { opacity:.7; border-left-color:var(--success); }
+.rv2-ph { display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; }
+.rv2-n { font:var(--fw-bold) var(--fs-tag) var(--font-mono); color:var(--accent-dark); min-width:2.2em; }
+.rv2-text { margin:var(--s-2) 0; font-family:var(--font-serif); white-space:pre-wrap; }
+.rv2-touch { margin-bottom:var(--s-2); }
+.rv2-prop { background:var(--surface); border-radius:var(--r-md); padding:var(--s-3); margin:var(--s-2) 0; }
+.rv2-prop p { margin:var(--s-1) 0; }
+.rv2-draft { border-left:2px solid var(--accent-light); padding-left:var(--s-3); margin-top:var(--s-2); }
+.rv2-draft p { font-family:var(--font-serif); }
+.rv2-wh { display:flex; flex-direction:column; gap:2px; margin-top:var(--s-1); }
+.rv2-q { display:flex; gap:var(--s-2); align-items:baseline; font-size:var(--fs-tag); }
+.rv2-q q { color:var(--text-secondary); font-style:italic; }
+.rv2-acc { margin-top:var(--s-2); }
+.rv2-reply { width:100%; box-sizing:border-box; margin-top:var(--s-2); }
+.rv2-sel { font:inherit; font-size:var(--fs-tag); }
+.rv2-item { border:1px solid var(--border); border-radius:var(--r-md); margin-bottom:var(--s-2); padding:var(--s-2) var(--s-3); background:var(--bg); }
+.rv2-item > summary { display:flex; align-items:center; gap:var(--s-2); cursor:pointer; list-style:none; }
+.rv2-item > summary::-webkit-details-marker { display:none; }
+.rv2-is.done { opacity:.65; }
+.rv2-isl { white-space:normal; }
+.rv2-m { font-family:var(--font-serif); font-style:italic; }
