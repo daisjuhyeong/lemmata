@@ -180,10 +180,12 @@ class HubUnits(unittest.TestCase):
                    {"action": "research", "research": "td", "color": "red"},
                    {"action": "root_confirm", "id": "Bad Id"},
                    {"action": "root_confirm", "id": "x", "parent": "nope"},
+                   {"action": "root_edit", "id": "data-streams", "parent": "concept-drift"},
                    {"action": "explode"}]
             for b in bad:
                 with self.assertRaises(GH.GardenError, msg=b):
                     GH.act(data, "me", "me", b, ids)
+            self.assertIsNone(GH.load(Path(t) / "garden")["roots"][0].get("parent"))  # no loop was saved
             self.assertEqual(GH.folder(data, "bob", "me"), Path(t) / "garden" / "users" / "bob")
 
     def test_mirror_writes_an_obsidian_vault(self):
@@ -342,6 +344,19 @@ class Care(unittest.TestCase):
                {"kind": "worktree", "repo": "c", "time": "2026-12-11T10:00:00Z", "files": []}]
         out = G.care(evs, {"p": "paper", "c": "code"})
         self.assertEqual([(c["act"], c["what"]) for c in out], [("water", "Ran an experiment"), ("prune", "Edited the paper"), ("water", "Added code or results")])
+
+
+class DueSoon(unittest.TestCase):
+    def test_star_rule(self):
+        ev = [{"research": "a", "title": "Rebuttal", "start": "2026-12-17", "end": "2026-12-17", "kind": "deadline", "editable": False},
+              {"research": "a", "title": "Exp A", "start": "2026-12-01", "end": "2026-12-09", "kind": "goal", "editable": True},
+              {"research": "a", "title": "Done one", "start": "2026-12-12", "end": "2026-12-12", "kind": "goal", "editable": True, "done": True},
+              {"research": "a", "title": "Far", "start": "2026-12-12", "end": "2026-12-30", "kind": "goal", "editable": True},
+              {"research": "b", "title": "Other", "start": "2026-12-12", "end": "2026-12-12", "kind": "goal", "editable": True}]
+        al = GH.due_soon(ev, "a", "2026-12-11")
+        self.assertEqual([(x["title"], x["days"], x["overdue"]) for x in al["items"]], [("Exp A", -2, True), ("Rebuttal", 6, False)])
+        self.assertTrue(al["urgent"])
+        self.assertIsNone(GH.due_soon(ev[3:4], "a", "2026-12-11"))
 
 
 class Lifecycle(unittest.TestCase):

@@ -89,6 +89,20 @@ main#g-root { max-width: 1480px; margin: 0 auto; padding: 28px 24px 64px; }
 .d-care { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
 .d-care li { padding-left: 10px; border-left: 3px solid var(--garden-leaf); overflow: hidden; text-overflow: ellipsis; }
 .d-care li.prune { border-left-color: var(--garden-stem); }
+.g-lbl .star { color: var(--garden-star); font-size: 12px; font-weight: 700; }
+.g-lbl .star.urgent { color: var(--garden-star-urgent); }
+.d-due { margin: 4px 0 10px; padding: 10px 12px; border-radius: var(--g-radius-sm); border: 1px solid color-mix(in srgb, var(--garden-star) 55%, var(--border)); background: color-mix(in srgb, var(--garden-star) 9%, var(--bg)); font-size: 13px; }
+.d-due.urgent { border-color: var(--garden-star-urgent); }
+.d-due b { color: var(--garden-star-urgent); }
+.d-due ul { margin: 6px 0 0; padding-left: 16px; }
+.d-due .od { color: var(--error); font-weight: 600; }
+.rt { display: grid; gap: 1px; max-height: 220px; overflow: auto; padding: 4px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); }
+.rt-row { text-align: left; border: 0; background: none; font: inherit; font-size: 13px; padding: 4px 8px 4px calc(8px + var(--d) * 16px); border-radius: 6px; cursor: pointer; color: var(--text); position: relative; }
+.rt-row:not(:first-child)::before { content: ''; position: absolute; left: calc(var(--d) * 16px - 4px); top: 50%; width: 8px; border-top: 1px solid var(--border-strong); }
+.rt-row:hover:not(:disabled) { background: var(--surface); }
+.rt-row.on { background: color-mix(in srgb, var(--accent) 16%, var(--bg)); font-weight: 600; }
+.rt-row.off { color: var(--muted); cursor: default; }
+.rt-row.ghost { color: var(--accent-dark); font-style: italic; cursor: default; }
 .g-status { position: absolute; right: 14px; bottom: 12px; max-width: min(60%, 520px); font-size: 12px; color: var(--muted); background: var(--g-glass); padding: 4px 10px; border-radius: 999px; }
 .g-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font: italic 400 16px var(--font-serif); }
 .g-stage.fallback { height: auto; min-height: 200px; padding: 16px; background: var(--surface); }
@@ -167,7 +181,21 @@ main#g-root { max-width: 1480px; margin: 0 auto; padding: 28px 24px 64px; }
 .ev .rl { font-size: 10.5px; color: var(--text-secondary); flex: none; }
 .ev.deadline { background: var(--bg); border-width: 1.5px; border-left-width: 5px; }
 .ev.done .tt { text-decoration: line-through; color: var(--muted); }
-.ev .grip { position: absolute; right: 0; top: 0; bottom: 0; width: 9px; cursor: ew-resize; }
+.ev .grip, .mev .grip { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
+.ev .grip.gl, .mev .grip.gl { left: 0; } .ev .grip.gr, .mev .grip.gr { right: 0; }
+.cm .mev.editable { cursor: grab; }
+.ev.dragging, .cm .mev.dragging { box-shadow: var(--g-shadow-lg); z-index: 3; }
+.ev.cont-l { border-top-left-radius: 0; border-bottom-left-radius: 0; } .ev.cont-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+body.cal-drag, body.cal-drag * { user-select: none; -webkit-user-select: none; }
+body.cal-drag .ev, body.cal-drag .mev { pointer-events: none; }
+body.cal-drag-move, body.cal-drag-move * { cursor: grabbing !important; }
+body.cal-drag-start, body.cal-drag-start *, body.cal-drag-end, body.cal-drag-end * { cursor: ew-resize !important; }
+#g-cal-body [data-d].sel { background-color: color-mix(in srgb, var(--accent) 16%, transparent); }
+.qv-head { display: flex; gap: 10px; align-items: flex-start; }
+.qv-dot { flex: none; width: 12px; height: 12px; border-radius: 4px; margin-top: 5px; }
+.qv-head h4 { margin: 0 0 2px; }
+.g-toast { display: flex; gap: 14px; align-items: center; }
+.g-toast-act { background: none; border: 0; color: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; padding: 0; }
 .ev.ghost { background: color-mix(in srgb, var(--accent) 18%, transparent); border-style: dashed; pointer-events: none; }
 .cm { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .cm-hd, .cm-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
