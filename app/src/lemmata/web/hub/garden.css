@@ -253,3 +253,63 @@ body.cal-drag-start, body.cal-drag-start *, body.cal-drag-end, body.cal-drag-end
 .g-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 70; background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 12px; font-size: 13.5px; box-shadow: var(--g-shadow-lg); }
 @media (prefers-reduced-motion: reduce) { .g-drawer, .g-pop, .g-palette { animation: none; } }
 @media (max-width: 600px) { .g-legend { display: none; } .g-hint { display: none; } }
+
+/* table view (S50 demo): the garden as a Notion-style database; it takes the full width, the calendar moves below */
+.g-grid.tabled { grid-template-columns: minmax(0, 1fr); grid-template-areas: "garden" "cal" "on"; }
+.g-stage.tabled { height: auto; min-height: 420px; background: var(--surface); touch-action: auto; }
+.g-stage.tabled canvas, .g-stage.tabled .g-labels, .g-stage.tabled .g-hint, .g-stage.tabled .g-legend, .g-stage.tabled .g-tip { display: none; }
+.g-table { position: relative; padding: 14px 16px 16px; }
+.g-stage.tabled .g-drawer { position: absolute; }
+.tb-tool { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.tb-tool input[type="search"] { height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; width: 180px; }
+.tb-grp { font-size: 13px; color: var(--text-secondary); display: inline-flex; gap: 6px; align-items: center; }
+.tb-grp select { height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; padding: 0 6px; }
+.tb-props { position: relative; font-size: 13px; }
+.tb-props summary { list-style: none; cursor: pointer; height: 30px; display: inline-flex; align-items: center; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text-secondary); }
+.tb-props summary::-webkit-details-marker { display: none; }
+.tb-props > div { position: absolute; right: 0; top: 36px; z-index: 5; display: grid; gap: 4px; padding: 10px 12px; min-width: 170px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); box-shadow: var(--garden-shadow-sm); }
+.tb-props label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.tb-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.tb { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tb th, .tb td { text-align: left; white-space: nowrap; padding: 8px 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent); vertical-align: middle; }
+.tb td + td, .tb th + th { border-left: 1px solid color-mix(in srgb, var(--border) 45%, transparent); }
+.tb thead th { font-weight: 500; color: var(--muted); font-size: 12px; white-space: nowrap; padding: 0; background: color-mix(in srgb, var(--surface) 60%, var(--bg)); }
+.tb thead button { all: unset; display: flex; gap: 4px; align-items: center; padding: 8px 10px; cursor: pointer; width: 100%; box-sizing: border-box; }
+.tb thead button:hover { color: var(--text); }
+.tb-arrow { color: var(--text); }
+.tb tbody tr:hover td { background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.tb tr.tb-group th { background: color-mix(in srgb, var(--surface) 80%, var(--bg)); font-weight: 600; font-size: 12.5px; padding: 6px 10px; }
+.tb tr.tb-group small { margin-left: 8px; color: var(--muted); font-weight: 400; }
+.tb-name { all: unset; display: flex; gap: 8px; align-items: flex-start; cursor: pointer; min-width: 180px; }
+.tb-name i { flex: none; width: 9px; height: 9px; margin-top: 5px; border-radius: 50%; background: var(--c); }
+.tb-name span { display: grid; }
+.tb-name small { color: var(--muted); font-size: 11.5px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-name:hover b { text-decoration: underline; }
+.tb-tag { --c: var(--muted); display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; background: color-mix(in srgb, var(--c) 16%, var(--bg)); color: var(--text); border: 0; font-family: inherit; }
+button.tb-tag { cursor: pointer; }
+.tb-tag i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+.tb-tag.root { --c: var(--garden-soil); }
+.tb-tag.st-blooming, .tb-tag.st-fruiting { --c: var(--accent); }
+.tb-tag.ok { --c: var(--accent); }
+.tb-tag.sug { --c: var(--muted); font-style: italic; }
+.tb-tags { display: flex; gap: 4px; }
+.tb-sel { height: 26px; border-radius: 6px; border: 1px solid transparent; background: color-mix(in srgb, var(--surface) 80%, var(--bg)); color: var(--text); font: inherit; font-size: 12.5px; padding: 0 4px; cursor: pointer; }
+.tb-sel:hover { border-color: var(--border); }
+.tb-sel.s-submitted, .tb-sel.s-rebuttal, .tb-sel.s-accepted { background: color-mix(in srgb, var(--accent) 18%, var(--bg)); }
+.tb-bar { display: inline-flex; gap: 8px; align-items: center; min-width: 110px; }
+.tb-bar i { --c: var(--accent); position: relative; flex: 1; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--border) 60%, transparent); overflow: hidden; }
+.tb-bar i::before { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--v); background: var(--c); border-radius: 3px; }
+.tb-bar b { font-weight: 500; font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
+.tb-due { display: grid; }
+.tb-due b { font-weight: 500; white-space: nowrap; }
+.tb-due small { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.tb-due.soon small { color: var(--garden-star-urgent); }
+.tb-none { color: var(--muted); }
+.tb-num { font-variant-numeric: tabular-nums; }
+.tb-links { display: flex; gap: 8px; font-size: 12px; }
+.tb-links a { color: var(--text-secondary); white-space: nowrap; }
+.tb-root { all: unset; cursor: pointer; display: inline-block; padding-left: calc(var(--d, 0) * 18px); font-weight: 500; }
+.tb-root::before { content: ""; display: inline-block; width: 10px; margin-right: 6px; border-bottom: 1px solid var(--border); vertical-align: middle; opacity: calc(min(var(--d, 0), 1)); }
+.tb-root.sug { font-weight: 400; color: var(--muted); font-style: italic; }
+.tb-root:hover { text-decoration: underline; }
+.tb-foot { margin-top: 8px; font-size: 12px; color: var(--muted); }
