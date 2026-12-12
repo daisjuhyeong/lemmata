@@ -63,13 +63,16 @@ if __name__ == "__main__":
 
 
 class DueStar(unittest.TestCase):
-    def test_nearest_open_date_within_a_week(self):
-        from datetime import date
+    def test_pot_uses_the_gardens_due_soon(self):
+        src = (Path(plant.__file__)).read_text(encoding="utf-8")
+        self.assertIn("gardenhub.due_soon(", src)
+        self.assertFalse(hasattr(plant, "due_soon"))        # one rule for the garden and the pot
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn("const A = P.alert;", js)
+        from lemmata.hub import garden as gardenhub
         row = {"id": "p", "name": "p", "color": "#000", "deadlines": [{"date": "2026-12-30", "title": "Far"}, {"date": "2026-12-15", "title": "Rebuttal"}]}
-        g = {"goals": [{"id": "g1", "research": "p", "title": "Draft", "start": "2026-12-12", "done": True},
-                       {"id": "g2", "research": "p", "title": "Old", "start": "2026-12-01"}]}
-        self.assertEqual(plant.due_soon(row, g, date(2026, 12, 11)), {"title": "Rebuttal", "date": "2026-12-15", "days": 4})
-        self.assertIsNone(plant.due_soon(dict(row, deadlines=[{"date": "2026-12-30"}]), {"goals": []}, date(2026, 12, 11)))
+        a = gardenhub.due_soon(gardenhub.calendar([row], {"goals": []}), "p", "2026-12-11")
+        self.assertEqual((a["first"]["title"], a["first"]["days"], a["urgent"]), ("Rebuttal", 4, False))
 
 
 class GrowthRecord(unittest.TestCase):

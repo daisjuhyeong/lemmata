@@ -204,8 +204,11 @@ def build(mgr, user, owner, data, today=None, reuse=MEMO_LOAD):
         lifecycle(rows[-1], pref.get("submission"))
     ids = {r["id"] for r in rows}
     roots = [dict(r, projects=[p for p in r.get("projects") or [] if p in ids]) for r in g["roots"]]
+    cal = calendar(rows, g)
+    for r in rows:
+        r["alert"] = due_soon(cal, r["id"], today)
     out = {"schema": SCHEMA, "today": today, "research": rows, "roots": roots, "suggested": suggest_roots(rows, g),
-           "calendar": calendar(rows, g), "ongoing": ongoing(rows, g, today), "goals": g["goals"], "errors": errors, "pending": pending,
+           "calendar": cal, "ongoing": ongoing(rows, g, today), "goals": g["goals"], "errors": errors, "pending": pending,
            "folder": str(path), "palette": PALETTE}
     try:
         changed = mirror(path, out, g)
@@ -274,6 +277,30 @@ def _name(mgr, pid):
         return mgr.meta(pid).get("name") or pid
     except Exception:
         return pid
+
+
+SOON_DAYS = 7
+
+
+def due_soon(events, research_id, today, days=SOON_DAYS):
+    """The star on a plant (the founder's ask, 2026-12-11): open calendar items of this research that fall due within
+    `days` (a deadline on its day, a goal on its last day), and goals already past their end and not done. -> None or
+    {"items": [{title, date, kind, days, overdue}], "first": the nearest, "urgent": overdue or due within 2 days}."""
+    t0 = date.fromisoformat(today)
+    items = []
+    for e in events:
+        if e.get("research") != research_id or e.get("done"):
+            continue
+        d = e["start"] if e.get("kind") == "deadline" else (e.get("end") or e["start"])
+        try:
+            n = (date.fromisoformat(d) - t0).days
+        except ValueError:
+            continue
+        overdue = n < 0 and bool(e.get("editable"))
+        if overdue or 0 <= n <= days:
+            items.append({"title": e["title"], "date": d, "kind": e.get("kind"), "days": n, "overdue": overdue})
+    items.sort(key=lambda x: x["date"])
+    return {"items": items, "first": items[0], "urgent": any(x["overdue"] or x["days"] <= 2 for x in items)} if items else None
 
 
 def calendar(rows, g):
@@ -398,6 +425,12 @@ def act(data, user, owner, body, research_ids):
                 par = body["parent"]
                 if par is not None and (par == rid or not any(x["id"] == par for x in g["roots"])):
                     raise GardenError("parent must be another confirmed root")
+                up, seen = par, set()
+                while up and up not in seen:      # a root cannot go under one of its own branches
+                    if up == rid:
+                        raise GardenError("a root cannot go under a root that grows from it")
+                    seen.add(up)
+                    up = next((x.get("parent") for x in g["roots"] if x["id"] == up), None)
                 r["parent"] = par
             if "projects" in body:
                 ps = body["projects"]
