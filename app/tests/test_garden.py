@@ -370,6 +370,35 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(lifecycle(base("leafing"), {"state": "rejected"})["stage"], "leafing")
         self.assertEqual(lifecycle(base("leafing"), {"state": "nonsense"})["submission"]["state"], "drafting")
 
+    def test_phases_in_the_founders_words(self):
+        def row(done=(), part=(), sub=None):
+            items = [{"id": k, "state": "done" if k in done else "part" if k in part else "open"}
+                     for k in ("d_what", "d_today", "d_new", "d_who", "d_core", "w_abstract", "w_intro", "w_method", "w_results",
+                               "x_train", "x_eval", "x_readme", "x_linked")]
+            return GH.lifecycle({"stage": "leafing", "axes": {"all": {"items": items}}}, sub)
+        self.assertEqual(GH.phase(row())["phase"], "ideation")
+        self.assertEqual(GH.phase(row(done=("d_what", "d_today", "d_new")))["phase"], "developing")
+        self.assertEqual(GH.phase(row(done=("d_core",)))["phase"], "developing")
+        self.assertEqual(GH.phase(row(done=("d_core", "x_train", "x_eval"), part=("w_intro", "w_method")))["phase"], "drafting")
+        self.assertEqual(GH.phase(row(sub={"state": "rebuttal"}))["phase"], "review")
+        self.assertEqual(GH.phase(row(sub={"state": "rejected"}))["phase"], "revision")
+        r = GH.phase(row(), "drafting")                    # the researcher's choice wins, and says what Lemmata read
+        self.assertEqual((r["phase"], r["phase_auto"], r["phase_word"]), ("drafting", "ideation", "Drafting"))
+        self.assertIn("Set by you", r["phase_why"])
+        self.assertEqual(GH.phase(row(), "nonsense")["phase"], "ideation")
+
+    def test_phase_action(self):
+        class D:
+            pass
+        with tempfile.TemporaryDirectory() as t:
+            data = D(); data.root = Path(t)
+            GH.act(data, "me", "me", {"action": "phase", "research": "td", "phase": "review"}, {"td"})
+            self.assertEqual(GH.load(Path(t) / "garden")["projects"]["td"]["phase"], "review")
+            GH.act(data, "me", "me", {"action": "phase", "research": "td", "phase": None}, {"td"})
+            self.assertNotIn("phase", GH.load(Path(t) / "garden")["projects"]["td"])
+            with self.assertRaises(GH.GardenError):
+                GH.act(data, "me", "me", {"action": "phase", "research": "td", "phase": "sprout"}, {"td"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -316,6 +316,7 @@ export function createGarden(canvas, labels, hooks) {
   const world = new THREE.Group(); scene.add(world);
   const groundGrp = new THREE.Group(); world.add(groundGrp);
   let plants = [], rootNodes = [], picks = [], labelEls = [], data = null, focus = null, hover = null, stars = [];
+  let hl = { rids: new Set(), roots: new Set() };     // what the table below points at (S51)
   const starShape = new THREE.Shape();
   for (let i = 0; i < 10; i++) { const a = Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? 0.075 : 0.18; i ? starShape.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : starShape.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
   const starGeo = new THREE.ShapeGeometry(starShape);
@@ -466,8 +467,24 @@ export function createGarden(canvas, labels, hooks) {
     }
     for (const n of rootNodes) {
       const el = mk('root' + (n.root.state === 'suggested' ? ' suggested' : ''), esc(n.root.name) + (n.root.state === 'suggested' ? ' <small>suggested</small>' : ''), null, () => hooks.onRoot && hooks.onRoot(n.root));
-      labelEls.push({ el, kind: 'root', prio: n.root.state === 'suggested' ? 3 : 2, suggested: n.root.state === 'suggested', at: () => n.mesh.position.clone().add(new THREE.Vector3(0, -0.22, 0)) });
+      labelEls.push({ el, kind: 'root', prio: n.root.state === 'suggested' ? 3 : 2, suggested: n.root.state === 'suggested', n, at: () => n.mesh.position.clone().add(new THREE.Vector3(0, -0.22, 0)) });
     }
+    applyHighlight();
+  }
+
+  // Point at research and roots from outside (the table): their labels light up, the rest fade, root knots swell.
+  function highlight(o) {
+    hl = { rids: new Set((o && o.rids) || []), roots: new Set((o && o.roots) || []) };
+    applyHighlight(); wake(false);
+  }
+  function applyHighlight() {
+    const any = hl.rids.size || hl.roots.size;
+    for (const l of labelEls) {
+      const on = l.kind === 'root' ? hl.roots.has(l.n.root.id) : hl.rids.has(l.p.r.id);
+      l.el.classList.toggle('hl', !!(any && on && l.kind !== 'branch'));
+      l.el.classList.toggle('dim', !!(any && !on && l.kind !== 'branch'));
+    }
+    for (const n of rootNodes) n.mesh.scale.setScalar(hl.roots.has(n.root.id) ? 1.8 : 1);
   }
 
   function overview(now) {
@@ -682,7 +699,7 @@ export function createGarden(canvas, labels, hooks) {
   }
 
   return {
-    build, select, overview, care,
+    build, select, overview, care, highlight,
     focused: () => focus,
     destroy() { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); renderer.dispose(); },
   };
