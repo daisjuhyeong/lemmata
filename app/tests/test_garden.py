@@ -180,10 +180,12 @@ class HubUnits(unittest.TestCase):
                    {"action": "research", "research": "td", "color": "red"},
                    {"action": "root_confirm", "id": "Bad Id"},
                    {"action": "root_confirm", "id": "x", "parent": "nope"},
+                   {"action": "root_edit", "id": "data-streams", "parent": "concept-drift"},
                    {"action": "explode"}]
             for b in bad:
                 with self.assertRaises(GH.GardenError, msg=b):
                     GH.act(data, "me", "me", b, ids)
+            self.assertIsNone(GH.load(Path(t) / "garden")["roots"][0].get("parent"))  # no loop was saved
             self.assertEqual(GH.folder(data, "bob", "me"), Path(t) / "garden" / "users" / "bob")
 
     def test_mirror_writes_an_obsidian_vault(self):

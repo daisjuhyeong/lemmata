@@ -24,3 +24,12 @@ last_reviewed: 2026-12-11
   quick view, drag-create, week view, stars; no console errors. Screenshots: [before month](screenshots/before-month.png),
   [dragging](screenshots/after-month-dragging.png), [quick view](screenshots/after-quickview.png),
   [before garden](screenshots/before-garden.png), [stars](screenshots/after-garden-stars.png), [coming up](screenshots/after-coming-up.png).
+
+## Follow-up (2026-12-12): place a root in the tree of your roots
+- Founder asked to see the existing hierarchy when choosing where a root goes, instead of a flat "Under X" list.
+- The Roots drawer now shows the confirmed roots as a nested tree (Top level first). Click a row to place the root under it;
+  a ghost "+ name" row shows where it will sit and follows what you type. Suggested roots appear greyed (confirm them first);
+  on an existing root, the root itself and everything under it are greyed so it cannot go under its own branch.
+- Server: root_confirm/root_edit refuse a parent that would make a loop (test in test_garden.py).
+- Checked in the browser on the demo hub: adding "Drift detectors" under Concept drift saved parent concept-drift;
+  no console errors. Screenshots: [before](screenshots/tree_before.png), [after](screenshots/tree_after.png).

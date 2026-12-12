@@ -425,6 +425,12 @@ def act(data, user, owner, body, research_ids):
                 par = body["parent"]
                 if par is not None and (par == rid or not any(x["id"] == par for x in g["roots"])):
                     raise GardenError("parent must be another confirmed root")
+                up, seen = par, set()
+                while up and up not in seen:      # a root cannot go under one of its own branches
+                    if up == rid:
+                        raise GardenError("a root cannot go under a root that grows from it")
+                    seen.add(up)
+                    up = next((x.get("parent") for x in g["roots"] if x["id"] == up), None)
                 r["parent"] = par
             if "projects" in body:
                 ps = body["projects"]
