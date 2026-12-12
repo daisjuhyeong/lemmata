@@ -249,7 +249,7 @@
   async function viewHome() {
     clear(root);
     const user = ghUser(S.status);
-    const head = h('div', { class: 'pagehead' }, h('h1', { class: 'grow' }, 'Projects'),
+    const head = h('div', { class: 'pagehead' }, h('div', { class: 'grow' }, h('p', { class: 'ph-eyebrow' }, 'Your greenhouse'), h('h1', null, 'Projects')),
       user ? h('button', { class: 'btn primary', id: 'new-project', onclick: () => { S.view = 'new'; route(); } }, 'New project') : null);
     const signin = h('div', { id: 'signin' });
     const list = h('div', { id: 'plist' }, h('p', { class: 'muted' }, 'Loading…'));
@@ -264,7 +264,9 @@
         list.append(h('div', { class: 'well' }, h('strong', null, 'No projects yet'), h('br'),
           user ? 'A project is your code on GitHub plus your paper. Press New project to start.' : 'Sign in with GitHub first, then pick your code repository.'));
       }
+      if (r.projects.length) list.classList.add('pgrid');
       for (const p of r.projects) list.append(projRow(p));
+      if (r.projects.length) plantThumbs(list);
     } catch (e) {
       if (e.status === 401) { S.status = await api('GET', '/api/hub/status').catch(() => S.status); return route(); }
       clear(list).append(errBox(e.message));
@@ -283,24 +285,49 @@
       cl.partial ? h('span', { class: 'chip recheck' }, '◐ ' + cl.partial + ' partly') : null,
       h('span', { class: 'chip ok' }, '✓ ' + cl.supported + ' of ' + cl.total + ' claims supported')];
   }
+  /* S47: each project is a card with its plant from the research garden, so the list and the garden read as one place. */
+  const STAGE_WORD = { seed: 'Seed', sprouting: 'Sprouting', leafing: 'Leafing', budding: 'Budding', blooming: 'In bloom', fruiting: 'Bearing fruit' };
   function projRow(p) {
     const c = p.counts || { recheck: 0, findings: 0 };
     const none = !(p.paper_source && p.paper_source.kind === 'github') && !(p.paper_versions || 0);
-    return h('div', { class: 'proj' },
-      h('div', { class: 'grow' },
-        h('div', { class: 'nm' }, p.name),
-        h('div', { class: 'meta' },
-          h('span', null, 'Code: ', h('span', { class: 'mono' }, p.code_repo + (p.branch ? ' (' + p.branch + ')' : ''))),
-          h('span', { class: none ? 'warn' : '' }, paperWords(p)),
-          h('span', null, 'Last synced ' + ago(p.last_sync))),
+    const href = '/p/' + encodeURIComponent(p.id) + '/';
+    return h('article', { class: 'proj pcard', 'data-pid': p.id },
+      h('a', { class: 'pc-thumb', href, tabindex: '-1', 'aria-hidden': 'true', onclick: () => track('project_opened', { project: p.id }) }, h('span', { class: 'pc-sprout' })),
+      h('div', { class: 'pc-body' },
+        h('div', { class: 'pc-top' }, h('i', { class: 'pc-dot' }), h('a', { class: 'nm', href, onclick: () => track('project_opened', { project: p.id }) }, p.name), h('span', { class: 'pc-stage', hidden: '' })),
+        h('div', { class: 'pc-axes', hidden: '' }),
         h('div', { class: 'meta' },
           c.recheck ? h('span', { class: 'chip recheck' }, '↻ ' + plural(c.recheck, 'thing') + ' to look at') : h('span', { class: 'chip ok' }, '✓ Nothing to look at'),
           c.findings ? h('span', { class: 'chip bad' }, plural(c.findings, 'check') + ' about your paper') : null, claimChips(c.claims)),
-        h('label', { class: 'meta opt' },
-          h('input', { type: 'checkbox', checked: !!p.online_refs, 'aria-label': 'Check references online',
-            onchange: async ev => { const box = ev.target; box.disabled = true; try { await api('PATCH', '/api/hub/projects/' + encodeURIComponent(p.id), { online_refs: box.checked }); } catch (e) { box.checked = !box.checked; alert(e.message); } box.disabled = false; } }),
-          ' Look up my references online (sends their titles and DOIs to OpenAlex and Crossref)')),
-      h('a', { class: 'btn', href: '/p/' + encodeURIComponent(p.id) + '/', 'aria-label': 'Open ' + p.name, onclick: () => track('project_opened', { project: p.id }) }, 'Open'));
+        h('div', { class: 'meta src' },
+          h('span', null, h('span', { class: 'mono' }, p.code_repo + (p.branch ? ' (' + p.branch + ')' : ''))),
+          h('span', { class: none ? 'warn' : '' }, paperWords(p)),
+          h('span', null, 'Synced ' + ago(p.last_sync))),
+        h('div', { class: 'pc-foot' },
+          h('label', { class: 'meta opt', title: 'Sends the titles and DOIs of your references to OpenAlex and Crossref' },
+            h('input', { type: 'checkbox', checked: !!p.online_refs, 'aria-label': 'Check references online',
+              onchange: async ev => { const box = ev.target; box.disabled = true; try { await api('PATCH', '/api/hub/projects/' + encodeURIComponent(p.id), { online_refs: box.checked }); } catch (e) { box.checked = !box.checked; alert(e.message); } box.disabled = false; } }),
+            ' Look up my references online (OpenAlex, Crossref)'),
+          h('a', { class: 'btn', href, 'aria-label': 'Open ' + p.name, onclick: () => track('project_opened', { project: p.id }) }, 'Open'))));
+  }
+  /* The plants come from the garden (GET /api/hub/garden), which can take a few seconds; the cards show first. */
+  async function plantThumbs(list) {
+    let g;
+    try { g = await api('GET', '/api/hub/garden'); } catch (e) { return; }
+    const rows = (g.research || []).filter(r => list.querySelector('[data-pid="' + CSS.escape(r.id) + '"]'));
+    for (const r of rows) {
+      const card = list.querySelector('[data-pid="' + CSS.escape(r.id) + '"]');
+      card.style.setProperty('--c', r.color);
+      const st = card.querySelector('.pc-stage'), sub = r.submission && r.submission.state && r.submission.state !== 'drafting' ? r.submission.word : STAGE_WORD[r.stage] || r.stage;
+      if (st && sub) { st.textContent = sub; st.hidden = false; }
+      const ax = card.querySelector('.pc-axes'), pct = a => Math.round((r.axes && r.axes[a] && r.axes[a].score) || 0);
+      if (ax) { ax.hidden = false; [['design', 'Roots'], ['experiments', 'Stem'], ['writing', 'Leaves']].forEach(([a, l]) => ax.append(h('span', { class: 'pc-ax', 'data-ax': a, title: l + ': ' + pct(a) + '% of the checklist' }, l, h('i', null, h('b', { style: 'width:' + pct(a) + '%' })), pct(a) + '%'))); }
+    }
+    try {
+      const m = await import(new URL('pot3d.js', document.baseURI).href);
+      const pics = m.snapshotPlants(rows, 240, 480);
+      for (const [id, url] of pics) { const t = list.querySelector('[data-pid="' + CSS.escape(id) + '"] .pc-thumb'); if (t) { t.textContent = ''; t.append(h('img', { src: url, alt: '' })); } }
+    } catch (e) { /* the cards work without pictures */ }
   }
 
   /* ---------- new project ---------- */

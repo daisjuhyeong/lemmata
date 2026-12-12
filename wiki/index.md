@@ -56,6 +56,7 @@ last_reviewed: 2026-11-02
   - S42 Claude runs Lemmata's proposal steps (survey map, baselines, key numbers, map, plan, LaTeX; ADR-015 extended): [handoff S42-01](sprints/S42/S42-01-handoff.md)
   - S43–S46 The research garden start screen (3D plant per research, three-axis completeness from published checklists, shared roots, calendar, On-going): [handoff S43-01](sprints/S43/S43-01-handoff.md)
   - S47 Garden calendar like Google Calendar, due-date stars, labels that do not overlap: [handoff S47-01](sprints/S47/S47-01-handoff.md)
+  - S47 The greenhouse shell: project pages and project list in the garden's look, sidebar by plant part, the pot with "you are here": [handoff S47-02](sprints/S47/S47-02-project-shell-handoff.md)
   - S50 Garden as a Notion-style table of research and roots (demo): [handoff S50-01](sprints/S50/S50-01-handoff.md)
   - S51 Garden and table in one card with linked picks; phases ideation/developing/drafting/review/revision: [handoff S51-01](sprints/S51/S51-01-handoff.md)
   - S52 Garden and table side by side, details over the table column: [handoff S52-01](sprints/S52/S52-01-handoff.md)

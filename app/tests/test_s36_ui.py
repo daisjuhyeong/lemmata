@@ -156,9 +156,10 @@ class PageHeadsTest(unittest.TestCase):
         self.assertIn("open: open ? '' : null", body)      # closed by default
 
     def test_sidebar_dot_is_only_on_home(self):
-        left = self.app[self.app.index("side.append(h('div', { class: 'sd-g sd-main' }"):]
-        left = left[:left.index("\n")]
-        self.assertIn("k === 'digest' && RX.todo ? h('i', { class: 'sd-dot'", left)
+        left = self.app[self.app.index("function renderLeft()"):]      # S47: the sidebar is grouped by plant part
+        left = left[:left.index("\n}\n")]
+        self.assertIn("turn = k === 'digest' && RX.todo", left)
+        self.assertIn("turn ? h('i', { class: 'sd-dot'", left)
         self.assertEqual(self.app.count("sd-dot"), 1)
         self.assertRegex(self.css, r"\.sd-n \{[^}]*color:var\(--text-secondary\)")
 

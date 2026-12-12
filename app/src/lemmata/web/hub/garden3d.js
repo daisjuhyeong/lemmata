@@ -62,7 +62,7 @@ function potGeometry() {
 const POT = potGeometry();
 
 /* ------------------------------------------------------------------ one plant */
-function growPlant(r, opts) {
+export function growPlant(r, opts) {
   const R = rng(hash(r.id));
   const grp = new THREE.Group();
   grp.userData = { type: 'plant', rid: r.id };

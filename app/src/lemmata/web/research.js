@@ -2082,6 +2082,7 @@ function pageTrail() {
   const D = RX.trail;
   if (!D) { if (RX.trailErr) return root.append(h('p', { class: 'muted' }, RX.trailErr)), root; trLoad(); return root; }
   const F = RX.trFilter || 'all';
+  if (typeof recStrip === 'function' && !EMBED) { const st = recStrip(D); if (st) root.append(st); }      // S47-04: the growth record strip
   root.append(trAhead(D));
   root.append(h('div', { class: 'fchips' }, [['all', 'All']].concat(D.kinds.map(k => [k, TR_KIND[k] + ' ' + D.counts[k]])).map(([k, l]) => h('button', { class: 'fchip', 'aria-pressed': String(F === k), onclick: () => { RX.trFilter = k; renderPage(true); } }, l))));
   const bySession = !!D.sessions;

@@ -25,6 +25,7 @@ from .guard import Guard, peer_ok
 from .projects import MAX_ZIP, HubContext, Manager, ProjectError, mask
 from .sync import SyncLoop
 from . import garden as gardenhub
+from . import plant as planthub
 
 HUB_WEB = WEB / "hub"
 EXT_DIR = Path(__file__).resolve().parents[4] / "vscode"      # present when the hub runs from a clone of the repository
@@ -572,6 +573,11 @@ class HubHandler(Handler):
             # a garden change (goal, root, on-going, colour) touches no research: answer from the last read of each one
             return self._json(gardenhub.build(hub.mgr, user, owner, hub.data, q.get("today") if gardenhub.DATE_RE.match(q.get("today") or "") else None,
                                               reuse=gardenhub.MEMO_ACT if method == "POST" else gardenhub.MEMO_LOAD))
+        if (method, r) == ("GET", "/garden/plant"):      # S47: the pot beside the project pages
+            row = planthub.one(hub.mgr, user, c.get("owner"), hub.data, q.get("id") or "")
+            if row is None:
+                raise ApiError(404, "not_found", "unknown research")
+            return self._json(row)
         if (method, r) == ("POST", "/garden/mark"):
             body = self._body()
             pid = body.get("research")

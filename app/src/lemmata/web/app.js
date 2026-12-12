@@ -357,7 +357,7 @@ async function hubPost(path, body, type) {
 async function detectHub() {
   if (READONLY || !PID) return;
   try { const r = await fetch('/api/hub/status', { cache: 'no-store' }); HUB_ON = r.ok; } catch (e) { HUB_ON = false; }
-  if (HUB_ON) { loadHubInfo(); setInterval(loadHubInfo, 60000); }
+  if (HUB_ON) { loadHubInfo(); setInterval(loadHubInfo, 60000); potLoad(); }
 }
 /* end of hub-mode block */
 
@@ -2060,10 +2060,11 @@ const NAV_OF = { claims: 'experiments', timeline: 'experiments', notation: 'expe
 const navShort = l => l.slice(0, 1);
 function buildShell() {
   const app = $('#app');
+  if (!window.LEMMATA_EMBED) app.classList.add('gh');      // S47: the greenhouse shell (shell.css)
   app.append(
-    h('header', { id: 'band' }, h('h1', { class: 'bt' }, h('button', { class: 'bt-home', id: 'bt-home', title: 'Home', 'aria-label': PRODUCT + ': go to Home', onclick: () => goHome() }, PRODUCT)), h('p', { class: 'bsub', id: 'bsub' }, ''), h('button', { class: 'bsearch', id: 'bsearch', onclick: () => quickSwitcher() }, 'Search…'), h('nav', { id: 'topnav', role: 'tablist', 'aria-label': 'Main' })),
+    h('header', { id: 'band' }, h('h1', { class: 'bt' }, h('button', { class: 'bt-home', id: 'bt-home', title: 'Home', 'aria-label': PRODUCT + ': go to Home', onclick: () => goHome() }, PRODUCT)), h('p', { class: 'bsub', id: 'bsub' }, ''), h('button', { class: 'bsearch', id: 'bsearch', onclick: () => quickSwitcher() }, h('span', null, 'Search…'), h('kbd', { 'aria-hidden': 'true' }, /Mac|iP/.test(navigator.platform || '') ? '⌘K' : 'Ctrl K')), h('nav', { id: 'topnav', role: 'tablist', 'aria-label': 'Main' })),
     h('div', { id: 'banner', class: 'hidden', role: 'alert' }),
-    h('div', { id: 'body' }, window.LEMMATA_EMBED ? null : h('aside', { id: 'side', 'aria-label': 'More pages' }), h('main', { id: 'page', tabindex: '-1' })),
+    h('div', { id: 'body' }, window.LEMMATA_EMBED ? null : h('aside', { id: 'side', 'aria-label': 'More pages' }), h('main', { id: 'page', tabindex: '-1' }), window.LEMMATA_EMBED ? null : h('aside', { id: 'pot', 'aria-label': 'Your plant', hidden: '' })),
     h('footer', { id: 'status' }),
     window.LEMMATA_EMBED ? null : h('button', { id: 'setfab', class: 'btn sm', title: 'Settings: appearance, project, how Lemmata works, FAQ', onclick: () => openTab('settings') }, 'Settings'),
     h('div', { id: 'extras' }));
@@ -2099,12 +2100,44 @@ function usedByText(nid) {
   if (its[0].shared) return 'Shared by ' + its[0].users.map(u => lead(M.byId.get(u))).slice(0, 3).join(' and ');
   return 'Part of ' + lead(its[0]);
 }
-/* S24 (founder, chat 2026-11-16 11:34 KST): the secondary pages (History, Graph, ...) sit in a left sidebar on the website,
-   not at the bottom of the page. The five main tabs stay in the band. The VS Code tab and narrow windows keep them in the footer. */
+/* S24 put the secondary pages in a left sidebar; S47 (founder, 2026-12-11: "align the project pages with the garden") groups
+   every page by the part of the plant it grows, the same three axes the garden scores: roots = design logic and novelty,
+   stem and branches = experiments, leaves and flowers = writing. The five main pages keep their keys (NAV, NAV_OF) so links
+   and the narrow band still work; only the grouping changed. When the feature review merges or drops pages, edit SIDE and
+   SPOTS below and nothing else. The VS Code tab and narrow windows keep the band with tabs. */
+/* S47-02 (founder, 2026-12-11, on the feature review: "remove what can go, merge everything around the garden"): seven
+   pages in the sidebar, search in the header. The pages the review merges into another one stay reachable under "More"
+   (closed by default) until their content has moved; MERGED_INTO says which page lights up for them. Nothing is deleted:
+   the trail and its records stay (the founder: seeing the history is very important). */
 const SIDE = [
-  ['Explore', [['baselines', 'Baselines'], ['numbers', 'Key numbers'], ['graph', 'Graph'], ['notation', 'Notation'], ['timeline', 'Growth'], ['checks', 'Checks'], ['changes', 'Changes']]],
-  ['Work', [['latex', 'LaTeX'], ['tasks', 'Tasks'], ['ask', 'Ask'], ['search', 'Search']]],
+  ['plant', null, [['digest', 'Home'], ['ready', 'Ready to submit?']]],
+  ['stem', 'Stem & branches', [['experiments', 'Thesis'], ['setup', 'Setup']], 'experiments'],
+  ['leaves', 'Leaves & flowers', [['review', 'Review'], ['latex', 'LaTeX']], 'writing'],
+  ['records', 'Growth record', [['history', 'Trail']], 'what changed'],
 ];
+const SIDE_MORE = [['graph', 'Graph'], ['baselines', 'Baselines'], ['numbers', 'Key numbers'], ['checks', 'Checks'], ['notation', 'Notation'], ['changes', 'Changes'], ['timeline', 'Growth'], ['tasks', 'Tasks'], ['ask', 'Ask']];
+const MERGED_INTO = { baselines: 'setup', numbers: 'review', checks: 'review', notation: 'review', tasks: 'digest', ask: 'digest', graph: 'experiments', timeline: 'history', changes: 'history', survey: 'review' };
+/* Where each page is on the plant: the pot on the right turns there and marks it (founder: "show where I am on each page, for fun"). */
+const SPOTS = {
+  digest: ['plant', 'The whole plant', 'Everything this research has grown'], ready: ['crown', 'The flower bud', 'It flowers when you submit'],
+  graph: ['roots', 'The roots', 'What your design logic rests on'], baselines: ['roots', 'The roots', 'The prior work you grow from'],
+  experiments: ['branch', 'The branches', 'One branch per claim'], claims: ['branch', 'The branches', 'One branch per claim'], item: ['branch', 'A branch', 'The claim you opened'],
+  setup: ['stem', 'The stem', 'Metrics, datasets and baselines hold it up'], numbers: ['stem', 'The stem', 'The numbers your claims stand on'], node: ['stem', 'The stem', 'A file the experiments use'],
+  timeline: ['pot', 'Growth rings', 'How the plant grew over time'], history: ['pot', 'Growth rings', 'The trail of what changed'], trail: ['pot', 'Growth rings', 'The trail of what changed'],
+  review: ['leaves', 'The leaves', 'The paper itself: text, appendix, references'], checks: ['leaves', 'The leaves', 'Spots on the leaves'], notation: ['leaves', 'The leaves', 'The symbols the text uses'],
+  latex: ['leaves', 'The leaves', 'The paper source'], changes: ['leaves', 'New leaves', 'What changed since you last looked'], survey: ['leaves', 'The leaves', 'Changes to apply to the survey'],
+  tasks: ['pot', 'The watering can', 'What to do next'], ask: ['pot', 'The gardener', 'Ask about this research'], settings: ['pot', 'The pot', 'Settings for this research'],
+};
+const PART_ICON = {      // small line drawings, one per part (currentColor)
+  plant: 'M12 21v-8M12 13c0-4 3-6 7-6 0 4-3 6-7 6zM12 15c0-3-2-5-6-5 0 3 2 5 6 5zM7 21h10',
+  roots: 'M12 3v7M12 10l-5 6M12 10l5 6M12 10v9M7 16l-2 3M17 16l2 3M4 9h16',
+  stem: 'M12 21V5M12 12l-5-4M12 9l4-4M12 15l5-3M8 21h8',
+  leaves: 'M5 19C5 10 10 5 19 5c0 9-5 14-14 14zM5 19l9-9',
+  shed: 'M4 11l8-6 8 6v9H4zM10 20v-5h4v5',
+  records: 'M12 3a9 9 0 1 0 0.01 0M12 7v5l3 2',
+};
+const partIcon = part => { const NS = 'http://www.w3.org/2000/svg'; const sv = document.createElementNS(NS, 'svg'); sv.setAttribute('viewBox', '0 0 24 24'); sv.setAttribute('class', 'sd-ic'); sv.setAttribute('aria-hidden', 'true'); const pa = document.createElementNS(NS, 'path'); pa.setAttribute('d', PART_ICON[part] || PART_ICON.plant); sv.append(pa); return sv; };
+const SIDE_KEYS = new Set(SIDE.flatMap(g => g[2].map(i => i[0])));
 function renderLeft() {
   const side = $('#side'); if (!side) return;
   clear(side);
@@ -2114,13 +2147,111 @@ function renderLeft() {
   const nb = RX.numbers && RX.numbers.counts ? RX.numbers.counts : null;
   const sv = RX.survey && RX.survey.counts ? RX.survey.counts : null;
   const n = { survey: sv ? sv.differs + sv.still + sv.check + sv.list : 0, changes: M.todo || 0, checks: ((S.findings && S.findings.findings) || []).length, tasks: RX.tasks && RX.tasks.counts ? RX.tasks.counts.open || 0 : 0, numbers: nb ? nb.mismatch + nb.missing + nb.gap + nb.proposed : 0, baselines: RX.baselines && RX.baselines.counts ? RX.baselines.counts.proposed : 0, latex: RX.latex && RX.latex.counts ? RX.latex.counts.stale + RX.latex.counts.open : 0 };
+  ['digest', 'experiments', 'setup', 'review'].forEach(k => { n[k] = navBadge(k); });
   const go = k => k === 'search' ? quickSwitcher() : openTab(k);
-  const top = NAV_OF[cur] || null;
-  side.append(h('div', { class: 'sd-g sd-main' }, NAV.map(([k, label]) => { const b = navBadge(k); return h('button', { class: 'sd-i' + (k === top && cur !== 'survey' && cur !== 'ready' && !SIDE.some(g => g[1].some(i => i[0] === cur)) ? ' on' : ''), 'aria-current': k === top ? 'page' : null, onclick: () => openTab(k) }, h('span', null, label), b ? h('span', { class: 'sd-n' + (k === 'digest' && RX.todo ? ' turn' : '') }, k === 'digest' && RX.todo ? h('i', { class: 'sd-dot', title: 'Waiting for you', 'aria-hidden': 'true' }) : null, b) : null); })));      // S36: only Home carries the your-turn dot, beside its count
-  (rxSurvey() ? [['Survey', [['ready', 'Ready to submit?'], ['survey', 'Changes to apply']]]].concat(SIDE) : SIDE.map(g => g[0] === 'Work' ? [g[0], [['ready', 'Ready to submit?']].concat(g[1])] : g)).forEach(([head, items]) => side.append(h('div', { class: 'sd-g' }, h('div', { class: 'sd-h' }, head),
-    items.map(([k, label]) => h('button', { class: 'sd-i' + (k === cur ? ' on' : ''), 'aria-current': k === cur ? 'page' : null, onclick: () => go(k) },
-      h('span', null, label), n[k] ? h('span', { class: 'sd-n' }, n[k]) : null)))));
+  const onKey = SIDE_KEYS.has(cur) ? cur : MERGED_INTO[cur] || NAV_OF[cur] || null;      // a sub-page (a claim, a file, a merged page) lights the page it belongs to
+  const here = (SPOTS[cur] || SPOTS[onKey] || [])[0];
+  const lit = { plant: ['plant', 'crown'], stem: ['stem', 'branch', 'roots'], leaves: ['leaves'], records: ['pot'] };
+  const groups = SIDE.map(g => g[0] === 'leaves' && rxSurvey() ? [g[0], g[1], g[2].concat([['survey', 'Changes to apply']]), g[3]] : g);
+  groups.forEach(([part, head, items, sub]) => side.append(h('div', { class: 'sd-g sd-' + part + ((lit[part] || [part]).includes(here) && SIDE_KEYS.has(onKey) && items.some(i => i[0] === onKey) ? ' here' : '') },
+    head ? h('div', { class: 'sd-h' }, partIcon(part), h('span', null, head), sub ? h('small', null, sub) : null) : null,
+    items.map(([k, label]) => {
+      const on = k === onKey, turn = k === 'digest' && RX.todo;
+      return h('button', { class: 'sd-i' + (on ? ' on' : ''), 'aria-current': on ? 'page' : null, onclick: () => go(k) },
+        h('span', null, label), n[k] ? h('span', { class: 'sd-n' + (turn ? ' turn' : '') }, turn ? h('i', { class: 'sd-dot', title: 'Waiting for you', 'aria-hidden': 'true' }) : null, n[k]) : null);      // S36: only Home carries the your-turn dot
+    }))));
+  const moreOpen = S.treeOpen['sd:more'] === true || SIDE_MORE.some(i => i[0] === cur);
+  side.append(h('div', { class: 'sd-g sd-more' }, h('button', { class: 'sd-h sd-mh', 'aria-expanded': String(moreOpen), onclick: () => { S.treeOpen['sd:more'] = !moreOpen; persistUI(); renderLeft(); } }, h('span', null, (moreOpen ? '▾ ' : '▸ ') + 'More'), h('small', null, 'being merged')),
+    moreOpen ? SIDE_MORE.map(([k, label]) => h('button', { class: 'sd-i' + (k === cur ? ' on' : ''), 'aria-current': k === cur ? 'page' : null, onclick: () => go(k) }, h('span', null, label), n[k] ? h('span', { class: 'sd-n' }, n[k]) : null)) : null));
   side.append(h('div', { class: 'sd-g sd-foot' }, h('button', { class: 'sd-i sd-set' + (cur === 'settings' ? ' on' : ''), id: 'sd-settings', 'aria-current': cur === 'settings' ? 'page' : null, title: 'Appearance, project, how Lemmata works, FAQ', onclick: () => openTab('settings') }, h('span', null, 'Settings'))));
+}
+
+/* ---------- S47: breadcrumb and the pot ---------- */
+function renderCrumb() {
+  const sub = $('#bsub'); if (!sub) return;
+  clear(sub);
+  if (!S.project) return;
+  if (!$('#app').classList.contains('gh')) { sub.textContent = S.project.name; return; }
+  const P = POT.row;
+  sub.append(titleGoesToProjects() ? h('a', { class: 'cr-g', href: '/' }, 'Garden') : h('span', { class: 'cr-g' }, 'Project'), h('span', { class: 'cr-s', 'aria-hidden': 'true' }, '/'),
+    h('span', { class: 'cr-p' }, P && P.color ? h('i', { class: 'cr-dot', style: '--c:' + P.color }) : null, S.project.name));
+}
+const POT = { row: null, ctl: null, open: true, mod: null, tries: 0 };
+const STAGE_WORD = { seed: 'Seed', sprouting: 'Sprouting', leafing: 'Leafing', budding: 'Budding', blooming: 'In bloom', fruiting: 'Bearing fruit' };
+async function potLoad() {
+  if (!PID || READONLY || window.LEMMATA_EMBED) return;
+  POT.open = lsGet('lemmata.pot.open', true) !== false;
+  let row = null;
+  try { const r = await fetch('/api/hub/garden/plant?id=' + encodeURIComponent(PID), { cache: 'no-store' }); if (r.ok) row = await r.json(); } catch (e) { row = null; }
+  if (!row) return;
+  if (row.pending && POT.tries++ < 6) { setTimeout(potLoad, 5000); return; }
+  if (row.pending || row.error || !row.plant) return;
+  POT.row = row; renderCrumb(); potBuild();
+}
+function potSpot() {
+  const t = S.tabs[S.active]; if (!t) return null;
+  const sp = SPOTS[t.k] || SPOTS[NAV_OF[t.k]]; if (!sp) return null;
+  const out = { part: sp[0], title: sp[1], why: sp[2], branch: null };
+  const P = POT.row, brs = P && P.plant ? P.plant.branches || [] : [];
+  // a claim that is open or selected: its own branch
+  let sel = t.k === 'item' ? t.id : (t.k === 'experiments' || t.k === 'claims') ? (RX.sel || RX.mapSel || null) : null;
+  if (sel && brs.length) {
+    const key = String(sel).replace(/^[qxic]:/, '').toLowerCase();
+    const b = brs.find(x => { const id = String(x.id).toLowerCase(); return id === key || id.endsWith(':' + key) || key.endsWith(':' + id.split(':').pop()) || key === id.split(':').pop(); });
+    if (b) { out.part = 'branch'; out.branch = b.id; out.title = 'The ' + b.label + ' branch'; out.why = (b.leaves || []).length ? plural(b.leaves.length, 'leaf', 'leaves') + ' · ' + plural(b.leaves.length, 'experiment') : 'No leaves yet: no experiment backs it'; }
+  }
+  if (t.k === 'item' && !out.branch) { out.part = 'stem'; out.title = 'The stem'; out.why = 'Something your claims rest on'; }
+  return out;
+}
+const AXIS_OF = { roots: 'design', stem: 'experiments', branch: 'experiments', leaves: 'writing', crown: 'writing' };
+// One due item from hub/garden.py due_soon -> words for the pot's star.
+function dueWhen(x) { return x.overdue ? 'Overdue ' + plural(-x.days, 'day') : x.days === 0 ? 'Due today' : 'Due in ' + plural(x.days, 'day'); }
+function dueLine(x) { return x.title + ' · ' + dueWhen(x).toLowerCase() + ' (' + x.date + ')'; }
+
+function potBuild() {
+  const box = $('#pot'), P = POT.row; if (!box || !P) return;
+  const A = P.alert;    // hub/garden.py due_soon: the same star the garden shows
+  box.hidden = false; $('#app').classList.add('has-pot'); $('#app').classList.toggle('pot-shut', !POT.open);
+  clear(box);
+  if (POT.ctl) { POT.ctl.destroy(); POT.ctl = null; }
+  const toggle = open => { POT.open = open; lsSet('lemmata.pot.open', open); potBuild(); };
+  if (!POT.open) { box.append(h('button', { class: 'pot-mini' + (A ? ' due' + (A.urgent ? ' urgent' : '') : ''), title: A ? 'Show your plant. ' + dueLine(A.first) : 'Show your plant', 'aria-label': 'Show your plant', style: '--c:' + P.color, onclick: () => toggle(true) }, h('span', { class: 'pot-mini-ic', 'aria-hidden': 'true' }, partIcon('plant')))); return; }
+  const ax = P.axes || {}, pct = a => Math.round((ax[a] && ax[a].score) || 0);
+  const stage = P.submission && P.submission.state && P.submission.state !== 'drafting' ? P.submission.word : STAGE_WORD[P.stage] || P.stage;
+  const cv = h('canvas', { class: 'pot-cv', role: 'img', 'aria-label': 'Your research as a plant. Drag to turn it; click a branch to open its claim.' });
+  const mark = h('div', { class: 'pot-mark', 'aria-hidden': 'true' }, h('i'));
+  box.append(h('div', { class: 'pot-card', style: '--c:' + P.color },
+    h('div', { class: 'pot-head' }, h('div', { class: 'pot-name' }, h('i', { class: 'cr-dot', style: '--c:' + P.color }), h('span', null, P.short || P.name)),
+      h('span', { class: 'pot-stage' }, stage), h('button', { class: 'pot-x', title: 'Hide the plant', 'aria-label': 'Hide the plant', onclick: () => toggle(false) }, '×')),
+    h('div', { class: 'pot-view' }, cv, mark, h('div', { class: 'pot-fall hidden' }, partIcon('plant')),
+      A ? h('div', { class: 'pot-star' + (A.urgent ? ' urgent' : ''), role: 'status', title: A.items.map(dueLine).join('\n') }, h('i', { 'aria-hidden': 'true' }, '★'), h('span', null, dueWhen(A.first) + (A.items.length > 1 ? ' · +' + (A.items.length - 1) + ' more' : '')), h('b', null, A.first.title)) : null),
+    h('div', { class: 'pot-here', 'aria-live': 'polite' }, h('small', null, 'You are here'), h('b', { id: 'pot-t' }, ''), h('span', { id: 'pot-w' }, '')),
+    h('div', { class: 'pot-axes' }, [['design', 'Roots', 'design'], ['experiments', 'Stem', 'experiments'], ['writing', 'Leaves', 'writing']].map(([a, l, w]) =>
+      h('div', { class: 'pot-ax', 'data-ax': a, title: l + ': ' + w + ', ' + pct(a) + '% of the checklist' }, h('span', null, l), h('div', { class: 'pot-bar' }, h('i', { style: 'width:' + pct(a) + '%' })), h('b', null, pct(a) + '%')))),
+    titleGoesToProjects() ? h('a', { class: 'pot-back', href: '/' }, 'See it in the garden') : null));
+  const ready = POT.mod || (POT.mod = import(new URL('hub/pot3d.js', document.baseURI).href));
+  ready.then(m => {
+    if (!cv.isConnected) return;
+    POT.ctl = m.createPot(cv, P, {
+      onMark: (x, y, vis) => { mark.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)'; mark.classList.toggle('on', vis); },
+      onBranch: b => { if (b && b.kind === 'claim') { RX.sel = String(b.id).replace(/^rq:/, ''); openTab('experiments'); const id = b.id; setTimeout(() => { const c = RX.claims && RX.claims.claims && RX.claims.claims.find(x => x.id === id || String(id).endsWith(':' + x.id) || x.id.endsWith(String(id).split(':').pop())); if (c) { RX.sel = c.id; renderPage(true); } }, 0); } },
+    });
+    if (!POT.ctl) { cv.classList.add('hidden'); box.querySelector('.pot-fall').classList.remove('hidden'); }
+    potFollow();
+  }).catch(() => { cv.classList.add('hidden'); const f = box.querySelector('.pot-fall'); if (f) f.classList.remove('hidden'); });
+  potFollow();
+}
+function potFollow() {
+  if (!POT.row || !POT.open) return;
+  const sp = potSpot(); if (!sp) return;
+  const onTrail = t => t && (t.k === 'history' || t.k === 'trail');
+  if (!onTrail(S.tabs[S.active]) && POT.ctl && (RX.recSel != null || RX.recAt)) { RX.recSel = null; RX.recAt = null; POT.ctl.highlight([]); POT.ctl.atDate(null); }
+  if (onTrail(S.tabs[S.active]) && (RX.recSel != null || RX.recAt)) { sp.part = 'plant'; sp.title = RX.recAt ? 'Your plant on ' + dmon(RX.recAt) : 'What this event touched'; sp.why = RX.recSel != null ? 'Lit on the branches and leaves' : 'Drag the handle back to today to see it now'; }
+  const tt = $('#pot-t'), tw = $('#pot-w'); if (tt) tt.textContent = sp.title; if (tw) tw.textContent = sp.why;
+  document.querySelectorAll('.pot-ax').forEach(e => e.classList.toggle('on', e.dataset.ax === AXIS_OF[sp.part]));
+  const key = sp.part + '|' + (sp.branch || '');
+  if (POT.ctl && POT.key !== key) { POT.key = key; POT.ctl.focus(sp); }
+  else if (!POT.ctl) POT.key = null;
 }
 
 /* ---------- tab bar, page ---------- */
@@ -2137,7 +2268,7 @@ function renderTabbar() {
       h('span', { class: 'navl', 'data-full': label }, label), n ? h('span', { class: 'navn' }, ' ' + n) : null));
   });
   fitTabs();
-  const sub = $('#bsub'); if (sub) sub.textContent = S.project ? S.project.name : '';
+  renderCrumb();
 }
 function renderPage(keepScroll) {
   const pg = $('#page'), st = window.scrollY, t = S.tabs[S.active];
@@ -2160,7 +2291,7 @@ function renderPage(keepScroll) {
   if (t.k === 'graph') afterGraphAttach();
   if (keepScroll) window.scrollTo(0, st);
   else if (t.k === 'checks' && S.focusFinding) { const f = $('#f-' + S.focusFinding.replace(/[^\w]/g, '_')); if (f) f.scrollIntoView({ block: 'center' }); }
-  renderOutlineSoon();
+  renderOutlineSoon(); potFollow();
 }
 let outT = 0; function renderOutlineSoon() { cancelAnimationFrame(outT); outT = requestAnimationFrame(renderRight); }
 
@@ -2320,7 +2451,7 @@ document.addEventListener('keydown', ev => {
   const mod = ev.metaKey || ev.ctrlKey, k = ev.key;
   if (mod && !ev.altKey) {
     if ((k === 'p' || k === 'P') && !ev.shiftKey) { ev.preventDefault(); palette(); }
-    else if (k === 'o' || k === 'O') { ev.preventDefault(); quickSwitcher(); }
+    else if (k === 'o' || k === 'O' || ((k === 'k' || k === 'K') && !window.LEMMATA_EMBED)) { ev.preventDefault(); quickSwitcher(); }
     else if (k === '[') { ev.preventDefault(); navGo(-1); }
     else if (k === ']') { ev.preventDefault(); navGo(1); }
     return;

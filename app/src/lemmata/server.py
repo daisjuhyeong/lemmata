@@ -231,14 +231,17 @@ class App:
         tokens = (WEB / "tokens.css").read_text(encoding="utf-8")
         fonts = (WEB / "fonts.css").read_text(encoding="utf-8")
         fonts = re.sub(r"url\(fonts/([A-Za-z0-9_-]+\.woff2)\)", lambda m: "url(data:font/woff2;base64,%s)" % base64.b64encode((WEB / "fonts" / m.group(1)).read_bytes()).decode("ascii"), fonts)
-        sheet = "\n".join([tokens, fonts, css])
+        shell = (WEB / "shell.css").read_text(encoding="utf-8")      # S47: the greenhouse shell
+        sheet = "\n".join([tokens, fonts, css, shell])
         html = html.replace('<link rel="stylesheet" href="tokens.css">\n<link rel="stylesheet" href="fonts.css">\n', "")
+        html = html.replace('<link rel="stylesheet" href="shell.css">\n', "")
         html = html.replace('<link rel="stylesheet" href="app.css">', "<style>\n%s\n</style>" % sheet.replace("</style", "<\\/style"))
         html = html.replace('<script src="vendor/cytoscape.min.js"></script>', "<script>\n%s\n</script>" % esc_script(vend))
         # the exported file must work offline as one file: no typesetting library, so formulas show as their TeX source
         html = html.replace('<link rel="stylesheet" href="vendor/katex/katex.min.css">\n', "").replace('<script src="vendor/katex/katex.min.js"></script>\n', "")
         rjs = (WEB / "research.js").read_text(encoding="utf-8")
         html = html.replace('<script src="research.js"></script>', "<script>\n%s\n</script>" % esc_script(rjs))
+        html = html.replace('<script src="record.js"></script>', "<script>\n%s\n</script>" % esc_script((WEB / "record.js").read_text(encoding="utf-8")))      # S47-04
         html = html.replace('<script src="app.js"></script>',
                             '<script type="application/json" id="lemmata-snapshot">%s</script>\n<script>\n%s\n</script>' % (data, esc_script(js)))
         return html, snap["project"].get("name", "project")
