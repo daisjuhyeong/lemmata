@@ -3,6 +3,7 @@
    Contract: GET/POST /api/hub/garden, POST /api/hub/garden/mark (hub/garden.py, engine/garden.py). Plain ES modules, no
    build step, nothing fetched from another site. In the desktop app (Tauri) external links open in the system's apps. */
 import { createGarden } from './garden3d.js';
+import { createTable } from './garden-table.js';
 
 (function theme() { try { let v = JSON.parse(localStorage.getItem('lemmata.theme') || '"system"'); if (v !== 'light' && v !== 'dark') v = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; document.documentElement.dataset.theme = v; } catch (e) { /* light */ } })();
 
@@ -96,7 +97,7 @@ function status() {
 }
 const whenWord = x => x.overdue ? 'overdue' : x.days === 0 ? 'today' : x.days === 1 ? 'tomorrow' : 'in ' + x.days + ' days';
 function render() {
-  hero(); chips(); renderGarden(); renderCal(); renderOngoing(); status();
+  hero(); chips(); renderGarden(); renderTable(); renderCal(); renderOngoing(); status();
   if (S.focus) openDrawer(S.focus);
 }
 
@@ -473,7 +474,7 @@ function renderCal() {
     b.style.setProperty('--c', r.color); f.append(b);
   }
   f.append(h('button', { type: 'button', class: 'g-chip', 'aria-pressed': S.cal.weekend ? 'true' : 'false', onclick: () => { S.cal.weekend = !S.cal.weekend; renderCal(); } }, 'Weekend'));
-  document.querySelectorAll('.g-seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === S.cal.mode ? 'true' : 'false'));
+  document.querySelectorAll('.g-cal .g-seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === S.cal.mode ? 'true' : 'false'));
   S.cal.mode === 'month' ? calMonth() : calWeek();
 }
 function lanes(evs) {
@@ -780,8 +781,32 @@ function palette() {
   draw();
 }
 
+/* ---------- table view (S50 demo): the same research and roots as a Notion-style database ---------- */
+function renderTable() {
+  if (!S.table) S.table = createTable($('g-table'), {
+    h, clear,
+    onResearch: rid => { S.focus = rid; S.drawerTab = 'overview'; openDrawer(rid); chips(); },
+    onRoot: id => openRoots(id),
+    onStatus: async (r, st) => {
+      const sub = r.submission || {};
+      try { S.data = await api('POST', '/api/hub/garden', { action: 'submission', research: r.id, state: st, venue: sub.venue || null, date: st === 'drafting' ? null : (sub.date || null), due: sub.due || null, due_label: sub.due_label || null }); render(); toast((r.short || r.name) + ': ' + st); }
+      catch (e) { toast(e.message); renderTable(); }
+    },
+  });
+  S.table.update(S.data);
+  setView(S.view || localStorage.getItem('lemmata.garden.view') || 'garden');
+}
+function setView(v) {
+  S.view = v; try { localStorage.setItem('lemmata.garden.view', v); } catch (e) { /* private mode */ }
+  $('g-table').hidden = v !== 'table';
+  $('g-stage').classList.toggle('tabled', v === 'table');
+  document.querySelector('.g-grid').classList.toggle('tabled', v === 'table');
+  document.querySelectorAll('#g-view button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === v ? 'true' : 'false'));
+}
+
 /* ---------- wiring ---------- */
-document.querySelectorAll('.g-seg button').forEach(b => b.addEventListener('click', () => { S.cal.mode = b.dataset.mode; localStorage.setItem('lemmata.garden.cal', S.cal.mode); if (S.cal.mode === 'week') { const t = new Date(); S.cal.anchor = (t.getMonth() === S.cal.anchor.getMonth() && t.getFullYear() === S.cal.anchor.getFullYear()) ? monday(t) : monday(S.cal.anchor); } renderCal(); }));
+document.querySelectorAll('#g-view button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+document.querySelectorAll('.g-cal .g-seg button').forEach(b => b.addEventListener('click', () => { S.cal.mode = b.dataset.mode; localStorage.setItem('lemmata.garden.cal', S.cal.mode); if (S.cal.mode === 'week') { const t = new Date(); S.cal.anchor = (t.getMonth() === S.cal.anchor.getMonth() && t.getFullYear() === S.cal.anchor.getFullYear()) ? monday(t) : monday(S.cal.anchor); } renderCal(); }));
 $('g-cal-prev').onclick = () => { S.cal.anchor = S.cal.mode === 'month' ? new Date(S.cal.anchor.getFullYear(), S.cal.anchor.getMonth() - 1, 1) : addDays(S.cal.anchor, -7); renderCal(); };
 $('g-cal-next').onclick = () => { S.cal.anchor = S.cal.mode === 'month' ? new Date(S.cal.anchor.getFullYear(), S.cal.anchor.getMonth() + 1, 1) : addDays(S.cal.anchor, 7); renderCal(); };
 $('g-cal-today').onclick = () => { S.cal.anchor = S.cal.mode === 'month' ? new Date(new Date().getFullYear(), new Date().getMonth(), 1) : monday(new Date()); renderCal(); };
