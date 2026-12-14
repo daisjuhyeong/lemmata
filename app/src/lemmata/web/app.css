@@ -1151,6 +1151,8 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 .sv-ba { display:grid; gap:4px; margin:8px 8px 4px; padding:8px 10px; border-left:2px solid var(--border); font-size:15px; line-height:24px; }
 .sv-row .hm-line { display:grid; gap:2px; }
 .nt-ch .sv-sp { overflow-wrap:anywhere; }
+.nt-q { display:block; overflow-wrap:anywhere; } .nt-q.gone { color:var(--muted); text-decoration:line-through; }
+.sm-basis { margin-top:6px; } .sm-basis > div { margin:4px 0; } .nt-cat h4 { margin:12px 0 4px; }
 .sv-q { overflow-wrap:anywhere; }
 .sv-m { background:transparent; color:inherit; box-shadow:inset 0 -2px 0 var(--warning); padding:0 1px; }
 .sv-more { padding:4px 8px; }
