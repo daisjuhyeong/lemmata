@@ -15,6 +15,7 @@ from . import experiments as expmod
 from . import notation as notationmod
 from . import numbers as numbersmod
 from . import baselines as baselinesmod
+from . import related as relatedmod
 from . import bench as benchmod
 from . import texout as latexmod
 from . import process as processmod
@@ -712,6 +713,32 @@ class Engine:
         st = baselinesmod.decide(st, action, key)
         self.hub.write_json("baselines.json", st)
         return baselinesmod.build(st, setup)
+
+    # ------------------------------------------------------------------ related works (S55)
+    def related(self, setup=None):
+        """Every work the paper cites or the code runs, as experimented / used / referenced, with why it is there (engine/related.py)."""
+        s = self._ensure()
+        G = s["G"]
+        if setup is None:
+            try:
+                setup = self._baselines_setup()
+            except Exception:          # a project whose result files cannot be read still gets the paper and the code
+                setup = None
+        study = (setup or {}).get("study")
+        return relatedmod.build(G.paper, G.bib_entries, s["repos"], s["trees"], setup, relatedmod.load(self.hub), study)
+
+    def mark_related(self, wid, category=None, why=None, clear=False):
+        """The researcher confirms or corrects a work's category, or says why it is there. It counts at once."""
+        st = relatedmod.mark(relatedmod.load(self.hub), wid, category, why, "you", clear)
+        self.hub.write_json("related.json", st)
+        return self.related()
+
+    def confirm_related(self):
+        """Accept Lemmata's proposed category for every work not marked yet."""
+        view = self.related()
+        st = relatedmod.confirm_all(relatedmod.load(self.hub), view, "you")
+        self.hub.write_json("related.json", st)
+        return self.related()
 
     # ------------------------------------------------------------------ LaTeX to paste (S31)
     def _latex_ctx(self):
@@ -1968,7 +1995,7 @@ class Engine:
         text = gardenmod._text(files)
         return {"kind": kind, "files": files, "text": text, "sections": gardenmod._sections(files), "claims": C.get("claims") or [], "core": C.get("core"),
                 "leaves": leaves, "findings": s["findings"]["findings"], "triage": tri, "code_files": code_files, "readme": readme,
-                "venue": safe(self.venue), "numbers": safe(self.numbers), "baselines": safe(self.baselines), "taxonomy": tax,
+                "venue": safe(self.venue), "numbers": safe(self.numbers), "baselines": safe(self.baselines), "related": safe(self.related), "taxonomy": tax,
                 "problem": H.get("problem"), "hypotheses": H.get("hypotheses") or []}
 
     def garden(self):
