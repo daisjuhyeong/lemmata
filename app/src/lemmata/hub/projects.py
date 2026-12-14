@@ -21,6 +21,8 @@ from lemmata.server import App
 from .config import read_json, write_private
 from .github import git_auth_header, scrub
 from .overleaf import Overleaf, OverleafError, parse_project
+from .notion import Notion, NotionError, Snapshot, message_for, parse_page, write_copy
+from lemmata.engine import notion as notionmod
 
 MAX_ZIP = 100 * 1024 * 1024
 MAX_FILES = 5000
@@ -277,6 +279,7 @@ class Manager:
     def __init__(self, data, cfg, gh):
         self.data, self.cfg, self.gh = data, cfg, gh
         self.ol = Overleaf(data, cfg)
+        self.notion = Notion(data, cfg)
         self.apps = {}
         self.mlock = threading.Lock()
         self.oplocks = {}
@@ -366,7 +369,7 @@ class Manager:
             versions = 0
         return {"id": pid, "name": m.get("name", pid), "paper_source": self.paper_source(m), "online_refs": bool(m.get("online_refs", DEFAULT_ONLINE)), "code_repo": m.get("code_repo"), "branch": m.get("branch"),
                 "paper_versions": versions, "last_sync": m.get("last_sync"), "scanned_at": st.get("scanned_at"), "sync": self.sync_state(pid), "study": st.get("study"),
-                "owner": m.get("owner") or self.cfg.load().get("owner"), "digest": self.digest_settings(pid),
+                "owner": m.get("owner") or self.cfg.load().get("owner"), "digest": self.digest_settings(pid), "notion": self.notion_state(pid, m),
                 "counts": {"recheck": todo_changes(al, ents), "findings": st["counts"]["findings"], "claims": claims}}
 
     @staticmethod
@@ -822,12 +825,16 @@ class Manager:
                 head = git(code, ["rev-parse", "HEAD"])
                 changed = head != before
             pp = self._sync_paper(pid, m, paper, a, token)
+            nn = self._sync_notion(pid, m)
             with a.lock:
-                if changed or pp["changed"]:
+                if changed or pp["changed"] or nn.get("changed"):
                     a.engine.scan()
             m["last_sync"] = now_iso()
             self._save_meta(pid, m)
-        return {"changed": changed, "head": head, "code": {"changed": changed, "head": head}, "paper": pp}
+        out = {"changed": changed, "head": head, "code": {"changed": changed, "head": head}, "paper": pp}
+        if m.get("notion_source"):
+            out["notion"] = nn
+        return out
 
     def _sync_github_paper(self, m, paper, a, res, token, head):
         src = self.paper_source(m)
@@ -895,6 +902,123 @@ class Manager:
             res["error"] = {"code": e.code, "message": e.message}
         return res
 
+    # --- Notion (S54): one page per project, read-only, kept as a small git history in notion/ on this computer
+    def notion_on(self):
+        return bool(self.cfg.load().get("notion_enabled", False))
+
+    def notion_state(self, pid, m=None):
+        """What the project follows in Notion and how the last look went (no token, no page content)."""
+        m = m if m is not None else self.meta(pid)
+        src = m.get("notion_source")
+        if not isinstance(src, dict) or not src.get("page_id"):
+            return None
+        st = read_json(self.root(pid) / ".lemmata" / notionmod.STATUS, {}) or {}
+        return {"page_id": src["page_id"], "title": src.get("title"), "checked_at": st.get("checked_at"), "changed_at": st.get("changed_at"),
+                "error": st.get("error"), "warnings": st.get("warnings") or []}
+
+    def _notion_status(self, pid, **kw):
+        p = self.root(pid) / ".lemmata" / notionmod.STATUS
+        st = read_json(p, {}) or {}
+        st.update(kw)
+        st["schema"] = notionmod.SCHEMA
+        write_private(p, json.dumps(st, indent=1, ensure_ascii=False) + "\n")
+
+    def _notion_take(self, pid, page_id, first=False):
+        """Read the page from Notion, write the copy, commit when it changed. Returns (changed, title)."""
+        root = self.root(pid)
+        mirror = root / notionmod.DIR
+        self.notion.calls = 0
+        snap = Snapshot(self.notion).build(page_id)
+        tpl = self.data.hub / "empty-template"
+        tpl.mkdir(mode=0o700, exist_ok=True)
+        if not (mirror / ".git").is_dir():
+            mirror.mkdir(parents=True, exist_ok=True)
+            git(mirror, ["init", "-q", "--template=" + str(tpl)])
+            git(mirror, ["symbolic-ref", "HEAD", "refs/heads/main"])
+        old = write_copy(mirror, snap["files"])
+        git(mirror, ["add", "-A", "."])
+        if not git(mirror, ["status", "--porcelain"]):
+            return False, snap
+        msg = ("Started following %s in Notion" % snap["title"]) if first or not old else message_for(old, snap["files"])
+        git(mirror, ["commit", "-q", "--no-gpg-sign", "-m", msg[:400]], extra_env=AUTHOR)
+        return True, snap
+
+    def set_notion(self, pid, page):
+        """Follow a Notion page in this project (read it now, so a wrong link or a page not shared fails here), or stop (page None)."""
+        root = self.root(pid)
+        if page in (None, ""):
+            with self.oplock(pid):
+                m = self.meta(pid)
+                m.pop("notion_source", None)
+                m.pop("notion_last_fetch", None)
+                self._save_meta(pid, m)
+                mirror = root / notionmod.DIR
+                if mirror.exists():      # kept, not deleted: the history stays on this computer
+                    os.rename(mirror, root / ("notion.off-" + datetime.now().strftime("%Y%m%d-%H%M%S")))
+                try:
+                    (root / ".lemmata" / notionmod.STATUS).unlink()
+                except FileNotFoundError:
+                    pass
+            return self.summary(pid)
+        if not self.notion_on():
+            raise ProjectError(404, "feature_disabled", "Notion is switched off.")
+        if not self.notion.token():
+            raise ProjectError(409, "notion_token_missing", "Save your Notion integration secret on the hub page first.")
+        try:
+            page_id = parse_page(page)
+        except NotionError as e:
+            raise ProjectError(e.status, e.code, e.message)
+        with self.oplock(pid):
+            m = self.meta(pid)
+            mirror = root / notionmod.DIR
+            if (m.get("notion_source") or {}).get("page_id") != page_id and mirror.exists():
+                os.rename(mirror, root / ("notion.off-" + datetime.now().strftime("%Y%m%d-%H%M%S")))
+            try:
+                _, snap = self._notion_take(pid, page_id, first=True)
+            except NotionError as e:
+                raise ProjectError(e.status, e.code, e.message)
+            m["notion_source"] = {"page_id": page_id, "title": snap["title"]}
+            m["notion_last_fetch"] = time.time()
+            self._save_meta(pid, m)
+            self._notion_status(pid, page_id=page_id, title=snap["title"], checked_at=now_iso(), changed_at=now_iso(), error=None, warnings=snap["warnings"])
+            a = self.app(pid)
+            with a.lock:
+                a.engine.scan()
+        return self.summary(pid)
+
+    def _sync_notion(self, pid, m):
+        """Look at the followed Notion page; at most once per notion_min_interval seconds. Errors are reported, never raised.
+        Mutates `m` (last look); the caller saves it."""
+        src = m.get("notion_source")
+        res = {"changed": False}
+        if not isinstance(src, dict) or not src.get("page_id"):
+            return res
+        if not self.notion_on():
+            res["skipped"] = "feature_disabled"
+            return res
+        gap = float(self.cfg.load().get("notion_min_interval", 300))
+        if time.time() - float(m.get("notion_last_fetch") or 0) < gap:
+            res["skipped"] = "rate_limited"
+            return res
+        if not self.notion.token():
+            res["error"] = {"code": "notion_token_missing", "message": "Save your Notion integration secret on the hub page first."}
+            self._notion_status(pid, checked_at=now_iso(), error=res["error"])
+            return res
+        m["notion_last_fetch"] = time.time()
+        try:
+            changed, snap = self._notion_take(pid, src["page_id"])
+            if snap["title"] != src.get("title"):
+                src["title"] = snap["title"]
+            res["changed"] = changed
+            kw = {"checked_at": now_iso(), "error": None, "warnings": snap["warnings"], "title": snap["title"]}
+            if changed:
+                kw["changed_at"] = now_iso()
+            self._notion_status(pid, **kw)
+        except (NotionError, ProjectError) as e:
+            res["error"] = {"code": e.code, "message": e.message}
+            self._notion_status(pid, checked_at=now_iso(), error=res["error"])
+        return res
+
     def sync_all(self):
         for pid in self.ids():
             try:
@@ -903,7 +1027,7 @@ class Manager:
                 self.sync(pid)
                 self.maybe_send_digest(pid)
             except Exception as e:
-                print("lemmata hub: sync %s failed: %s" % (pid, scrub(str(e), self.gh.token(), self.ol.token())), flush=True)
+                print("lemmata hub: sync %s failed: %s" % (pid, scrub(str(e), self.gh.token(), self.ol.token(), self.notion.token())), flush=True)
 
     # --- tracked branch (S27): research often lives on a branch other than the default one
     def branch_info(self, pid):

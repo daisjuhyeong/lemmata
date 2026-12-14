@@ -9,7 +9,7 @@ from . import sessions as sessionsmod
 from .errors import BadRequest, NotFound
 
 SCHEMA = "lemmata.trail/1"
-KINDS = ("paper", "code", "runs", "claims", "feedback", "decisions")
+KINDS = ("paper", "code", "runs", "claims", "feedback", "decisions", "notes")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -91,7 +91,7 @@ def ics(deadlines, name, now=None):
     return "\r\n".join(out) + "\r\n"
 
 
-def build(events, steps, stages, claims_doc, runs, tasks, mapdoc, checkpoints, plans, deadlines, github, start=None, end=None, today=None, exps=None, repos=None, notes=None):
+def build(events, steps, stages, claims_doc, runs, tasks, mapdoc, checkpoints, plans, deadlines, github, start=None, end=None, today=None, exps=None, repos=None, notes=None, notion=None):
     """-> the Trail document: entries newest first, days, months (for the month grid), deadlines ahead."""
     out = []
 
@@ -173,6 +173,13 @@ def build(events, steps, stages, claims_doc, runs, tasks, mapdoc, checkpoints, p
     for p in (plans or {}).get("plans") or [] if isinstance(plans, dict) else []:
         add(p.get("at"), "decisions", "Planned: %s" % str(p.get("title") or "an experiment")[:100], None, {"view": "experiments"})
 
+    for c in notion or []:      # S54: each change the hub saw in the followed Notion page (its own copy's commits)
+        add(c["time"], "notes", c["subject"] or "Notion page changed", "Notion" if not c.get("first") else "Notion: the first copy",
+            {"view": "survey", "notion": c["short"]}, ref=c["short"])
+        if c.get("tables") or c.get("pages"):
+            out[-1]["detail"] = {"notion": {"tables": [{"title": t["title"], "added": len(t["added"]), "removed": len(t["removed"]), "changed": len(t["changed"]),
+                                                        "rows": [{"title": r["title"], "fields": r["fields"][:4]} for r in t["changed"][:6]]} for t in c.get("tables") or []],
+                                            "pages": [{"title": p_["title"], "lines": p_["lines"][:4], "n": len(p_["lines"])} for p_ in c.get("pages") or []]}}
     sess = sessionsmod.build(out, exps or [], repos or [], notes)
     for e in out:
         e.pop("_run", None)

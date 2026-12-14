@@ -13,6 +13,7 @@ from . import checks as checksmod
 from . import claims as claimsmod
 from . import experiments as expmod
 from . import notation as notationmod
+from . import notion as notionsrc
 from . import numbers as numbersmod
 from . import baselines as baselinesmod
 from . import bench as benchmod
@@ -846,7 +847,66 @@ class Engine:
                 key = name if name not in files else "%s/%s" % (r["id"], name)
                 files[key] = data.decode("utf-8", "replace")
                 repo_of[key] = (r["id"], name)
+        # S54: the tables of a followed Notion page whose first column is Model, Method or Dataset count as a list too
+        for name, text in notionsrc.list_files(self.root / notionsrc.DIR, self._read_small).items():
+            if len(files) >= self.LIST_MD_MAX:
+                break
+            files["notion/" + name] = text
+            repo_of["notion/" + name] = ("notion", name)
         return files, repo_of
+
+    @staticmethod
+    def _read_small(path):
+        try:
+            if path.stat().st_size > surveymod.MAX_FILE_BYTES:
+                return None
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+
+    # ------------------------------------------------------------------ Notion (S54): the hub's read-only copy of one page
+    def _notion_history(self):
+        mirror = self.root / notionsrc.DIR
+        if not (mirror / ".git").exists():
+            return None
+        head = treemod.run_git(mirror, ["rev-parse", "HEAD"], check=False).stdout.decode().strip()
+        c = getattr(self, "_nt_cache", None)
+        if c is not None and c[0] == head:
+            return c[1]
+        h = notionsrc.history(mirror)
+        self._nt_cache = (head, h)
+        return h
+
+    def notion(self):
+        """What changed in the followed Notion page, newest first, and where the paper names each changed row."""
+        st = self.hub.read_json(notionsrc.STATUS, None) or {}
+        h = self._notion_history()
+        if h is None:
+            return {"schema": notionsrc.SCHEMA, "state": "none", "changes": []}
+        places = []
+        s = self._ensure()
+        paper = next((r for r in s["repos"] if r["role"] == "paper"), None)
+        if paper is not None:
+            files = surveymod.Source(paper["abs_path"]).tex_files(None)
+            places = [p for f in sorted(files) for p in surveymod.places_of(f, files[f])]
+        out = []
+        for e in h[:60]:
+            e = notionsrc.trim(e)
+            for t in e["tables"]:
+                for r in t["changed"] + t["added"] + t["removed"]:
+                    names = [r["title"]] + ([r["old_title"]] if r.get("old_title") and r["old_title"] != r["title"] else [])
+                    seen, ms = set(), []
+                    for nm in names:
+                        for m_ in notionsrc.mentions(nm, places, surveymod.phrase_re):
+                            k = (m_["path"], m_["line"])
+                            if k not in seen:
+                                seen.add(k)
+                                ms.append(m_)
+                    r["paper"] = ms[:notionsrc.MAX_MENTIONS]
+            out.append(e)
+        return {"schema": notionsrc.SCHEMA, "state": "ok", "title": st.get("title"), "page_id": st.get("page_id"), "checked_at": st.get("checked_at"),
+                "changed_at": st.get("changed_at"), "error": st.get("error"), "warnings": st.get("warnings") or [],
+                "paper_repo": paper["id"] if paper else None, "changes": out, "total": len(h)}
 
     def _survey_core(self):
         """The comparison itself, cached per scan and baseline (marks are applied on top, every time)."""
@@ -1896,7 +1956,8 @@ class Engine:
             rec["_match"] = [sessionsmod.matcher(p_) for p_ in pats.get(rec["id"]) or ([rec["result"]["path"]] if (rec.get("result") or {}).get("path") else [])]
         return trailmod.build(s["events"], self.timeline()["steps"], self.hub.read_json("stages.json", None) or {}, C, runsmod.load(self.hub),
                               processmod.load_tasks(self.hub), d, self.checkpoints(), self.plans(), trailmod.load_deadlines(self.hub)["deadlines"],
-                              self._github(), start, end, today or now_iso()[:10], list(exps.values()), s["repos"], sessionsmod.load_notes(self.hub))
+                              self._github(), start, end, today or now_iso()[:10], list(exps.values()), s["repos"], sessionsmod.load_notes(self.hub),
+                              notion=self._notion_history())
 
     @staticmethod
     def _exp_patterns(d):

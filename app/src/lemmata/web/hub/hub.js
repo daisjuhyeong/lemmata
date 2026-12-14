@@ -303,12 +303,55 @@
           h('span', null, h('span', { class: 'mono' }, p.code_repo + (p.branch ? ' (' + p.branch + ')' : ''))),
           h('span', { class: none ? 'warn' : '' }, paperWords(p)),
           h('span', null, 'Synced ' + ago(p.last_sync))),
+        notionLine(p),
         h('div', { class: 'pc-foot' },
           h('label', { class: 'meta opt', title: 'Sends the titles and DOIs of your references to OpenAlex and Crossref' },
             h('input', { type: 'checkbox', checked: !!p.online_refs, 'aria-label': 'Check references online',
               onchange: async ev => { const box = ev.target; box.disabled = true; try { await api('PATCH', '/api/hub/projects/' + encodeURIComponent(p.id), { online_refs: box.checked }); } catch (e) { box.checked = !box.checked; alert(e.message); } box.disabled = false; } }),
             ' Look up my references online (OpenAlex, Crossref)'),
           h('a', { class: 'btn', href, 'aria-label': 'Open ' + p.name, onclick: () => track('project_opened', { project: p.id }) }, 'Open'))));
+  }
+  /* S54: a Notion page followed read-only beside the paper (the hub owner's own projects; the integration secret is the owner's).
+     Founder (thread 2026-12-14): "is it possible to align it with Notion to capture changes in the notion for little details?" */
+  function notionLine(p) {
+    const st = S.status || {};
+    if (!st.is_admin || !p.owner || !st.owner || p.owner.toLowerCase() !== st.owner.toLowerCase()) return null;
+    const box = h('div', { class: 'meta src nt-line' });
+    const url = '/api/hub/projects/' + encodeURIComponent(p.id) + '/notion';
+    const paint = (n, form, err) => {
+      clear(box);
+      if (form) {
+        const link = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'https://www.notion.so/…', 'aria-label': 'Link of the Notion page', value: n ? 'https://www.notion.so/' + n.page_id.replace(/-/g, '') : '' });
+        const tok = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'ntn_…', 'aria-label': 'Notion integration secret' });
+        const needTok = !S.status.notion_configured;
+        const go = h('button', { class: 'btn sm primary' }, 'Follow');
+        go.addEventListener('click', async () => {
+          if (!link.value.trim()) return paint(n, true, 'Paste the link of the Notion page: in Notion choose Share → Copy link.');
+          if (needTok && !tok.value.trim()) return paint(n, true, 'Paste the secret of your Notion integration first.');
+          go.disabled = true; go.textContent = 'Reading the page…';
+          try {
+            if (!S.status.notion_enabled) { await api('PUT', '/api/hub/notion/enabled', { enabled: true }); S.status.notion_enabled = true; }
+            if (needTok) { await api('PUT', '/api/hub/notion/token', { token: tok.value.trim() }); S.status.notion_configured = true; }
+            const r = await api('POST', url, { page: link.value.trim() });
+            p.notion = r.notion; paint(r.notion, false);
+          } catch (e) { paint(n, true, e.message); }
+        });
+        box.append(h('div', { class: 'nt-form' },
+          h('p', { class: 'muted small' }, 'Lemmata reads this page, its sub-pages and its tables every few minutes and keeps a copy on this computer, so each small change shows on the Trail and, for a survey, under Changes to apply. It only reads; it never writes to Notion.'),
+          h('label', { class: 'field' }, h('span', null, 'Notion page'), link),
+          needTok ? [h('label', { class: 'field' }, h('span', null, 'Integration secret'), tok),
+            h('p', { class: 'muted small' }, 'Make one at notion.so/my-integrations (Internal, read content only). Then in Notion open the page, choose ••• → Connections and add it. The secret is kept on this hub only and never shown again.')] : null,
+          errBox(err),
+          h('div', { class: 'btnrow' }, go, h('button', { class: 'linkbtn small', onclick: () => paint(n, false) }, 'Cancel'))));
+        return;
+      }
+      if (!n) { box.append(h('button', { class: 'linkbtn small', onclick: () => paint(null, true) }, '+ Follow a Notion page')); return; }
+      box.append(h('span', { class: n.error ? 'warn' : '' }, 'Notion: ' + (n.title || 'a page') + (n.error ? ' · ' + n.error.message : ' · looked ' + ago(n.checked_at) + (n.changed_at ? ', changed ' + ago(n.changed_at) : ''))),
+        h('button', { class: 'linkbtn small', onclick: () => paint(n, true) }, 'Change'),
+        h('button', { class: 'linkbtn small', onclick: async () => { try { const r = await api('DELETE', url); p.notion = r.notion; paint(null, false); } catch (e) { paint(n, false); alert(e.message); } } }, 'Stop following'));
+    };
+    paint(p.notion || null, false);
+    return box;
   }
   /* The plants come from the garden (GET /api/hub/garden), which can take a few seconds; the cards show first. */
   async function plantThumbs(list) {

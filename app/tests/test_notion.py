@@ -1,0 +1,272 @@
+"""S54: a Notion page followed read-only. Units: page links, property values, row and text differences, the copy's history.
+Hub (fake GitHub and fake Notion on loopback): the secret is stored 0600 and never echoed, following a page reads it at once,
+a sync commits only when Notion changed, the change reaches the Trail, /api/notion (with the places the paper names a row)
+and the survey's list check, errors are reported without breaking the sync, and nothing is ever written to Notion."""
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from fake_notion import TOKEN, FakeNotion, block  # noqa: E402
+from lemmata.engine import notion as N  # noqa: E402
+from lemmata.hub.notion import NotionError, parse_page, prop_text  # noqa: E402
+from test_overleaf import Base  # noqa: E402
+from test_hub import make_zip  # noqa: E402
+
+PAGE = "a02df2d4-4d1a-4a34-b7a7-22897a5296cc"
+SUB = "11111111-2222-3333-4444-555555555555"
+DB = "66666666-7777-8888-9999-000000000000"
+DS = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+DB2 = "12345678-1234-1234-1234-123456789abc"
+DS2 = "87654321-4321-4321-4321-cba987654321"
+R1, R2, R3 = ("%08d-0000-0000-0000-000000000000" % i for i in (1, 2, 3))
+SCHEMA = {"Model": "title", "Category": "select", "Venue": "rich_text", "Year": "number", "Edited": "last_edited_time"}
+TEX = r"""\documentclass{article}
+\begin{document}
+\section{Methods}
+ARCUS is a generative approach that adapts a pool of models.
+METER detects drift by comparing distributions.
+\end{document}
+"""
+
+
+def rows(cat_arcus="Generative", meter_venue="VLDB", extra=False):
+    out = [(R1, {"Model": "ARCUS", "Category": cat_arcus, "Venue": "KDD", "Year": 2022}),
+           (R2, {"Model": "METER", "Category": "Approximative", "Venue": meter_venue, "Year": 2024})]
+    if extra:
+        out.append((R3, {"Model": "NEWM", "Category": "Generative", "Venue": "ICML", "Year": 2025}))
+    return out
+
+
+def blocks(note="Compress to 30 pages."):
+    return [block("b1", "heading_2", "Taxonomy"),
+            block("b2", "paragraph", "2x2 taxonomy: pattern learning model x concept drift detection."),
+            block("b3", "to_do", note, checked=False),
+            block("b4", "toggle", "Details", children=[block("b5", "bulleted_list_item", "signal q_tau is the interface")]),
+            block(SUB, "child_page", None, title="Reading notes"),
+            block(DB, "child_database", None, title="Models"),
+            block(DB2, "child_database", None, title="Tasks")]
+
+
+class Units(unittest.TestCase):
+    def test_parse_page(self):
+        for v in ("https://app.notion.com/p/Online-Deep-Anomaly-Detection-a02df2d44d1a4a34b7a722897a5296cc?source=copy_link",
+                  "https://www.notion.so/team/Online-Deep-Anomaly-Detection-a02df2d44d1a4a34b7a722897a5296cc", "notion.so/a02df2d44d1a4a34b7a722897a5296cc",
+                  "a02df2d44d1a4a34b7a722897a5296cc", PAGE, PAGE.upper(), "https://x.notion.site/Page-a02df2d44d1a4a34b7a722897a5296cc",
+                  "https://www.notion.so/db-ffffffffffffffffffffffffffffffff?p=a02df2d44d1a4a34b7a722897a5296cc"):
+            self.assertEqual(parse_page(v), PAGE, v)
+        for v in (None, "", "abc", "https://evil.example/a02df2d44d1a4a34b7a722897a5296cc", "http://www.notion.so/a02df2d44d1a4a34b7a722897a5296cc",
+                  "https://u:p@www.notion.so/a02df2d44d1a4a34b7a722897a5296cc", "https://www.notion.so.evil.example/a02df2d44d1a4a34b7a722897a5296cc",
+                  "https://www.notion.so/no-id-here", "a02df2d44d1a4a34b7a722897a5296c"):
+            with self.assertRaises(NotionError, msg=repr(v)):
+                parse_page(v)
+
+    def test_prop_text(self):
+        self.assertEqual(prop_text({"type": "number", "number": 3.0}), "3")
+        self.assertEqual(prop_text({"type": "multi_select", "multi_select": [{"name": "AE"}, {"name": "VAE"}]}), "AE, VAE")
+        self.assertEqual(prop_text({"type": "checkbox", "checkbox": True}), "yes")
+        self.assertEqual(prop_text({"type": "date", "date": {"start": "2026-12-01", "end": "2026-12-03"}}), "2026-12-01 → 2026-12-03")
+        self.assertEqual(prop_text({"type": "formula", "formula": {"type": "string", "string": "online"}}), "online")
+        self.assertEqual(prop_text({"type": "status", "status": {"name": "Reading"}}), "Reading")
+        self.assertEqual(prop_text({"type": "relation", "relation": [{"id": "x"}, {"id": "y"}]}), "2 linked")
+        self.assertEqual(prop_text({"type": "rich_text", "rich_text": [{"plain_text": "a\n  b"}]}), "a b")
+
+    def test_rows_and_text_diff(self):
+        a = {"title": "Models", "columns": ["Category"], "rows": {"1": {"title": "ARCUS", "cells": {"Category": "Generative"}}, "2": {"title": "OLD", "cells": {}}}}
+        b = {"title": "Models", "columns": ["Category", "Year"], "rows": {"1": {"title": "ARCUS", "cells": {"Category": "Approximative", "Year": "2022"}}, "3": {"title": "NEW", "cells": {}}}}
+        d = N.rows_diff(a, b)
+        self.assertEqual([r["title"] for r in d["added"]], ["NEW"])
+        self.assertEqual([r["title"] for r in d["removed"]], ["OLD"])
+        self.assertEqual(d["changed"][0]["fields"], [{"col": "Category", "old": "Generative", "new": "Approximative"}])      # Year: a new column, said once
+        self.assertEqual(d["columns_added"], ["Year"])
+        self.assertEqual(N.summary_line([d], []), "Models: 1 added, 1 removed, 1 edited (Category), new column Year")
+        self.assertEqual(N.text_diff("# P\n\nline one\nline two\n", "# P\nline one\nline 2\nline three\n"),
+                         [{"old": "line two", "new": "line 2"}, {"old": None, "new": "line three"}])
+
+    def test_list_files_only_model_tables(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d) / "tables"
+            t.mkdir()
+            (t / "models-1.md").write_text("# Models\n\n| Model | Category |\n|---|---|\n| ARCUS | Generative |\n")
+            (t / "tasks-2.md").write_text("# Tasks\n\n| Name | Status |\n|---|---|\n| Write | Done |\n")
+            self.assertEqual(list(N.list_files(Path(d), lambda p: p.read_text())), ["tables/models-1.md"])
+
+
+class HubNotion(Base):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.nt = FakeNotion()
+        cls.hub.cfg.update(notion_api=cls.nt.url, notion_min_interval=0)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.nt.close()
+        super().tearDownClass()
+
+    def setUp(self):
+        self.drop_all()
+        nt = self.nt
+        nt.fail = None
+        nt.pages.clear(), nt.children.clear(), nt.databases.clear(), nt.sources.clear(), nt.shared.clear()
+        nt.add_page(PAGE, "Online Deep Anomaly Detection", blocks())
+        nt.add_page(SUB, "Reading notes", [block("s1", "paragraph", "ARCUS read on Monday.")], share=False)      # shared through its parent
+        nt.add_table(DB, "Models", DS, SCHEMA, rows())
+        nt.add_table(DB2, "Tasks", DS2, {"Name": "title", "Status": "select"}, [("%08d-1111-1111-1111-111111111111" % 1, {"Name": "Write", "Status": "Doing"})])
+        del nt.requests[:]
+        self.api("DELETE", "/api/hub/notion/token")
+        self.api("PUT", "/api/hub/notion/enabled", {"enabled": True})
+
+    def project(self):
+        pid = self.new_project()["id"]
+        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as f:
+            f.write(make_zip({"main.tex": TEX}))
+        try:
+            self.hub.mgr.upload(pid, Path(f.name))
+        finally:
+            os.unlink(f.name)
+        return pid
+
+    def follow(self, pid, page=PAGE):
+        return self.api("POST", "/api/hub/projects/%s/notion" % pid, {"page": page})
+
+    def mirror_log(self, pid):
+        return subprocess.run(["git", "log", "--format=%s"], cwd=str(self.data / "projects" / pid / "notion"), capture_output=True, text=True).stdout.splitlines()
+
+    def test_token_store(self):
+        path = self.data / "hub" / "notion.json"
+        self.assertFalse(self.api("GET", "/api/hub/status")[1]["notion_configured"])
+        old = os.umask(0)
+        try:
+            self.assertEqual(self.api("PUT", "/api/hub/notion/token", {"token": TOKEN}), (200, {"configured": True}))
+        finally:
+            os.umask(old)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        st = self.api("GET", "/api/hub/status")[1]
+        self.assertTrue(st["notion_configured"])
+        self.assertNotIn(TOKEN, json.dumps(st))
+        for bad in (None, "", "a b", "x" * 400, 5):
+            self.assertEqual(self.api("PUT", "/api/hub/notion/token", {"token": bad})[0], 400, bad)
+        self.assertEqual(self.raw("PUT", "/api/hub/notion/token", b'{"token":"abc"}', {"Content-Type": "application/json"})[0], 401)
+        self.assertEqual(self.api("DELETE", "/api/hub/notion/token"), (200, {"configured": False}))
+        self.assertFalse(path.exists())
+
+    def test_follow_sync_and_what_changed(self):
+        pid = self.project()
+        s, r = self.follow(pid)
+        self.assertEqual((s, r["error"]["code"]), (409, "notion_token_missing"))
+        self.api("PUT", "/api/hub/notion/token", {"token": TOKEN})
+        s, r = self.follow(pid, "https://example.com/x")
+        self.assertEqual(s, 400)
+        s, r = self.follow(pid, "https://app.notion.com/p/Online-Deep-Anomaly-Detection-a02df2d44d1a4a34b7a722897a5296cc?source=copy_link")
+        self.assertEqual(s, 200, r)
+        self.assertEqual(r["notion"]["title"], "Online Deep Anomaly Detection")
+        mirror = self.data / "projects" / pid / "notion"
+        page = (mirror / "page.md").read_text()
+        self.assertIn("## Taxonomy", page)
+        self.assertIn("- [ ] Compress to 30 pages.", page)
+        self.assertIn("  - signal q_tau is the interface", page)      # nested under the toggle
+        self.assertIn("[table] Models", page)
+        sub = list((mirror / "pages").iterdir())
+        self.assertEqual(len(sub), 1)
+        self.assertIn("ARCUS read on Monday.", sub[0].read_text())
+        tables = sorted(p.name for p in (mirror / "tables").iterdir())
+        self.assertEqual(len(tables), 2)
+        models = (mirror / "tables" / next(t for t in tables if t.startswith("models"))).read_text()
+        self.assertIn("| Model | Category | Venue | Year |", models)          # last_edited_time is left out
+        self.assertIn("| ARCUS | Generative | KDD | 2022 |", models)
+        self.assertEqual(self.mirror_log(pid), ["Started following Online Deep Anomaly Detection in Notion"])
+
+        # a sync with nothing changed in Notion makes no commit
+        self.hub.mgr.sync(pid)
+        self.assertEqual(len(self.mirror_log(pid)), 1)
+
+        # small edits: a category, a venue, a new row, a ticked to-do
+        self.nt.set_rows(DS, rows(cat_arcus="Approximative", meter_venue="VLDB 2024", extra=True))
+        self.nt.set_blocks(PAGE, blocks("Compress to 30 pages (done)."))
+        self.nt.set_blocks(SUB, [block("s1", "paragraph", "ARCUS read on Monday.")])
+        r = self.hub.mgr.sync(pid)
+        self.assertTrue(r["notion"]["changed"])
+        msg = self.mirror_log(pid)[0]
+        self.assertIn("Models: 1 added, 2 edited (Category, Venue)", msg)
+        self.assertIn("Online Deep Anomaly Detection: 1 line", msg)
+
+        eng = self.hub.mgr.app(pid).engine
+        d = eng.notion()
+        self.assertEqual(d["state"], "ok")
+        newest = d["changes"][0]
+        t = next(x for x in newest["tables"] if x["title"] == "Models")
+        arcus = next(x for x in t["changed"] if x["title"] == "ARCUS")
+        self.assertEqual(arcus["fields"], [{"col": "Category", "old": "Generative", "new": "Approximative"}])
+        self.assertEqual([(m["path"], m["line"]) for m in arcus["paper"]], [("main.tex", 4)])      # where the paper names ARCUS
+        self.assertEqual([x["title"] for x in t["added"]], ["NEWM"])
+        self.assertEqual(newest["pages"][0]["lines"], [{"old": "- [ ] Compress to 30 pages.", "new": "- [ ] Compress to 30 pages (done)."}])
+
+        tr = eng.trail()
+        notes = [e for e in tr["entries"] if e["kind"] == "notes"]
+        self.assertEqual(len(notes), 2)
+        self.assertIn("Models: 1 added", notes[0]["title"])
+        self.assertEqual(notes[0]["detail"]["notion"]["tables"][0]["title"], "Models")
+
+        # the survey's list check reads the Models table (first column "Model"), not the Tasks table (first column "Name")
+        files, repo_of = eng._survey_lists(eng._ensure())
+        self.assertEqual([k for k in files if k.startswith("notion/")], ["notion/tables/" + next(t for t in tables if t.startswith("models"))])
+
+        # status on the project card; nothing was ever written to Notion
+        st = self.api("GET", "/api/hub/projects/" + pid)[1]["notion"]
+        self.assertEqual((st["title"], st["error"]), ("Online Deep Anomaly Detection", None))
+        self.assertTrue(all(m in ("GET", "POST") for m, _ in self.nt.requests))
+        self.assertTrue(all(p.endswith("/query") for m, p in self.nt.requests if m == "POST"))
+
+        # stop following: the copy is kept on this computer, out of the way
+        s, r = self.api("DELETE", "/api/hub/projects/%s/notion" % pid)
+        self.assertEqual((s, r["notion"]), (200, None))
+        self.assertFalse(mirror.exists())
+        self.assertEqual(len([p for p in mirror.parent.iterdir() if p.name.startswith("notion.off-")]), 1)
+        self.assertEqual(eng.notion()["state"], "none")
+
+    def test_errors_are_reported_not_raised(self):
+        pid = self.project()
+        self.api("PUT", "/api/hub/notion/token", {"token": TOKEN})
+        self.nt.shared.discard(PAGE)
+        s, r = self.follow(pid)
+        self.assertEqual((s, r["error"]["code"]), (404, "notion_not_shared"))
+        self.assertIn("Connections", r["error"]["message"])
+        self.assertFalse((self.data / "projects" / pid / "notion").exists())
+        self.nt.shared.add(PAGE)
+        self.assertEqual(self.follow(pid)[0], 200)
+        self.api("PUT", "/api/hub/notion/token", {"token": "ntn_wrong"})
+        r = self.hub.mgr.sync(pid)       # the code and paper sync still succeed
+        self.assertEqual(r["notion"]["error"]["code"], "notion_auth_failed")
+        st = self.api("GET", "/api/hub/projects/" + pid)[1]["notion"]
+        self.assertEqual(st["error"]["code"], "notion_auth_failed")
+        self.assertNotIn("ntn_wrong", json.dumps(st))
+        self.api("PUT", "/api/hub/notion/token", {"token": TOKEN})
+        self.hub.mgr.sync(pid)
+        self.assertIsNone(self.api("GET", "/api/hub/projects/" + pid)[1]["notion"]["error"])
+
+    def test_switched_off_and_throttled(self):
+        pid = self.project()
+        self.api("PUT", "/api/hub/notion/token", {"token": TOKEN})
+        self.assertEqual(self.follow(pid)[0], 200)
+        self.hub.cfg.update(notion_min_interval=3600)
+        n = len(self.nt.requests)
+        self.assertEqual(self.hub.mgr.sync(pid)["notion"].get("skipped"), "rate_limited")
+        self.assertEqual(len(self.nt.requests), n)
+        self.hub.cfg.update(notion_min_interval=0)
+        self.api("PUT", "/api/hub/notion/enabled", {"enabled": False})
+        self.assertEqual(self.hub.mgr.sync(pid)["notion"].get("skipped"), "feature_disabled")
+        self.assertEqual(len(self.nt.requests), n)
+        self.assertEqual(self.follow(pid)[1]["error"]["code"], "feature_disabled")
+
+
+if __name__ == "__main__":
+    unittest.main()

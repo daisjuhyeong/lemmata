@@ -21,6 +21,7 @@ from .auth import Auth, cookie_header, parse_cookie, COOKIE
 from .config import Config, DataDir
 from .github import GitHub, GitHubError, scrub
 from .overleaf import OverleafError
+from .notion import NotionError
 from .guard import Guard, peer_ok
 from .projects import MAX_ZIP, HubContext, Manager, ProjectError, mask
 from .sync import SyncLoop
@@ -314,14 +315,14 @@ class HubHandler(Handler):
             self._error(e.status, e.code, e.message)
         except ProjectError as e:
             self._error(e.status, e.code, e.message)
-        except (GitHubError, OverleafError) as e:
+        except (GitHubError, OverleafError, NotionError) as e:
             self._error(e.status, e.code, e.message)
         except Exception as e:
             m = _map_exc(e)
             if m:
                 self._error(m.status, m.code, m.message)
             else:
-                self._error(500, "internal", mask(scrub("%s: %s" % (type(e).__name__, e), self.hub.gh.token(), self.hub.mgr.ol.token()))[:300])
+                self._error(500, "internal", mask(scrub("%s: %s" % (type(e).__name__, e), self.hub.gh.token(), self.hub.mgr.ol.token(), self.hub.mgr.notion.token()))[:300])
 
     # --- static
     # --- Claude for research (S41, ADR-015): the owner's own Claude Code for the owner's projects; anyone else only their own key
@@ -418,6 +419,8 @@ class HubHandler(Handler):
                 st["overleaf_configured"] = hub.mgr.ol.configured()
             if self._is_admin(dev):      # S37: the owner can switch Overleaf on from the new-project page
                 st["overleaf_enabled"] = hub.mgr.overleaf_on()
+                st["notion_enabled"] = hub.mgr.notion_on()      # S54: and Notion, from a project card
+                st["notion_configured"] = hub.mgr.notion.configured()
             return self._json(st)
         if (method, r) == ("GET", "/extension.vsix"):
             if not dev:
@@ -618,6 +621,27 @@ class HubHandler(Handler):
                 hub.mgr.ol.remove()
                 return self._json({"configured": False})
             raise ApiError(405, "method_not_allowed", "method not allowed")
+        # --- Notion (S54): the owner's integration secret, never echoed back. Only the hub's owner; everyone else gets 404.
+        if r.startswith("/notion") and not self._is_admin(dev):
+            raise ApiError(404, "not_found", "unknown route")
+        if r == "/notion/enabled":
+            if method == "PUT":
+                body = self._body()
+                if not isinstance(body.get("enabled"), bool):
+                    raise ApiError(400, "bad_request", "enabled must be true or false")
+                hub.cfg.update(notion_enabled=body["enabled"])
+            elif method != "GET":
+                raise ApiError(405, "method_not_allowed", "method not allowed")
+            return self._json({"enabled": hub.mgr.notion_on(), "configured": hub.mgr.notion.configured()})
+        if r == "/notion/token":
+            if method == "PUT":
+                body = self._body()
+                hub.mgr.notion.save(body.get("token"))
+                return self._json({"configured": True})
+            if method == "DELETE":
+                hub.mgr.notion.remove()
+                return self._json({"configured": False})
+            raise ApiError(405, "method_not_allowed", "method not allowed")
         # --- projects
         if r == "/projects":
             if method == "GET":
@@ -632,7 +656,7 @@ class HubHandler(Handler):
                                      body.get("paper_repo"), body.get("paper_branch"), body.get("paper_subdir"), user=user)
                 hub.log_event(user, "project_created", v=(hub.gh.user_public(user) or {}).get("variant"), p=out["id"])
                 return self._json(out, 201)
-        m = re.match(r"^/projects/([a-z0-9-]{1,64})(/paper|/sync|/paper-source|/digest|/digest/send|/branch)?$", r)
+        m = re.match(r"^/projects/([a-z0-9-]{1,64})(/paper|/sync|/paper-source|/digest|/digest/send|/branch|/notion)?$", r)
         if m:
             pid, sub = m.group(1), m.group(2)
             self._own(pid, dev)  # 404 before any body is read
@@ -661,6 +685,17 @@ class HubHandler(Handler):
                 if body.get("kind") == "overleaf" and not hub.mgr.overleaf_on():
                     return self._json({"error": "feature_disabled"}, 404)
                 return self._json(hub.mgr.set_paper_source(pid, body.get("kind"), body.get("project"), body.get("repo"), body.get("branch"), body.get("subdir")))
+            if sub == "/notion":      # S54: follow a Notion page (the owner's own projects only: the secret is the owner's)
+                if not self._is_admin(dev) or not hub.mgr.owns(pid, hub.cfg.load().get("owner")):
+                    raise ApiError(404, "not_found", "unknown route")
+                if method == "GET":
+                    return self._json({"notion": hub.mgr.notion_state(pid)})
+                if method == "POST":
+                    body = self._body()
+                    return self._json(hub.mgr.set_notion(pid, body.get("page")))
+                if method == "DELETE":
+                    return self._json(hub.mgr.set_notion(pid, None))
+                raise ApiError(405, "method_not_allowed", "method not allowed")
             if sub == "/paper" and method == "POST":
                 return self._json(self._paper(pid))
             if sub is None and method == "GET":

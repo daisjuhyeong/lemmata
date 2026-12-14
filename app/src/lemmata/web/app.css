@@ -872,7 +872,7 @@ table.tbl tbody tr:hover { background:var(--surface-hover); }
 .tm-c.off { border:0; background:none; } .tm-c[disabled] { cursor:default; } .tm-c.has { color:var(--text); cursor:pointer; background:var(--surface); } .tm-c.has:hover { border-color:var(--text); }
 .tm-c.today { border-color:var(--text); box-shadow:inset 0 0 0 1px var(--text); } .tm-c.due { border-color:var(--error); }
 .tm-d { font-size:var(--fs-12); } .tm-n { position:absolute; top:5px; right:6px; font-size:var(--fs-12); color:var(--muted); } .tm-dots { display:flex; gap:3px; flex-wrap:wrap; }
-.tm-dot { width:7px; height:7px; border-radius:50%; background:var(--border-strong); } .tm-dot.k-paper { background:var(--accent-dark); } .tm-dot.k-code { background:var(--accent-light); } .tm-dot.k-claims { background:var(--success); } .tm-dot.k-runs { background:var(--warning); } .tm-dot.k-feedback,.tm-dot.k-decisions { background:var(--text); }
+.tm-dot { width:7px; height:7px; border-radius:50%; background:var(--border-strong); } .tm-dot.k-paper { background:var(--accent-dark); } .tm-dot.k-code { background:var(--accent-light); } .tm-dot.k-claims { background:var(--success); } .tm-dot.k-runs { background:var(--warning); } .tm-dot.k-feedback,.tm-dot.k-decisions { background:var(--text); } .tm-dot.k-notes { background:var(--muted); }
 .tm-due { font-size:var(--fs-tag); color:var(--error); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
 @container app (max-width: 700px) { .tm-c { min-height:44px; padding:3px 4px; } .tm-due,.tm-n { display:none; } }
 
@@ -1150,6 +1150,7 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 .sv-sp ins { color:var(--success); text-decoration:none; font-weight:600; }
 .sv-ba { display:grid; gap:4px; margin:8px 8px 4px; padding:8px 10px; border-left:2px solid var(--border); font-size:15px; line-height:24px; }
 .sv-row .hm-line { display:grid; gap:2px; }
+.nt-ch .sv-sp { overflow-wrap:anywhere; }
 .sv-q { overflow-wrap:anywhere; }
 .sv-m { background:transparent; color:inherit; box-shadow:inset 0 -2px 0 var(--warning); padding:0 1px; }
 .sv-more { padding:4px 8px; }
