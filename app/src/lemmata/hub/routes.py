@@ -588,6 +588,22 @@ class HubHandler(Handler):
                 a.engine.garden_mark(body.get("item"), body.get("state"), body.get("note"))
             gardenhub.forget(pid)
             return self._json(gardenhub.build(hub.mgr, user, c.get("owner"), hub.data, reuse=gardenhub.MEMO_ACT))
+        if (method, r) == ("POST", "/garden/venue"):      # the venue a research aims at; its due dates join the calendars
+            body = self._body()
+            pid = body.get("research")
+            if pid not in set(hub.mgr.ids(user)):
+                raise ApiError(404, "not_found", "unknown research")
+            yr = body.get("year")
+            if body.get("clear") is not True and (not isinstance(yr, int) or isinstance(yr, bool)):
+                raise ApiError(400, "bad_request", "year must be a number")
+            a = hub.mgr.app(pid)
+            with a.lock:
+                if body.get("clear") is True:
+                    a.engine.target_venue(clear=True)
+                else:
+                    a.engine.target_venue(body.get("name"), yr)
+            gardenhub.forget(pid)
+            return self._json(gardenhub.build(hub.mgr, user, c.get("owner"), hub.data, reuse=gardenhub.MEMO_ACT))
         if (method, r) == ("GET", "/admin/ab"):
             if not self._is_admin(dev):
                 raise ApiError(404, "not_found", "unknown route")

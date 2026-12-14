@@ -255,7 +255,7 @@ function closeDrawer() { const d = $('g-drawer'); if (d) d.hidden = true; S.draw
 function tabOverview(d, r) {
   if (r.alert) d.append(h('div', { class: 'd-due' + (r.alert.urgent ? ' urgent' : '') }, h('b', null, '★ Coming up'),
     h('ul', null, r.alert.items.slice(0, 4).map(x => h('li', null, x.title + ' · ', h('span', { class: x.overdue ? 'od' : '' }, whenWord(x)))))));
-  d.append(submissionBlock(r));
+  d.append(submissionBlock(r), venueBlock(r));
   const axes = h('div', { class: 'd-axes' });
   for (const a of ['writing', 'experiments', 'design']) {
     const ax = r.axes[a];
@@ -337,7 +337,7 @@ function submissionBlock(r) {
     btn.remove();
     const st = h('select', null, SUBMIT.map(([k, w]) => h('option', { value: k }, w)));
     st.value = s.state === 'drafting' ? 'submitted' : s.state;
-    const venue = h('input', { type: 'text', value: s.venue || '', placeholder: 'NeurIPS 2026', maxlength: 80 });
+    const venue = h('input', { type: 'text', value: s.venue || (r.venue ? r.venue.key || r.venue.name + ' ' + r.venue.year : ''), placeholder: 'NeurIPS 2026', maxlength: 80 });
     const date = h('input', { type: 'date', value: s.date || iso(new Date()) });
     const due = h('input', { type: 'date', value: s.due || '' });
     const lab = h('input', { type: 'text', value: s.due_label || '', placeholder: 'Rebuttal due', maxlength: 60 });
@@ -351,6 +351,49 @@ function submissionBlock(r) {
       } catch (e) { toast(e.message); }
     });
     box.append(f);
+  };
+  return box;
+}
+
+/* The venue this research aims at and its due dates (founder's ask, 2026-12-14). Lemmata looks the venue up in the open,
+   community-kept ccf-deadlines data (engine/venues.py: a plain lookup, no model); the dates join the garden's calendar and
+   the project's own calendar. Contract: POST /api/hub/garden/venue {research, name, year} or {research, clear: true}. */
+const VKIND = { abstract: 'Abstract', paper: 'Full paper', decision: 'Notification', journal: 'Journal', milestone: 'Milestone' };
+function venueDates(r) {
+  const v = r.venue;
+  return v && v.key ? (r.deadlines || []).filter(x => x.venue === v.key).sort((a, b) => a.date < b.date ? -1 : 1) : [];
+}
+function venueBlock(r) {
+  const v = r.venue, today = S.data.today, rows = venueDates(r);
+  const fmt = x => parse(x).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: x.slice(0, 4) !== today.slice(0, 4) ? 'numeric' : undefined });
+  const box = h('div', { class: 'd-venue' });
+  const head = h('div', { class: 'd-venue-h' }, h('div', null, h('b', null, v ? 'Target venue: ' + (v.key || (v.name + ' ' + v.year)) : 'No target venue yet'),
+    v && v.full_name ? h('div', { class: 'g-note' }, v.full_name + (v.place ? ' · ' + v.place : '') + (v.when ? ' · ' + v.when : '')) : null,
+    !v ? h('div', { class: 'g-note' }, 'Name the venue you aim for and its due dates appear here and on your calendars.') : null));
+  const btn = h('button', { class: 'g-btn ghost sm', type: 'button' }, v ? 'Change' : 'Set target venue');
+  head.append(btn); box.append(head);
+  if (rows.length) box.append(h('ul', { class: 'd-vdates' }, rows.map(x => {
+    const n = daysBetween(today, x.date);
+    return h('li', { class: n < 0 ? 'past' : n <= 7 ? 'soon' : '' }, h('span', { class: 'k' }, VKIND[x.kind] || x.kind), h('span', { class: 'dt' }, fmt(x.date), x.time ? h('span', { class: 'g-note' }, ' ' + x.time + ' ' + (x.tz || '')) : null),
+      h('span', { class: 'dd' }, n < 0 ? 'passed' : n === 0 ? 'today' : 'D-' + n));
+  })));
+  else if (v && v.note) box.append(h('p', { class: 'g-note' }, v.note));
+  if (v && (v.link || v.source)) box.append(h('div', { class: 'g-note d-vsrc' }, v.link ? h('a', { href: v.link, target: '_blank', rel: 'noopener' }, 'Venue page') : null, v.link && v.source ? ' · ' : null,
+    v.source ? h('a', { href: v.source, target: '_blank', rel: 'noopener', title: 'Community-kept data: check the venue page before you rely on a date' }, 'dates from ccf-deadlines') : null));
+  btn.onclick = () => {
+    btn.remove();
+    const name = h('input', { type: 'text', value: v ? v.name : '', placeholder: 'ICML, KDD, NeurIPS…', maxlength: 60, required: true });
+    const year = h('input', { type: 'number', min: 2020, max: 2100, value: String(v ? v.year : +today.slice(0, 4) + 1) });
+    const f = h('form', { class: 'd-form', style: 'margin-top:10px' }, h('label', null, 'Venue (short name)', name), h('label', null, 'Year', year),
+      h('div', { class: 'd-open' }, h('button', { class: 'g-btn primary sm', type: 'submit' }, 'Find dates and save'),
+        v ? h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => send({ research: r.id, clear: true }, 'Target venue cleared') }, 'Clear target') : null));
+    const send = async (body, ok) => {
+      f.querySelectorAll('button').forEach(b => { b.disabled = true; });
+      try { S.data = await api('POST', '/api/hub/garden/venue', body, 30000); render(); const n = R(r.id); toast(ok || (n && n.venue && n.venue.key && venueDates(n).length ? 'Saved with ' + venueDates(n).length + ' dates' : 'Saved. No dates found, add them on the Trail')); }
+      catch (e) { toast(e.message); f.querySelectorAll('button').forEach(b => { b.disabled = false; }); }
+    };
+    f.addEventListener('submit', ev => { ev.preventDefault(); if (name.value.trim()) send({ research: r.id, name: name.value.trim(), year: +year.value }); });
+    box.append(f); name.focus();
   };
   return box;
 }
