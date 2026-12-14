@@ -62,7 +62,7 @@ function potGeometry() {
 const POT = potGeometry();
 
 /* ------------------------------------------------------------------ one plant */
-function growPlant(r, opts) {
+export function growPlant(r, opts) {
   const R = rng(hash(r.id));
   const grp = new THREE.Group();
   grp.userData = { type: 'plant', rid: r.id };
@@ -315,14 +315,22 @@ export function createGarden(canvas, labels, hooks) {
 
   const world = new THREE.Group(); scene.add(world);
   const groundGrp = new THREE.Group(); world.add(groundGrp);
-  let plants = [], rootNodes = [], picks = [], labelEls = [], data = null, focus = null, hover = null;
+  let plants = [], rootNodes = [], picks = [], labelEls = [], data = null, focus = null, hover = null, stars = [];
+  let hl = { rids: new Set(), roots: new Set() };     // what the table below points at (S51)
+  const starShape = new THREE.Shape();
+  for (let i = 0; i < 10; i++) { const a = Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? 0.075 : 0.18; i ? starShape.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : starShape.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+  const starGeo = new THREE.ShapeGeometry(starShape);
+  const starSoon = new THREE.MeshStandardMaterial({ color: 0xf0c75e, emissive: 0xf0c75e, emissiveIntensity: 0.45, side: THREE.DoubleSide });
+  const starUrgent = new THREE.MeshStandardMaterial({ color: 0xf0a23c, emissive: 0xf0a23c, emissiveIntensity: 0.7, side: THREE.DoubleSide });
   // The garden moves (sway, a slow turn) for MOTION ms after something happens, then settles and stops drawing.
   const MOTION = 5000;
   let motionAt = performance.now(), renderUntil = 0, effects = [], raf = 0, visible = true;
   function wake(motion) { const n = performance.now(); if (motion) motionAt = n; else renderUntil = Math.max(renderUntil, n + 400); if (!raf && visible) raf = requestAnimationFrame(frame); }
   const view = { az: -0.35, el: 0.32, dist: 14, target: new THREE.Vector3(0, 0.6, 0) };
   const goal = { az: view.az, el: view.el, dist: view.dist, target: view.target.clone() };
-  let width = 1, height = 1, t0 = performance.now(), grow = reduce ? 1 : 0;
+  // S53: the grow-in takes GROW_MS whatever the frame rate (it was a step per frame: about 0.9 s at 60 fps, twice that on a busy machine)
+  const GROW_MS = 900;
+  let width = 1, height = 1, t0 = performance.now(), grow = reduce ? 1 : 0, growAt = performance.now();
 
   function ground(w, d) {
     while (groundGrp.children.length) groundGrp.remove(groundGrp.children[0]);
@@ -360,12 +368,16 @@ export function createGarden(canvas, labels, hooks) {
     return m;
   }
 
-  function build(d) {
+  // opts.quiet (S53): new data for what is already on screen (the page's refresh after showing the last copy): no grow-in
+  // again and the camera stays where it is.
+  function build(d, opts) {
+    const quiet = !!(opts && opts.quiet) && plants.length > 0;
     data = d; wake(true);
     for (const p of plants) world.remove(p.group);
     for (const n of rootNodes) world.remove(n.mesh);
     world.children.filter(o => o.userData && o.userData.shared).forEach(o => world.remove(o));
-    plants = []; rootNodes = []; picks = [];
+    for (const s of stars) world.remove(s);
+    plants = []; rootNodes = []; picks = []; stars = [];
     const rows = d.research || [];
     const at = layout(rows.length);
     const xs = at.map(p => p.x), zs = at.map(p => p.z);
@@ -378,6 +390,12 @@ export function createGarden(canvas, labels, hooks) {
       p.group.rotation.y = (hash(r.id) % 628) / 100;
       p.base = at[i].clone(); p.r = r;
       world.add(p.group); plants.push(p); picks.push(...p.picks);
+      if (r.alert) {      // something is due soon: a star beside the crown
+        const s = new THREE.Mesh(starGeo, r.alert.urgent ? starUrgent : starSoon);
+        s.userData = { type: 'plant', rid: r.id, keep: true, y: p.height * 0.9 + 0.35 };
+        s.position.copy(p.base).add(new THREE.Vector3(0.42, s.userData.y, 0));
+        world.add(s); stars.push(s); picks.push(s);
+      }
     });
     // shared roots: confirmed (solid) and suggested (faint). A root sits under the research that grow from it.
     const all = [...(d.roots || []).map(x => Object.assign({ state: 'confirmed' }, x)), ...(d.suggested || [])];
@@ -426,8 +444,9 @@ export function createGarden(canvas, labels, hooks) {
       }
     }
     buildLabels();
+    if (quiet) { if (focus && !plants.some(p => p.r.id === focus)) overview(true); return; }
     overview(true);
-    grow = reduce ? 1 : 0;
+    grow = reduce ? 1 : 0; growAt = performance.now();
   }
 
   function buildLabels() {
@@ -441,19 +460,37 @@ export function createGarden(canvas, labels, hooks) {
     const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
     for (const p of plants) {
       const sub = p.r.submission || {}, phase = sub.state && sub.state !== 'drafting' ? sub.word : (p.r.ready ? 'Ready to submit' : '');
-      const el = mk('plant', '<i></i>' + esc(p.r.short || p.r.name) + ' <small>' + (phase ? esc(phase) + ' · ' : '') + esc(p.r.score) + '%</small>', p.r.color, () => select(p.r.id));
-      labelEls.push({ el, kind: 'plant', p, at: () => p.group.localToWorld(new THREE.Vector3(0, p.height / p.group.scale.x + 0.25, 0)) });
+      const al = p.r.alert;
+      const star = al ? '<b class="star' + (al.urgent ? ' urgent' : '') + '" title="' + esc(al.first.title + ' ' + (al.first.overdue ? 'is overdue' : 'is due ' + (al.first.days === 0 ? 'today' : al.first.days === 1 ? 'tomorrow' : 'in ' + al.first.days + ' days'))) + '">★' + (al.items.length > 1 ? al.items.length : '') + '</b>' : '';
+      const el = mk('plant', '<i></i>' + esc(p.r.short || p.r.name) + ' <small>' + (phase ? esc(phase) + ' · ' : '') + esc(p.r.score) + '%</small>' + star, p.r.color, () => select(p.r.id));
+      labelEls.push({ el, kind: 'plant', prio: 0, p, at: () => p.group.localToWorld(new THREE.Vector3(0, p.height / p.group.scale.x + 0.25, 0)) });
       for (const t of p.tips) {
         if (!t.branch || t.branch.id === '_bud') continue;
         const el2 = mk('branch ' + (t.branch.stage || ''), esc(t.branch.label || ''), p.r.color, () => hooks.onBranch && hooks.onBranch(p.r.id, t.branch));
         el2.title = t.branch.text || '';
-        labelEls.push({ el: el2, kind: 'branch', p, at: () => p.group.localToWorld(t.local.clone()) });
+        labelEls.push({ el: el2, kind: 'branch', prio: 1, p, at: () => p.group.localToWorld(t.local.clone()) });
       }
     }
     for (const n of rootNodes) {
       const el = mk('root' + (n.root.state === 'suggested' ? ' suggested' : ''), esc(n.root.name) + (n.root.state === 'suggested' ? ' <small>suggested</small>' : ''), null, () => hooks.onRoot && hooks.onRoot(n.root));
-      labelEls.push({ el, kind: 'root', at: () => n.mesh.position.clone().add(new THREE.Vector3(0, -0.22, 0)) });
+      labelEls.push({ el, kind: 'root', prio: n.root.state === 'suggested' ? 3 : 2, suggested: n.root.state === 'suggested', n, at: () => n.mesh.position.clone().add(new THREE.Vector3(0, -0.22, 0)) });
     }
+    applyHighlight();
+  }
+
+  // Point at research and roots from outside (the table): their labels light up, the rest fade, root knots swell.
+  function highlight(o) {
+    hl = { rids: new Set((o && o.rids) || []), roots: new Set((o && o.roots) || []) };
+    applyHighlight(); wake(false);
+  }
+  function applyHighlight() {
+    const any = hl.rids.size || hl.roots.size;
+    for (const l of labelEls) {
+      const on = l.kind === 'root' ? hl.roots.has(l.n.root.id) : hl.rids.has(l.p.r.id);
+      l.el.classList.toggle('hl', !!(any && on && l.kind !== 'branch'));
+      l.el.classList.toggle('dim', !!(any && !on && l.kind !== 'branch'));
+    }
+    for (const n of rootNodes) n.mesh.scale.setScalar(hl.roots.has(n.root.id) ? 1.8 : 1);
   }
 
   function overview(now) {
@@ -475,8 +512,8 @@ export function createGarden(canvas, labels, hooks) {
     focus = rid; wake(true);
     goal.dist = clamp(p.height * 2.6 + 3.2, 5.5, 11);
     goal.el = 0.2;
-    // the drawer covers the right of the garden on a wide screen: put the plant in the left part of the view
-    const off = width > 720 ? goal.dist * 0.2 : 0;
+    // the details open beside the garden (over the table), so the plant goes in the middle of the view (S52)
+    const off = 0;
     goal.target.copy(p.base).add(new THREE.Vector3(Math.cos(goal.az) * off, p.height * 0.5, -Math.sin(goal.az) * off));
     hooks.onFocus && hooks.onFocus(rid);
   }
@@ -576,7 +613,7 @@ export function createGarden(canvas, labels, hooks) {
     if (!drag && !focus && !reduce) goal.az += 0.0006 * amp;      // a slow turn, only for a few seconds
     camera.position.set(view.target.x + view.dist * Math.cos(view.el) * Math.sin(view.az), view.target.y + view.dist * Math.sin(view.el), view.target.z + view.dist * Math.cos(view.el) * Math.cos(view.az));
     camera.lookAt(view.target);
-    if (grow < 1) grow = Math.min(1, grow + 0.018);
+    if (grow < 1) grow = Math.min(1, (now - growAt) / GROW_MS);
     for (const p of plants) {
       const s = ease(grow) * (0.85 + 0.25 * clamp((p.r.score || 0) / 100, 0, 1));
       p.group.scale.setScalar(Math.max(0.001, s));
@@ -584,15 +621,38 @@ export function createGarden(canvas, labels, hooks) {
       const dim = focus && focus !== p.r.id;
       p.group.traverse(o => { if (o.isMesh && o.material && o.material.opacity !== undefined && !o.userData.keep) { o.material.transparent = true; o.material.opacity = dim ? 0.28 : (o.material.userData.base ?? (o.material.userData.base = o.material.opacity)); } });
     }
-    // labels follow their objects
+    // labels follow their objects; a label that would cover one placed before it moves (plants up, roots down), and a
+    // suggested root or branch label that still has no room is hidden until the view changes
+    const vis = [], placed = [];
     for (const L of labelEls) {
       if (L.kind === 'branch' && (!focus || L.p.r.id !== focus)) { L.el.style.display = 'none'; continue; }
       v.copy(L.at()).project(camera);
       if (v.z > 1) { L.el.style.display = 'none'; continue; }
+      vis.push({ L, x: (v.x + 1) / 2 * width, y: (1 - v.y) / 2 * height - 6 });
+    }
+    vis.sort((a, b) => a.L.prio - b.L.prio);
+    for (const o of vis) {
+      const L = o.L;
+      if (!L.w) { L.el.style.display = ''; L.w = L.el.offsetWidth; L.h = L.el.offsetHeight; }
+      const down = L.kind === 'root';
+      let y = o.y, ok = false;
+      for (let k = 0; k < 6 && !ok; k++) {
+        const top = down ? y : y - L.h;
+        const r = { l: o.x - L.w / 2 - 3, r: o.x + L.w / 2 + 3, t: top - 2, b: top + L.h + 2 };
+        if (!placed.some(q => q.l < r.r && r.l < q.r && q.t < r.b && r.t < q.b)) { placed.push(r); ok = true; }
+        else y += down ? L.h + 4 : -(L.h + 4);
+      }
+      if (!ok && (L.suggested || L.kind === 'branch')) { L.el.style.display = 'none'; continue; }
       L.el.style.display = '';
-      L.el.style.left = ((v.x + 1) / 2 * width) + 'px';
-      L.el.style.top = ((1 - v.y) / 2 * height - 6) + 'px';
+      L.el.style.left = o.x + 'px';
+      L.el.style.top = y + 'px';
       L.el.classList.toggle('dim', L.kind === 'plant' && !!focus && L.p.r.id !== focus);
+    }
+    for (const s of stars) {      // stars face the camera and bob while the garden moves
+      s.quaternion.copy(camera.quaternion);
+      const base = plants.find(q => q.r.id === s.userData.rid);
+      if (base) s.position.y = base.base.y + s.userData.y * ease(grow) + Math.sin(t * 2.2) * 0.05 * amp;
+      s.scale.setScalar(Math.max(0.001, ease(grow)));
     }
     effects = effects.filter(e => e.step(now));
     renderer.render(scene, camera);
@@ -645,7 +705,7 @@ export function createGarden(canvas, labels, hooks) {
   }
 
   return {
-    build, select, overview, care,
+    build, select, overview, care, highlight,
     focused: () => focus,
     destroy() { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); renderer.dispose(); },
   };

@@ -254,7 +254,11 @@ def check(chk, ctx):
         b = (ctx.get("baselines") or {}).get("counts") or {}
         tot = b.get("total") or 0
         if not tot:
-            return "open", "No baselines listed yet (Baselines page).", None, 0.0
+            rc = (ctx.get("related") or {}).get("counts") or {}
+            if rc.get("experimented"):          # S55: the paper or the code shows them even when no result file names them
+                v = (rc["experimented"] - rc.get("experimented_unconfirmed", 0)) / rc["experimented"]
+                return ("done" if v == 1 else "part"), "%d experimented works found in your paper and code; %d confirmed (Related works)." % (rc["experimented"], rc["experimented"] - rc.get("experimented_unconfirmed", 0)), None, max(v, 0.25)
+            return "open", "No baselines listed yet (Related works page).", None, 0.0
         have = max(b.get("paper") or 0, b.get("code") or 0)
         v = min(1.0, have / tot)
         return ("done" if v == 1 else "part"), "%d baselines; %d with their paper, %d with code." % (tot, b.get("paper") or 0, b.get("code") or 0), None, max(v, 0.25)

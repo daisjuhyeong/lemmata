@@ -50,6 +50,8 @@
   --garden-leaf: #5f9a6a;
   --garden-stale: #b5823a;
   --garden-fallback: #88aaaa;
+  --garden-star: #d9a21b;
+  --garden-star-urgent: #d9781b;
   --garden-shadow: 0 1px 2px rgba(20, 30, 25, .06), 0 8px 28px rgba(20, 30, 25, .07);
   --garden-shadow-lg: 0 18px 60px rgba(20, 30, 25, .18);
   --garden-shadow-sm: 0 1px 3px rgba(0, 0, 0, .08);

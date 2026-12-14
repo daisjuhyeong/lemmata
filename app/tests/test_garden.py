@@ -222,10 +222,12 @@ class HubUnits(unittest.TestCase):
                    {"action": "research", "research": "td", "color": "red"},
                    {"action": "root_confirm", "id": "Bad Id"},
                    {"action": "root_confirm", "id": "x", "parent": "nope"},
+                   {"action": "root_edit", "id": "data-streams", "parent": "concept-drift"},
                    {"action": "explode"}]
             for b in bad:
                 with self.assertRaises(GH.GardenError, msg=b):
                     GH.act(data, "me", "me", b, ids)
+            self.assertIsNone(GH.load(Path(t) / "garden")["roots"][0].get("parent"))  # no loop was saved
             self.assertEqual(GH.folder(data, "bob", "me"), Path(t) / "garden" / "users" / "bob")
 
     def test_mirror_writes_an_obsidian_vault(self):
@@ -276,6 +278,32 @@ if HubBase is not None:
             row = next(x for x in g["research"] if x["id"] == pid)
             self.assertEqual(next(i for i in row["axes"]["design"]["items"] if i["id"] == "d_who")["state"], "done")
             self.assertEqual(self.api("POST", "/api/hub/garden/mark", {"research": pid, "item": "nope", "state": "yes"})[0], 400)
+
+        def test_target_venue(self):
+            """Set a research's target venue from the garden; its dates join the garden's calendar and the pot's row."""
+            from unittest import mock
+            from lemmata.engine import venues
+            self.signin()
+            s, r = self.api("POST", "/api/hub/projects", {"code_repo": "alice/demo-code"})
+            pid = r.get("id") or self.api("GET", "/api/hub/projects")[1]["projects"][0]["id"]
+            found = {"venue": "KDD", "full_name": "Knowledge Discovery and Data Mining", "year": 2099, "link": "https://kdd.example", "when": None, "place": None,
+                     "source": "https://github.com/x", "deadlines": [{"kind": "abstract", "label": "Abstract", "date": "2099-02-01", "time": "23:59", "tz": "AoE", "utc": None},
+                                                                   {"kind": "paper", "label": "Paper", "date": "2099-02-08", "time": "23:59", "tz": "AoE", "utc": None}]}
+            with mock.patch.object(venues, "lookup", return_value=found):
+                s, g = self.api("POST", "/api/hub/garden/venue", {"research": pid, "name": "kdd", "year": 2099})
+            self.assertEqual(s, 200, g)
+            row = next(x for x in g["research"] if x["id"] == pid)
+            self.assertEqual(row["venue"]["key"], "KDD 2099")
+            self.assertEqual(sorted(e["start"] for e in g["calendar"] if e["research"] == pid and e["kind"] == "deadline"), ["2099-02-01", "2099-02-08"])
+            self.api("POST", "/api/hub/garden", {"action": "goal_add", "research": pid, "title": "Draft intro", "start": "2099-01-10"})
+            s, p = self.api("GET", "/api/hub/garden/plant?id=" + pid)
+            self.assertEqual((s, p["venue"]["key"]), (200, "KDD 2099"))
+            self.assertIn("Draft intro", [e["title"] for e in p["events"]])
+            self.assertEqual(self.api("POST", "/api/hub/garden/venue", {"research": "not-mine", "name": "kdd", "year": 2099})[0], 404)
+            self.assertEqual(self.api("POST", "/api/hub/garden/venue", {"research": pid, "name": "kdd"})[0], 400)
+            s, g = self.api("POST", "/api/hub/garden/venue", {"research": pid, "clear": True})
+            row = next(x for x in g["research"] if x["id"] == pid)
+            self.assertEqual((row["venue"], [e for e in g["calendar"] if e["research"] == pid and e["kind"] == "deadline"]), (None, []))
 
         def test_submission_flowers_and_fruits(self):
             """Juhyeong's choice: it flowers when submitted (and through rebuttal), bears fruit when accepted."""
@@ -386,6 +414,19 @@ class Care(unittest.TestCase):
         self.assertEqual([(c["act"], c["what"]) for c in out], [("water", "Ran an experiment"), ("prune", "Edited the paper"), ("water", "Added code or results")])
 
 
+class DueSoon(unittest.TestCase):
+    def test_star_rule(self):
+        ev = [{"research": "a", "title": "Rebuttal", "start": "2026-12-17", "end": "2026-12-17", "kind": "deadline", "editable": False},
+              {"research": "a", "title": "Exp A", "start": "2026-12-01", "end": "2026-12-09", "kind": "goal", "editable": True},
+              {"research": "a", "title": "Done one", "start": "2026-12-12", "end": "2026-12-12", "kind": "goal", "editable": True, "done": True},
+              {"research": "a", "title": "Far", "start": "2026-12-12", "end": "2026-12-30", "kind": "goal", "editable": True},
+              {"research": "b", "title": "Other", "start": "2026-12-12", "end": "2026-12-12", "kind": "goal", "editable": True}]
+        al = GH.due_soon(ev, "a", "2026-12-11")
+        self.assertEqual([(x["title"], x["days"], x["overdue"]) for x in al["items"]], [("Exp A", -2, True), ("Rebuttal", 6, False)])
+        self.assertTrue(al["urgent"])
+        self.assertIsNone(GH.due_soon(ev[3:4], "a", "2026-12-11"))
+
+
 class Lifecycle(unittest.TestCase):
     def test_stages(self):
         from lemmata.hub.garden import lifecycle
@@ -396,6 +437,35 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(lifecycle(base("sprout"), {"state": "accepted"})["stage"], "fruiting")
         self.assertEqual(lifecycle(base("leafing"), {"state": "rejected"})["stage"], "leafing")
         self.assertEqual(lifecycle(base("leafing"), {"state": "nonsense"})["submission"]["state"], "drafting")
+
+    def test_phases_in_the_founders_words(self):
+        def row(done=(), part=(), sub=None):
+            items = [{"id": k, "state": "done" if k in done else "part" if k in part else "open"}
+                     for k in ("d_what", "d_today", "d_new", "d_who", "d_core", "w_abstract", "w_intro", "w_method", "w_results",
+                               "x_train", "x_eval", "x_readme", "x_linked")]
+            return GH.lifecycle({"stage": "leafing", "axes": {"all": {"items": items}}}, sub)
+        self.assertEqual(GH.phase(row())["phase"], "ideation")
+        self.assertEqual(GH.phase(row(done=("d_what", "d_today", "d_new")))["phase"], "developing")
+        self.assertEqual(GH.phase(row(done=("d_core",)))["phase"], "developing")
+        self.assertEqual(GH.phase(row(done=("d_core", "x_train", "x_eval"), part=("w_intro", "w_method")))["phase"], "drafting")
+        self.assertEqual(GH.phase(row(sub={"state": "rebuttal"}))["phase"], "review")
+        self.assertEqual(GH.phase(row(sub={"state": "rejected"}))["phase"], "revision")
+        r = GH.phase(row(), "drafting")                    # the researcher's choice wins, and says what Lemmata read
+        self.assertEqual((r["phase"], r["phase_auto"], r["phase_word"]), ("drafting", "ideation", "Drafting"))
+        self.assertIn("Set by you", r["phase_why"])
+        self.assertEqual(GH.phase(row(), "nonsense")["phase"], "ideation")
+
+    def test_phase_action(self):
+        class D:
+            pass
+        with tempfile.TemporaryDirectory() as t:
+            data = D(); data.root = Path(t)
+            GH.act(data, "me", "me", {"action": "phase", "research": "td", "phase": "review"}, {"td"})
+            self.assertEqual(GH.load(Path(t) / "garden")["projects"]["td"]["phase"], "review")
+            GH.act(data, "me", "me", {"action": "phase", "research": "td", "phase": None}, {"td"})
+            self.assertNotIn("phase", GH.load(Path(t) / "garden")["projects"]["td"])
+            with self.assertRaises(GH.GardenError):
+                GH.act(data, "me", "me", {"action": "phase", "research": "td", "phase": "sprout"}, {"td"})
 
 
 if __name__ == "__main__":
