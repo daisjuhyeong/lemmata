@@ -237,6 +237,32 @@ if HubBase is not None:
             self.assertEqual(next(i for i in row["axes"]["design"]["items"] if i["id"] == "d_who")["state"], "done")
             self.assertEqual(self.api("POST", "/api/hub/garden/mark", {"research": pid, "item": "nope", "state": "yes"})[0], 400)
 
+        def test_target_venue(self):
+            """Set a research's target venue from the garden; its dates join the garden's calendar and the pot's row."""
+            from unittest import mock
+            from lemmata.engine import venues
+            self.signin()
+            s, r = self.api("POST", "/api/hub/projects", {"code_repo": "alice/demo-code"})
+            pid = r.get("id") or self.api("GET", "/api/hub/projects")[1]["projects"][0]["id"]
+            found = {"venue": "KDD", "full_name": "Knowledge Discovery and Data Mining", "year": 2099, "link": "https://kdd.example", "when": None, "place": None,
+                     "source": "https://github.com/x", "deadlines": [{"kind": "abstract", "label": "Abstract", "date": "2099-02-01", "time": "23:59", "tz": "AoE", "utc": None},
+                                                                   {"kind": "paper", "label": "Paper", "date": "2099-02-08", "time": "23:59", "tz": "AoE", "utc": None}]}
+            with mock.patch.object(venues, "lookup", return_value=found):
+                s, g = self.api("POST", "/api/hub/garden/venue", {"research": pid, "name": "kdd", "year": 2099})
+            self.assertEqual(s, 200, g)
+            row = next(x for x in g["research"] if x["id"] == pid)
+            self.assertEqual(row["venue"]["key"], "KDD 2099")
+            self.assertEqual(sorted(e["start"] for e in g["calendar"] if e["research"] == pid and e["kind"] == "deadline"), ["2099-02-01", "2099-02-08"])
+            self.api("POST", "/api/hub/garden", {"action": "goal_add", "research": pid, "title": "Draft intro", "start": "2099-01-10"})
+            s, p = self.api("GET", "/api/hub/garden/plant?id=" + pid)
+            self.assertEqual((s, p["venue"]["key"]), (200, "KDD 2099"))
+            self.assertIn("Draft intro", [e["title"] for e in p["events"]])
+            self.assertEqual(self.api("POST", "/api/hub/garden/venue", {"research": "not-mine", "name": "kdd", "year": 2099})[0], 404)
+            self.assertEqual(self.api("POST", "/api/hub/garden/venue", {"research": pid, "name": "kdd"})[0], 400)
+            s, g = self.api("POST", "/api/hub/garden/venue", {"research": pid, "clear": True})
+            row = next(x for x in g["research"] if x["id"] == pid)
+            self.assertEqual((row["venue"], [e for e in g["calendar"] if e["research"] == pid and e["kind"] == "deadline"]), (None, []))
+
         def test_submission_flowers_and_fruits(self):
             """Juhyeong's choice: it flowers when submitted (and through rebuttal), bears fruit when accepted."""
             self.signin()

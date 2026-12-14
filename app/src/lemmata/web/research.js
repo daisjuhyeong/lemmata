@@ -1263,9 +1263,9 @@ function pageDigest() {      // Home (S24 step 8, S36): the tab key stays 'diges
       sn.total > sn.items.length ? h('div', { class: 'muted small' }, (sn.total - sn.items.length) + ' older changes are on the Trail.') : null] : h('div', { class: 'muted hm-none' }, sn.first_visit ? 'Nothing changed in the last 7 days.' : 'Nothing changed since you last looked.')));
   // This month: the calendar, the deadlines, and the day you click
   if (T) {
-    const ym = RX.trMonth || T.today.slice(0, 7);
-    root.append(rxSection('This month', null, null, h('section', { class: 'hm-cal' }, trMonth(T, ym, 'all', true), RX.trDay ? trDayPanel(T, RX.trDay) : h('div', { class: 'muted small su-hint' }, 'Click a day.')),
-      T.ahead.length ? h('div', { class: 'hm-dls' }, T.ahead.slice(0, 5).map(d => { const days = Math.round((Date.parse(d.date) - Date.parse(T.today)) / 864e5); return h('div', { class: 'hm-dl' }, h('span', { class: 'hm-dd' + (days <= 7 ? ' soon' : '') }, 'D-' + days), h('span', { class: 'grow' }, d.title), h('span', { class: 'muted small' }, dmon(d.date))); })) : h('div', { class: 'muted small' }, 'No deadlines yet. Add one on the Trail.')));
+    const ym = RX.trMonth || T.today.slice(0, 7), TG = rxWithGarden(T);
+    root.append(rxSection('This month', null, null, rxVenueLine(T), h('section', { class: 'hm-cal' }, trMonth(TG, ym, 'all', true), RX.trDay ? trDayPanel(TG, RX.trDay) : h('div', { class: 'muted small su-hint' }, 'Click a day.')),
+      TG.ahead.length ? h('div', { class: 'hm-dls' }, TG.ahead.slice(0, 6).map(d => { const days = Math.round((Date.parse(d.date) - Date.parse(T.today)) / 864e5); return h('div', { class: 'hm-dl' + (d.garden ? ' g' : '') }, h('span', { class: 'hm-dd' + (days <= 7 ? ' soon' : '') }, 'D-' + days), h('span', { class: 'grow' }, d.title, d.garden ? h('span', { class: 'tag hm-gtag', title: 'Set on the garden calendar' }, d.kind === 'goal' ? 'goal' : 'garden') : null), h('span', { class: 'muted small' }, dmon(d.date))); })) : h('div', { class: 'muted small' }, 'No due dates yet. Set a target venue above, or add a date on the Trail or the garden calendar.')));
   }
   root.classList.add('wide');
   return root;
@@ -1919,10 +1919,46 @@ function trDeadlineRow(d, D) {
   return h('div', { class: 'tr-e ahead' }, h('span', { class: 'tr-c mono' }, days >= 0 ? 'D-' + days : 'past'), h('span', { class: 'tag tr-k' }, dmon(d.date) + (d.date.slice(0, 4) !== D.today.slice(0, 4) ? ' ' + d.date.slice(0, 4) : '')),
     h('span', null, d.title), d.tz ? h('span', { class: 'muted small' }, d.time + ' ' + d.tz) : null, d.kind && d.kind !== 'milestone' ? h('span', { class: 'tag' }, DL_KIND[d.kind]) : null,
     d.link ? h('a', { class: 'small', href: d.link, target: '_blank', rel: 'noopener noreferrer' }, 'venue page') : null, d.source ? h('a', { class: 'small muted', href: d.source, target: '_blank', rel: 'noopener noreferrer', title: 'Community-kept data: check the venue page' }, 'source') : null,
+    d.garden ? h('a', { class: 'small muted', href: '/', title: 'Change it on the garden calendar' }, d.kind === 'goal' ? 'garden goal' : 'on the garden calendar') :
     READONLY ? null : h('button', { class: 'linkbtn small', onclick: async () => { const r = await rxPost('/api/deadlines', { remove: d.id }); if (r) { RX.trail = r; tdReload(); renderPage(true); } } }, 'Remove'));
 }
+/* The garden's calendar items for this research (goals, milestones, the submission's next date: hub/plant.py `events`)
+   join the deadlines Lemmata keeps for the project, so this calendar and the garden's show the same due dates
+   (founder's ask, 2026-12-14). A goal counts on its last day, as the garden's star does. */
+function rxWithGarden(D) {
+  const ev = (typeof POT !== 'undefined' && POT.row && POT.row.events) || [];
+  const extra = ev.filter(e => !String(e.id).startsWith('dl:') && !e.done).map(e => ({ id: 'g:' + e.id, date: e.kind === 'goal' ? (e.end || e.start) : e.start,
+    title: e.title, kind: e.kind === 'goal' ? 'goal' : e.kind === 'milestone' ? 'milestone' : 'deadline', garden: true }));
+  if (!extra.length) return D;
+  const all = D.deadlines.concat(extra).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  return Object.assign({}, D, { deadlines: all, ahead: all.filter(d => !D.today || d.date >= D.today) });
+}
+/* The venue this research aims at: its due dates come from the open ccf-deadlines data (engine/venues.py, a plain lookup) and
+   replace the dates of the venue that was the target before. Contract: POST /api/venue/target {name, year} | {clear: true}. */
+function rxVenueLine(D) {
+  const v = D.target_venue, n = v && v.key ? D.deadlines.filter(d => d.venue === v.key && !d.garden).length : 0;
+  if (READONLY) return v ? h('div', { class: 'tv-line muted small' }, 'Target venue: ' + (v.key || v.name + ' ' + v.year)) : null;
+  const open = RX.tvOpen;
+  const line = h('div', { class: 'tv-line' }, h('span', { class: 'tv-k' }, 'Target venue'),
+    v ? h('b', null, v.key || v.name + ' ' + v.year) : h('span', { class: 'muted' }, 'not set'),
+    v && v.full_name ? h('span', { class: 'muted small' }, v.full_name) : null,
+    v ? h('span', { class: 'muted small' }, n ? plural(n, 'date') + ' on the calendar' : (v.note || 'no dates yet')) : null,
+    v && v.link ? h('a', { class: 'small', href: v.link, target: '_blank', rel: 'noopener noreferrer' }, 'venue page') : null,
+    h('span', { class: 'grow' }),
+    h('button', { class: 'linkbtn small', 'aria-expanded': String(!!open), onclick: () => { RX.tvOpen = !open; renderPage(true); } }, v ? 'Change' : 'Set target venue'));
+  if (!open) return line;
+  const ni = h('input', { type: 'text', placeholder: 'Venue, e.g. KDD', 'aria-label': 'Target venue', maxlength: '60', value: v ? v.name : '' });
+  const yi = h('input', { type: 'number', 'aria-label': 'Year', min: '2020', max: '2100', value: String(v ? v.year : +D.today.slice(0, 4) + 1) });
+  const done = r => { if (r) { RX.trail = r; RX.tvOpen = false; tdReload(); if (typeof potLoad === 'function') setTimeout(potLoad, 300); renderPage(true); } };
+  const form = h('form', { class: 'tr-f tv-f', onsubmit: async ev => { ev.preventDefault(); if (!ni.value.trim()) return; form.querySelectorAll('button').forEach(b => { b.disabled = true; });
+      done(await rxPost('/api/venue/target', { name: ni.value.trim(), year: +yi.value })); form.querySelectorAll('button').forEach(b => { b.disabled = false; }); } },
+    ni, yi, h('button', { class: 'btn sm', type: 'submit' }, 'Find dates and save'),
+    v ? h('button', { class: 'linkbtn small', type: 'button', onclick: async () => done(await rxPost('/api/venue/target', { clear: true })) }, 'Clear target') : null,
+    h('div', { class: 'muted small tr-fn' }, 'Dates come from the community-kept ccf-deadlines list; check the venue page before you rely on one. A journal has no shared deadline: add your own dates below.'));
+  return h('div', { class: 'tv' }, line, form);
+}
 function trAhead(D) {
-  const box = h('section', { class: 'tr-ahead' }, h('div', { class: 'dayhead' }, 'Ahead'), D.ahead.length ? D.ahead.map(d => trDeadlineRow(d, D)) : h('div', { class: 'muted small' }, 'No deadlines yet.'));
+  const box = h('section', { class: 'tr-ahead' }, h('div', { class: 'dayhead' }, 'Ahead'), rxVenueLine(D), D.ahead.length ? D.ahead.map(d => trDeadlineRow(d, D)) : h('div', { class: 'muted small' }, 'No deadlines yet.'));
   if (READONLY) return box;
   const mode = RX.dlMode || 'conf', seg = h('div', { class: 'rx-seg', role: 'group', 'aria-label': 'Add' }, [['conf', 'Conference'], ['own', 'Journal or own date']].map(([k, l]) => h('button', { 'aria-pressed': String(mode === k), onclick: () => { RX.dlMode = k; RX.dlFound = null; renderPage(true); } }, l)));
   const set = r => { if (r) { RX.trail = r; tdReload(); RX.dlFound = null; renderPage(true); } };
@@ -2083,7 +2119,7 @@ function pageTrail() {
   if (!D) { if (RX.trailErr) return root.append(h('p', { class: 'muted' }, RX.trailErr)), root; trLoad(); return root; }
   const F = RX.trFilter || 'all';
   if (typeof recStrip === 'function' && !EMBED) { const st = recStrip(D); if (st) root.append(st); }      // S47-04: the growth record strip
-  root.append(trAhead(D));
+  root.append(trAhead(rxWithGarden(D)));
   root.append(h('div', { class: 'fchips' }, [['all', 'All']].concat(D.kinds.map(k => [k, TR_KIND[k] + ' ' + D.counts[k]])).map(([k, l]) => h('button', { class: 'fchip', 'aria-pressed': String(F === k), onclick: () => { RX.trFilter = k; renderPage(true); } }, l))));
   const bySession = !!D.sessions;
   const es = bySession ? D.sessions.filter(x => F === 'all' || x.kinds.includes(F)).map(x => Object.assign({ t: x.start, _s: true }, x)) : D.entries.filter(e => F === 'all' || e.kind === F), cap = RX.trAll ? es.length : (bySession ? 60 : 120);
@@ -2097,7 +2133,7 @@ function pageTrail() {
   });
   if (es.length > cap) root.append(h('button', { class: 'linkbtn', onclick: () => { RX.trAll = true; renderPage(true); } }, 'Show all ' + es.length));
   // the whole month, at the bottom
-  root.append(trMonth(D, RX.trMonth || (RX.trDay || D.last || D.today).slice(0, 7), F));
+  root.append(trMonth(rxWithGarden(D), RX.trMonth || (RX.trDay || D.last || D.today).slice(0, 7), F));
   return root;
 }
 

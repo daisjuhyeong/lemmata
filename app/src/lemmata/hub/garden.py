@@ -225,7 +225,7 @@ def build(mgr, user, owner, data, today=None, reuse=MEMO_LOAD):
         rows.append({"id": pid, "name": sm.get("name") or pid, "short": pref.get("short"), "color": pref.get("color") or PALETTE[i % len(PALETTE)],
                      "kind": gd["kind"], "title": gd.get("title"), "core": gd.get("core"), "stage": gd["stage"], "score": gd["score"],
                      "axes": gd["axes"], "plant": gd["plant"], "concepts": gd["concepts"], "links": research_links(sm, pref),
-                     "code_repo": sm.get("code_repo"), "deadlines": gd.get("deadlines") or [], "todo": gd.get("todo") or [],
+                     "code_repo": sm.get("code_repo"), "deadlines": gd.get("deadlines") or [], "venue": gd.get("target_venue"), "todo": gd.get("todo") or [],
                      "counts": sm.get("counts"), "last_sync": sm.get("last_sync"), "stale": stale, "aspects": gd.get("aspects") or [], "care": gd.get("care") or []})
         lifecycle(rows[-1], pref.get("submission"))
         phase(rows[-1], pref.get("phase"))

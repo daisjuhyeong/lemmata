@@ -2,46 +2,29 @@
 type: handoff
 owner_agent: lead
 status: review
-sources: [founder request in the project thread, 2026-12-14]
+sources: [founder request in the project thread, 2026-12-14, https://github.com/ccfddl/ccf-deadlines]
 last_reviewed: 2026-12-14
 ---
-# S53-01 Faster first load of the research garden
+# S53-01 Target venue and due dates on the project calendar
 
-**Ask (Juhyeong, 2026-12-14):** the garden takes more than two seconds to appear when the page first opens. Why?
-
-**Where the time went (before)**
-- The scripts loaded one after another: garden.html, then garden.js, then garden3d.js, then three.js (580 KB). Static files
-  were sent uncompressed with `Cache-Control: no-store`, so every visit downloaded all of them again.
-- The request for the garden data started only after all of those had loaded (a static import).
-- On the hub, a page load re-read every research once the last read was older than 30 s (MEMO_LOAD), and waited for it.
-  After a hub restart a busy research held the page up to 12 s (BUDGET) even when its last copy was on disk.
-- The grow-in animation: a fixed step per frame, about 0.9 s at 60 fps and longer on a busy machine.
+**Ask (Juhyeong, 2026-12-14):** line up the project's "This month" calendar (what was done) with the due dates, and set a
+target venue per research so that clicking it shows the venue's due dates.
 
 **Done**
-- `server.py` static files: gzip when accepted (three.js 580 KB -> about 150 KB), `ETag` + `Cache-Control: no-cache`, so a
-  repeat visit gets 304s. Updates still show on the next load.
-- `garden.html`: `modulepreload` for every garden script, so they download in parallel.
-- `garden.js`: garden3d.js is imported dynamically, beside the data request; the garden as last seen in this browser
-  (`lemmata.garden.last`, already kept for offline) is drawn at once, then updated in place when the hub answers
-  ("Updating…" in the status line meanwhile); polls again after 1.5 s while the hub lists research as `refreshing`.
-- `garden3d.js`: `build(d, {quiet: true})` updates the plants without growing them again or moving the camera; the grow-in
-  is time based (900 ms).
-- `hub/garden.py`: an old in-memory read is answered at once and read again in the background (`refreshing`); a research
-  with a last copy on disk waits at most QUICK = 0.4 s.
+- A target venue per research (name + year). Lemmata looks it up in the open ccf-deadlines data (the same plain lookup
+  as S25, engine/venues.py, no model) and stores its abstract, paper and notification dates in the project's
+  `deadlines.json`, under `target`. A new target replaces the old target's dates; a venue the data does not know (a
+  journal) is kept by name with the reason there are no dates. Routes: `POST /api/venue/target` (project) and
+  `POST /api/hub/garden/venue` (garden).
+- Garden panel (click a plant or a table row), Overview tab: a "Target venue" box with each date, its D-count, the venue
+  page and the data source; "Set target venue" / "Change" / "Clear target". The submission form takes the venue as default.
+- Project Home "This month" and the Trail: a target venue line with the same form; the month grid and the Ahead list now
+  also show the garden calendar's goals and milestones for this research (hub/plant.py `events`), so both calendars
+  show the same due dates. Garden items link back to the garden instead of a Remove button.
 
-**Measured on the Mac mini (preview data, before):** mcd-extension dominates. Cold scan 15 s, of which about 13 s is the
-untraced-numbers check (checks.py: every number in ~1,575 code files rounded to every paper precision, 53 M round() calls);
-its garden takes 4 to 6 s even on a warm engine because setup.mentions() searched every paper line and code file three times
-(Setup, baselines, to-do). Other projects: 0.4 to 2.7 s. Static files: about 2 ms each on the machine itself.
+**Checked:** 369 passed, 2 skipped (new: target venue in test_map.py, garden route in test_garden.py); browser on a demo
+hub with a real ICML 2027 lookup, no page errors. Screenshots: [garden before](screenshots/before-garden-panel.png),
+[garden after](screenshots/after-garden-panel.png), [calendar before](screenshots/before-project-calendar.png),
+[calendar after](screenshots/after-project-calendar.png), [trail after](screenshots/after-trail.png).
 
-**Also done (engine)**
-- `engine/checks.py` `_tracer`: the numbers are sorted once and each paper number checks only its neighbours, with the same
-  round() test as before (same answers; a test compares both on random data).
-- `engine/setup.py` `_mentions_cached`: mentions remembered on the scanned graph per item's tokens, so a garden read searches once.
-
-**Measured** (this container, 4 projects with a simulated 1.5 s read each, headless Chrome; painted / up to date):
-before 2.4 s / 2.5 s first visit, 2.2 s / 2.3 s coming back; after 1.6 s / 2.8 s first visit (empty browser), 0.7 s / 2.2 s
-coming back. Tests: app/tests/test_s53_speed.py.
-
-**Trade-off to watch:** for a second or two after opening, the garden can show what it showed last time (the status line
-says "Updating…") before it updates in place.
+**Open:** the community data can be late or wrong, so each date links to its source; NeurIPS 2027 is not listed yet.
