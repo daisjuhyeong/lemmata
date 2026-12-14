@@ -9,6 +9,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+html.no-pct .pct { display: none !important; }   /* S54: the "% hidden" switch (pct.js) */
 html, body { margin: 0; }
 body.garden-page { background: radial-gradient(1200px 600px at 15% -10%, var(--bg-2), transparent 60%), var(--bg); color: var(--text); font: 400 15px/1.5 var(--font-sans); min-height: 100vh; }
 button, input, select, textarea { font: inherit; color: inherit; }

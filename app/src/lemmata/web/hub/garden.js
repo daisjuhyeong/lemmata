@@ -4,6 +4,7 @@
    build step, nothing fetched from another site. In the desktop app (Tauri) external links open in the system's apps. */
 import { createGarden } from './garden3d.js';
 import { createTable } from './garden-table.js';
+import { pctOn, pctButton } from './pct.js';
 
 (function theme() { try { let v = JSON.parse(localStorage.getItem('lemmata.theme') || '"system"'); if (v !== 'light' && v !== 'dark') v = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; document.documentElement.dataset.theme = v; } catch (e) { /* light */ } })();
 
@@ -185,7 +186,7 @@ function tip(u, ev) {
   if (u.type === 'leaf') { head = u.leaf.name; body = (u.branch ? (u.branch.label + ' · ') : '') + (u.leaf.stale ? 'Older than a change it depends on' : u.leaf.state === 'loose' ? 'Not traced to a file yet' : u.leaf.kind === 'model' ? 'Surveyed model' : 'Experiment'); }
   else if (u.type === 'branch' && u.branch) { head = (u.branch.label ? u.branch.label + ': ' : '') + (u.branch.text || ''); body = stageWord(u.branch.stage) + ' · ' + (u.branch.leaves || []).length + ' ' + (r && r.kind === 'survey' ? 'models' : 'experiments'); }
   else if (u.type === 'root') { head = u.root.name; body = u.root.state === 'suggested' ? 'Suggested root, click to confirm' : 'Shared root of ' + (u.root.projects || []).length + ' research'; }
-  else if (r) { head = r.name; body = (r.phase_word || stageWord(r.stage)) + ' · writing ' + r.axes.writing.score + ' · experiments ' + r.axes.experiments.score + ' · design ' + r.axes.design.score; }
+  else if (r) { head = r.name; body = (r.phase_word || stageWord(r.stage)) + (pctOn() ? ' · writing ' + r.axes.writing.score + ' · experiments ' + r.axes.experiments.score + ' · design ' + r.axes.design.score : ''); }
   if (!head) { t.hidden = true; return; }
   clear(t).append(h('b', null, head.length > 110 ? head.slice(0, 108) + '…' : head), body);
   const b = $('g-stage').getBoundingClientRect();
@@ -197,7 +198,7 @@ function fallback() {
   const st = $('g-stage'); st.classList.add('fallback'); clear(st);
   st.append(h('p', { class: 'g-note' }, 'This browser cannot draw the 3D garden, so here is the same garden as a list.'));
   for (const r of S.data.research || []) {
-    const row = h('button', { type: 'button', class: 'd-axis', style: 'width:100%', onclick: () => openDrawer(r.id) }, h('i', { style: 'background:' + r.color }), r.name + ' · ' + (r.phase_word || stageWord(r.stage)), h('b', null, r.score + '%'));
+    const row = h('button', { type: 'button', class: 'd-axis', style: 'width:100%', onclick: () => openDrawer(r.id) }, h('i', { style: 'background:' + r.color }), r.name + ' · ' + (r.phase_word || stageWord(r.stage)), h('b', { class: 'pct' }, r.score + '%'));
     st.append(row);
   }
   st.append(h('aside', { class: 'g-drawer', id: 'g-drawer', hidden: true }));
@@ -212,8 +213,10 @@ function rings(r, size) {
     svg.append(s('circle', { cx: 60, cy: 60, r: rad, fill: 'none', stroke: 'currentColor', 'stroke-opacity': '.1', 'stroke-width': 9 }));
     svg.append(s('circle', { cx: 60, cy: 60, r: rad, fill: 'none', style: 'stroke:' + AXC[a], 'stroke-width': 9, 'stroke-linecap': 'round', 'stroke-dasharray': (c * v) + ' ' + c, transform: 'rotate(-90 60 60)' }));
   });
-  const t = s('text', { x: 60, y: 66, 'text-anchor': 'middle', 'font-size': 19, 'font-weight': 600, fill: 'currentColor' }); t.textContent = r.score + '%';
-  svg.append(t);
+  if (pctOn()) {      // S54: with "% hidden" the rings stay, the number goes
+    const t = s('text', { x: 60, y: 66, 'text-anchor': 'middle', 'font-size': 19, 'font-weight': 600, fill: 'currentColor' }); t.textContent = r.score + '%';
+    svg.append(t);
+  }
   return svg;
 }
 const ICON = {
@@ -259,14 +262,15 @@ function tabOverview(d, r) {
   const axes = h('div', { class: 'd-axes' });
   for (const a of ['writing', 'experiments', 'design']) {
     const ax = r.axes[a];
-    axes.append(h('button', { type: 'button', class: 'd-axis', title: 'The ' + ax.review + ' score of the NeurIPS review form', onclick: () => { S.drawerTab = 'checklist'; S.axisOpen = a; openDrawer(r.id); } }, h('i', { style: 'background:' + AXC[a] }), ax.word + ' · ' + ax.done + '/' + ax.total, h('b', null, ax.score)));
+    axes.append(h('button', { type: 'button', class: 'd-axis', title: 'The ' + ax.review + ' score of the NeurIPS review form', onclick: () => { S.drawerTab = 'checklist'; S.axisOpen = a; openDrawer(r.id); } }, h('i', { style: 'background:' + AXC[a] }), ax.word + ' · ' + ax.done + '/' + ax.total, h('b', { class: 'pct' }, ax.score)));
   }
   d.append(h('div', { class: 'd-rings' }, rings(r, 112), axes));
   d.append(h('p', { class: 'g-note', style: 'margin:10px 0 0' }, h('span', { class: 'd-stage', title: r.phase_why || '' }, r.phase_word || stageWord(r.stage)),
-    ' Each ring is one score of the NeurIPS review form (presentation, soundness, contribution), counted from published checklist items that pass. The flower opens when the paper is submitted, the fruit when it is accepted.'));
+    ' Each ring is one score of the NeurIPS review form (presentation, soundness, contribution), counted from published checklist items that pass. The plant follows the phase, not the number: a seed while the idea forms, a stem with claim leaves once it is fixed, the paper watering it while you write, a flower when submitted, fruit when accepted. ',
+    h('a', { href: '/score.html' }, 'How is the score evaluated?')));
   if ((r.aspects || []).length) {
     d.append(h('div', { class: 'd-sec' }, 'What a reviewer reads for'),
-      h('div', { class: 'd-aspects' }, r.aspects.map(x => h('span', { class: 'd-asp' + (x.score < 50 ? ' thin' : ''), title: x.done + ' of ' + x.total + ' items pass' }, x.aspect, h('b', null, x.score)))),
+      h('div', { class: 'd-aspects' }, r.aspects.map(x => h('span', { class: 'd-asp' + (x.score < 50 ? ' thin' : ''), title: x.done + ' of ' + x.total + ' items pass' }, x.aspect, h('b', { class: 'pct' }, x.score)))),
       h('p', { class: 'g-note' }, 'Aspects of the ACL review form, as ', h('a', { href: 'https://arxiv.org/abs/2102.00176', target: '_blank', rel: 'noopener' }, 'ReviewAdvisor'), ' annotates reviews.'));
   }
   const nexts = ['design', 'experiments', 'writing'].map(a => r.axes[a].next && Object.assign({ a }, r.axes[a].next)).filter(Boolean);
@@ -755,10 +759,12 @@ function palette() {
   pal.hidden = false; inp.value = ''; inp.focus();
   let sel = 0, items = [];
   const all = () => [
-    ...(S.data.research || []).map(r => ({ label: r.name, hint: (r.phase_word || stageWord(r.stage)) + ' · ' + r.score + '%', c: r.color, run: () => { focusOn(r.id); $('g-garden-h').scrollIntoView({ behavior: 'smooth', block: 'start' }); } })),
+    ...(S.data.research || []).map(r => ({ label: r.name, hint: (r.phase_word || stageWord(r.stage)) + (pctOn() ? ' · ' + r.score + '%' : ''), c: r.color, run: () => { focusOn(r.id); $('g-garden-h').scrollIntoView({ behavior: 'smooth', block: 'start' }); } })),
     ...(S.data.ongoing || []).map(o => ({ label: o.title, hint: o.label + ' · ' + TWORD[o.target], c: o.color, run: () => openLink(o.url) })),
     { label: 'Add a goal', hint: 'Calendar', run: () => newGoal(iso(new Date()), iso(new Date()), { clientX: innerWidth / 2 - 150, clientY: 140 }) },
     { label: 'Roots', hint: 'Shared themes', run: () => openRoots() },
+    { label: 'How is the score evaluated?', hint: 'The checklist behind the %', run: () => { location.href = '/score.html'; } },
+    { label: pctOn() ? 'Hide score numbers' : 'Show score numbers', hint: '%', run: () => $('g-pct').click() },
     { label: 'Whole garden', hint: 'G', run: () => focusOn(null) },
     { label: 'All projects', hint: 'Projects page', run: () => { location.href = '/?projects=1'; } },
   ];
@@ -821,6 +827,8 @@ $('g-cal-next').onclick = () => { S.cal.anchor = S.cal.mode === 'month' ? new Da
 $('g-cal-today').onclick = () => { S.cal.anchor = S.cal.mode === 'month' ? new Date(new Date().getFullYear(), new Date().getMonth(), 1) : monday(new Date()); renderCal(); };
 $('g-overview').onclick = () => focusOn(null);
 $('g-roots-btn').onclick = () => openRoots();
+$('g-pct-slot').replaceWith(pctButton());      // S54: show or hide the score numbers; the plants stay the same
+window.addEventListener('lemmata:pct', () => { const d = $('g-drawer'); if (S.focus && d && !d.hidden) openDrawer(S.focus); });
 $('g-on-add').onclick = addOngoing;
 $('g-palette').onclick = palette;
 $('g-theme').onclick = () => { const v = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = v; try { localStorage.setItem('lemmata.theme', JSON.stringify(v)); } catch (e) { /* private mode */ } };

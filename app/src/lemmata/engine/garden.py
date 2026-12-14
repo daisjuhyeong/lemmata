@@ -325,6 +325,17 @@ def evaluate(ctx, marks):
     return axes
 
 
+def catalogue():
+    """-> the whole checklist as data, for the page that explains the score (S54, "How is the score evaluated?").
+    Same RUBRIC that evaluate() scores, so the explanation cannot drift from the numbers."""
+    items = [{"id": iid, "axis": axis, "label": label, "basis": basis, "source": src, "kinds": list(kinds) if kinds else None,
+              "aspect": ASPECT.get(iid), "by": "you" if chk[0] == "you" else "lemmata"}
+             for iid, axis, label, basis, src, chk, kinds in RUBRIC]
+    return {"schema": SCHEMA, "axes": [{"id": a, "word": AXIS_WORDS[a], "review": AXIS_REVIEW[a]} for a in AXES],
+            "kinds": list(KINDS), "values": {"done": 1.0, "part": "between 0 and 1", "open": 0.0, "you": 0.0, "na": None},
+            "items": items}
+
+
 def care(events, roles, limit=12):
     """Recent work as garden care, newest first (the founder's idea, 2026-12-11): adding something waters the plant (an
     experiment run, a commit that adds files, new text in the paper), changing what is there prunes it (a commit that only

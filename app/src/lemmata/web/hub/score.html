@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lemmata · How is the score evaluated?</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="garden.css">
+<link rel="stylesheet" href="score.css">
+</head>
+<body class="garden-page score-page">
+<header class="g-top">
+  <a class="g-brand" href="/garden.html" aria-label="Lemmata, research garden">Lemmata</a>
+  <span class="g-grow"></span>
+  <a class="g-link" href="/garden.html">Garden</a>
+  <a class="g-link" href="/?projects=1">Projects</a>
+  <button class="g-icon" id="g-theme" type="button" aria-label="Switch light and dark">◐</button>
+</header>
+<main id="sc-root" class="sc">
+  <section class="g-hero">
+    <p class="g-date">Lemmata</p>
+    <h1>How is the score evaluated?</h1>
+    <p class="g-sub">The score says how much of a published checklist your research already meets. It does not judge whether the idea is good. That stays yours.</p>
+    <div class="sc-pct" id="sc-pct"><span>Score numbers in the garden and the table:</span></div>
+  </section>
+
+  <nav class="sc-toc" aria-label="On this page">
+    <a href="#steps">Three steps</a><a href="#example">An example</a><a href="#axes">The checklist</a><a href="#plants">Plants and phases</a><a href="#limits">What it cannot tell</a>
+  </nav>
+
+  <section class="g-card sc-sec" id="steps" aria-labelledby="steps-h">
+    <h2 id="steps-h">Three steps</h2>
+    <ol class="sc-steps">
+      <li><b>Each checklist item gets a value.</b> Met counts 1. Partly met counts between 0 and 1 (for example, 2 of 4 claims tested counts 0.5). Not met counts 0. An item you mark “does not apply” is left out. An item only you can answer counts 0 until you mark it.</li>
+      <li><b>Each axis is the mean of its items, times 100.</b> There are three axes: paper writing, experiments, and design logic and novelty.</li>
+      <li><b>Completeness is the mean of the three axes.</b> Each axis weighs the same, however many items it has.</li>
+    </ol>
+    <pre class="sc-math" aria-label="Formula">axis score   = 100 × (sum of item values) ÷ (items that apply)
+completeness = (writing + experiments + design) ÷ 3</pre>
+    <p class="g-note">Lemmata checks most items from your files (paper, code, results). A mark you set wins over Lemmata's check: “yes” counts as met, “does not apply” leaves the item out.</p>
+  </section>
+
+  <section class="g-card sc-sec" id="example" aria-labelledby="example-h">
+    <h2 id="example-h">An example</h2>
+    <p>A method paper: 11 writing items, 13 experiment items and 9 design items apply to it.</p>
+    <table class="sc-tab">
+      <thead><tr><th>Axis</th><th>Items</th><th>Sum of values</th><th>Score</th></tr></thead>
+      <tbody>
+        <tr><td>Paper writing</td><td>11</td><td>6 met + 1 half = 6.5</td><td>59</td></tr>
+        <tr><td>Experiments</td><td>13</td><td>5 met + 2 half = 6.0</td><td>46</td></tr>
+        <tr><td>Design logic and novelty</td><td>9</td><td>5 met + 1 half = 5.5</td><td>61</td></tr>
+      </tbody>
+    </table>
+    <pre class="sc-math">completeness = (59 + 46 + 61) ÷ 3 = 55.3 → 55%</pre>
+  </section>
+
+  <section class="g-card sc-sec" id="axes" aria-labelledby="axes-h">
+    <h2 id="axes-h">The checklist</h2>
+    <p>No criteria are invented here. Every item comes from a published checklist and links to it. Each axis is also one score of the NeurIPS review form.</p>
+    <div class="g-seg sc-kinds" role="group" aria-label="Paper type" id="sc-kinds"></div>
+    <div id="sc-items" class="sc-items"><p class="g-note" id="sc-items-note">Loading the checklist…</p></div>
+  </section>
+
+  <section class="g-card sc-sec" id="plants" aria-labelledby="plants-h">
+    <h2 id="plants-h">Plants and phases</h2>
+    <p>The plant follows the phase your research is in, not the number. The overall % never makes a plant bigger or smaller, so you can hide the numbers and still read the garden. Inside drafting, the writing you add shows as more leaves and more lines on the page. Under the soil, the roots grow with the design axis; turn on Roots to see them.</p>
+    <div class="sc-phases" id="sc-phases"></div>
+    <p class="g-note">Lemmata picks the phase from the submission state and the checklist. If it reads your work wrong, set the phase yourself in the table's Phase column. Your choice stays until you set it back to Auto.</p>
+  </section>
+
+  <section class="g-card sc-sec" id="limits" aria-labelledby="limits-h">
+    <h2 id="limits-h">What it cannot tell</h2>
+    <ul>
+      <li>Most checks look for whether something is there (a limitations section, error bars, evaluation code), not whether it is good.</li>
+      <li>Novelty cannot be measured by rules. The design axis counts whether each question is answered and backed, never whether the answer is right.</li>
+      <li>Items that only you can answer count 0 until you mark them, so a fresh project can look lower than it is.</li>
+      <li>The score is a guide for what to do next, not a prediction of acceptance.</li>
+    </ul>
+  </section>
+</main>
+<script type="module" src="score.js"></script>
+</body>
+</html>

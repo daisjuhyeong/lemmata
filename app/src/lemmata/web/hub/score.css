@@ -1,0 +1,27 @@
+/* "How is the score evaluated?" (S54). Builds on garden.css; colours from ../tokens.css. */
+main.sc { max-width: 980px; margin: 0 auto; padding: 28px 24px 64px; }
+.sc-pct { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; color: var(--text-secondary); font-size: 14px; }
+.sc-toc { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 4px 18px; }
+.sc-toc a { font-size: 13px; color: var(--text-secondary); text-decoration: none; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); }
+.sc-toc a:hover { background: var(--surface-hover); }
+.sc-sec { margin-bottom: 18px; scroll-margin-top: 64px; }
+.sc-sec h2 { margin-bottom: 10px; }
+.sc-sec p, .sc-sec li { max-width: 72ch; }
+.sc-steps { padding-left: 22px; margin: 0 0 12px; }
+.sc-steps li { margin: 0 0 8px; }
+.sc-math { margin: 10px 0; padding: 10px 14px; border-radius: var(--g-radius-sm); background: var(--surface); font: 13.5px/1.6 var(--font-mono); overflow-x: auto; white-space: pre; }
+.sc-tab { border-collapse: collapse; width: 100%; font-size: 14px; margin: 8px 0; }
+.sc-tab th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12.5px; border-bottom: 1px solid var(--border); padding: 6px 8px; }
+.sc-tab td { border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); padding: 7px 8px; vertical-align: top; }
+.sc-tab td small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.sc-list td:nth-child(2) { width: 34%; } .sc-list td:nth-child(3) { width: 20%; color: var(--text-secondary); }
+.sc-kinds { margin: 4px 0 6px; }
+.sc-ax { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 18px 0 2px; font: 500 16px var(--font-sans); }
+.sc-ax i { width: 10px; height: 10px; border-radius: 50%; align-self: center; background: var(--accent); }
+.sc-ax.ax-writing i { background: var(--garden-leaf); } .sc-ax.ax-experiments i { background: var(--garden-stem); } .sc-ax.ax-design i { background: var(--garden-root); }
+.sc-ax small { color: var(--muted); font-weight: 400; font-size: 12.5px; }
+.sc-phases { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 12px 0; }
+.sc-phase { margin: 0; display: flex; gap: 12px; align-items: flex-start; padding: 10px; border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: var(--g-radius-sm); }
+.sc-phase img { flex: none; width: 88px; height: 88px; }
+.sc-phase figcaption { display: flex; flex-direction: column; gap: 3px; font-size: 13.5px; }
+.sc-phase small { color: var(--muted); font-size: 12px; }

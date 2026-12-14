@@ -25,6 +25,7 @@ from .guard import Guard, peer_ok
 from .projects import MAX_ZIP, HubContext, Manager, ProjectError, mask
 from .sync import SyncLoop
 from . import garden as gardenhub
+from lemmata.engine import garden as gardenmod
 from . import plant as planthub
 
 HUB_WEB = WEB / "hub"
@@ -468,6 +469,8 @@ class HubHandler(Handler):
             return self._send(200, json.dumps({"state": "ok", "user": res["user"]}).encode(), "application/json; charset=utf-8",
                               {"Set-Cookie": cookie_header(token, secure=pub)})
         user = self._user(dev)
+        if (method, r) == ("GET", "/rubric"):      # S54: the checklist behind the score, for /score.html
+            return self._json(gardenmod.catalogue())
         if (method, r) == ("POST", "/session/logout"):
             self._body()
             if dev.get("kind") == "web":
