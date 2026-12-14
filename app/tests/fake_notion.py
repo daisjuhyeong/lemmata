@@ -25,6 +25,8 @@ class FakeNotion:
         self.page_size = page_size      # small, so that pagination is exercised
         self.pages, self.children, self.databases, self.sources = {}, {}, {}, {}
         self.shared = set()
+        self.edited, self.tick = {}, 0      # row page id -> last_edited_time; bumped when its values or its body change
+        self.row_vals = {}
         self.requests = []
         self.fail = None                # (status, code) to answer every request with
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -43,13 +45,19 @@ class FakeNotion:
         if share:
             self.shared.add(pid)
 
-    def set_blocks(self, parent, blocks):
+    def _bump(self, rid):
+        self.tick += 1
+        self.edited[rid] = "2026-12-14T03:%02d:%02d.000Z" % (self.tick // 60 % 60, self.tick % 60)
+
+    def set_blocks(self, parent, blocks, top=True):
         """blocks: list of (block, children) as returned by block()."""
+        if top and any(parent == r["id"] for ds in self.sources.values() for r in ds["rows"]):
+            self._bump(parent)
         self.children[parent] = []
         for b, kids in blocks:
             self.children[parent].append(b)
             if kids:
-                self.set_blocks(b["id"], kids)
+                self.set_blocks(b["id"], kids, top=False)
 
     def add_table(self, dbid, title, dsid, schema, rows, share=True):
         """schema: {name: type}; rows: [(row id, {name: value})] with plain python values."""
@@ -80,6 +88,10 @@ class FakeNotion:
                     props[n] = {"type": t, t: v or "2026-12-14T00:00:00.000Z"}
                 else:
                     props[n] = {"type": t, t: v}
+            if self.row_vals.get(rid) != vals:
+                self.row_vals[rid] = dict(vals)
+                self._bump(rid)
+            self.children.setdefault(rid, [])
             out.append({"object": "page", "id": rid, "created_time": "2026-12-%02dT00:00:00.000Z" % (i + 1), "properties": props})
         self.sources[dsid]["rows"] = out
 
@@ -125,6 +137,9 @@ class FakeNotion:
                 """A block is readable when the page or database it sits in is shared (walk up the tree)."""
                 if bid in fake.shared:
                     return True
+                for d in fake.databases.values():      # a row of a shared table is a page the integration can read
+                    if d["id"] in fake.shared and any(r["id"] == bid for r in fake.sources[d["data_sources"][0]["id"]]["rows"]):
+                        return True
                 for parent, kids in fake.children.items():
                     if any(k["id"] == bid for k in kids):
                         return self._owner_shared(parent)
@@ -163,7 +178,8 @@ class FakeNotion:
                     ds = fake.sources.get(parts[2])
                     if not ds or not any(d["data_sources"][0]["id"] == parts[2] and d["id"] in fake.shared for d in fake.databases.values()):
                         return self._nf()
-                    return self._send(200, self._page(ds["rows"], body.get("start_cursor")))
+                    rows = [dict(r, last_edited_time=fake.edited.get(r["id"])) for r in ds["rows"]]
+                    return self._send(200, self._page(rows, body.get("start_cursor")))
                 self._send(405, {"object": "error", "status": 405, "code": "invalid_request", "message": "write"})
 
             def do_PATCH(self):

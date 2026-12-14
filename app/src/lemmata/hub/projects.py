@@ -914,7 +914,7 @@ class Manager:
             return None
         st = read_json(self.root(pid) / ".lemmata" / notionmod.STATUS, {}) or {}
         return {"page_id": src["page_id"], "title": src.get("title"), "checked_at": st.get("checked_at"), "changed_at": st.get("changed_at"),
-                "error": st.get("error"), "warnings": st.get("warnings") or []}
+                "error": st.get("error"), "warnings": st.get("warnings") or [], "copying": bool(st.get("copying"))}
 
     def _notion_status(self, pid, **kw):
         p = self.root(pid) / ".lemmata" / notionmod.STATUS
@@ -923,12 +923,17 @@ class Manager:
         st["schema"] = notionmod.SCHEMA
         write_private(p, json.dumps(st, indent=1, ensure_ascii=False) + "\n")
 
-    def _notion_take(self, pid, page_id, first=False):
+    def _notion_take(self, pid, page_id, first=False, bodies=True):
         """Read the page from Notion, write the copy, commit when it changed. Returns (changed, title)."""
         root = self.root(pid)
         mirror = root / notionmod.DIR
         self.notion.calls = 0
-        snap = Snapshot(self.notion).build(page_id)
+        prev, edited = {}, {}
+        if (mirror / ".git").is_dir():
+            from .notion import load_edited, read_copy
+            prev, edited = read_copy(mirror, ("rows",)), load_edited(mirror)
+        snap = Snapshot(self.notion, prev, edited, bodies=bodies).build(page_id)
+        snap["seen"] = snap_seen = snap.get("seen") or {}
         tpl = self.data.hub / "empty-template"
         tpl.mkdir(mode=0o700, exist_ok=True)
         if not (mirror / ".git").is_dir():
@@ -936,10 +941,18 @@ class Manager:
             git(mirror, ["init", "-q", "--template=" + str(tpl)])
             git(mirror, ["symbolic-ref", "HEAD", "refs/heads/main"])
         old = write_copy(mirror, snap["files"])
+        from .notion import save_edited
+        save_edited(mirror, snap_seen)
         git(mirror, ["add", "-A", "."])
         if not git(mirror, ["status", "--porcelain"]):
             return False, snap
-        msg = ("Started following %s in Notion" % snap["title"]) if first or not old else message_for(old, snap["files"])
+        rows_new = sorted({k.split("/")[1].rsplit("-", 1)[0].replace("-", " ") for k in snap["files"] if k.startswith("rows/")})
+        if first or not old:
+            msg = "Started following %s in Notion" % snap["title"]
+        elif rows_new and not any(k.startswith("rows/") for k in old):
+            msg = "Copied the page behind each row of %s" % ", ".join(rows_new[:3])
+        else:
+            msg = message_for(old, snap["files"])
         git(mirror, ["commit", "-q", "--no-gpg-sign", "-m", msg[:400]], extra_env=AUTHOR)
         return True, snap
 
@@ -973,18 +986,42 @@ class Manager:
             mirror = root / notionmod.DIR
             if (m.get("notion_source") or {}).get("page_id") != page_id and mirror.exists():
                 os.rename(mirror, root / ("notion.off-" + datetime.now().strftime("%Y%m%d-%H%M%S")))
-            try:
-                _, snap = self._notion_take(pid, page_id, first=True)
+            try:      # quick: the page, its sub-pages and the table rows; the page behind every row follows just after
+                _, snap = self._notion_take(pid, page_id, first=True, bodies=False)
             except NotionError as e:
                 raise ProjectError(e.status, e.code, e.message)
             m["notion_source"] = {"page_id": page_id, "title": snap["title"]}
             m["notion_last_fetch"] = time.time()
             self._save_meta(pid, m)
-            self._notion_status(pid, page_id=page_id, title=snap["title"], checked_at=now_iso(), changed_at=now_iso(), error=None, warnings=snap["warnings"])
+            self._notion_status(pid, page_id=page_id, title=snap["title"], checked_at=now_iso(), changed_at=now_iso(), error=None, warnings=snap["warnings"],
+                                copying=True)
             a = self.app(pid)
             with a.lock:
                 a.engine.scan()
+        t = threading.Thread(target=self._notion_rows_now, args=(pid,), name="lemmata-notion-rows", daemon=True)
+        self._notion_thread = t
+        t.start()
         return self.summary(pid)
+
+    def _notion_rows_now(self, pid):
+        """Right after following: copy the page behind every table row (one Notion request per page; can take a minute)."""
+        try:
+            with self.oplock(pid):
+                m = self.meta(pid)
+                m["notion_last_fetch"] = 0
+                res = self._sync_notion(pid, m)
+                self._save_meta(pid, m)
+            if res.get("changed"):
+                a = self.app(pid)
+                with a.lock:
+                    a.engine.scan()
+        except Exception as e:      # the next sync tries again
+            print("lemmata hub: notion rows %s failed: %s" % (pid, scrub(str(e), self.notion.token())), flush=True)
+        finally:
+            try:
+                self._notion_status(pid, copying=False)
+            except Exception:
+                pass
 
     def _sync_notion(self, pid, m):
         """Look at the followed Notion page; at most once per notion_min_interval seconds. Errors are reported, never raised.

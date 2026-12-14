@@ -120,6 +120,8 @@ class HubNotion(Base):
         nt.add_page(PAGE, "Online Deep Anomaly Detection", blocks())
         nt.add_page(SUB, "Reading notes", [block("s1", "paragraph", "ARCUS read on Monday.")], share=False)      # shared through its parent
         nt.add_table(DB, "Models", DS, SCHEMA, rows())
+        nt.set_blocks(R1, [block("m1", "heading_3", "Pattern learning"), block("m2", "paragraph", "Generative: a VAE pool, scored by reconstruction error.")])
+        nt.set_blocks(R2, [block("m3", "paragraph", "Drift: compares feature distributions between windows.")])
         nt.add_table(DB2, "Tasks", DS2, {"Name": "title", "Status": "select"}, [("%08d-1111-1111-1111-111111111111" % 1, {"Name": "Write", "Status": "Doing"})])
         del nt.requests[:]
         self.api("DELETE", "/api/hub/notion/token")
@@ -183,11 +185,32 @@ class HubNotion(Base):
         models = (mirror / "tables" / next(t for t in tables if t.startswith("models"))).read_text()
         self.assertIn("| Model | Category | Venue | Year |", models)          # last_edited_time is left out
         self.assertIn("| ARCUS | Generative | KDD | 2022 |", models)
-        self.assertEqual(self.mirror_log(pid), ["Started following Online Deep Anomaly Detection in Notion"])
+        self.hub.mgr._notion_thread.join(60)      # the page behind each row is copied just after
+        self.assertEqual(self.mirror_log(pid), ["Copied the page behind each row of models, tasks", "Started following Online Deep Anomaly Detection in Notion"])
+        self.assertFalse(self.api("GET", "/api/hub/projects/" + pid)[1]["notion"]["copying"])
+        # each model's own page is copied in full
+        mp = sorted(p for p in (mirror / "rows").rglob("*.md") if p.parent.name.startswith("models"))
+        self.assertEqual([p.name[:5] for p in mp], ["arcus", "meter"])
+        self.assertIn("Generative: a VAE pool, scored by reconstruction error.", mp[0].read_text())
+        self.assertIn("#### Pattern learning", mp[0].read_text())
 
-        # a sync with nothing changed in Notion makes no commit
+        # a sync with nothing changed in Notion makes no commit, and reads no model page again
+        n = len(self.nt.requests)
         self.hub.mgr.sync(pid)
-        self.assertEqual(len(self.mirror_log(pid)), 1)
+        self.assertEqual(len(self.mirror_log(pid)), 2)
+        self.assertFalse([p for m, p in self.nt.requests[n:] if R1 in p or R2 in p])
+
+        # an edit inside one model's page only: that page is read again, the change is captured
+        self.nt.set_blocks(R1, [block("m1", "heading_3", "Pattern learning"), block("m2", "paragraph", "Approximative: a pool of AEs, scored by reconstruction error.")])
+        n = len(self.nt.requests)
+        self.hub.mgr.sync(pid)
+        self.assertTrue([p for m, p in self.nt.requests[n:] if R1 in p])
+        self.assertFalse([p for m, p in self.nt.requests[n:] if R2 in p])
+        self.assertEqual(self.mirror_log(pid)[0], "ARCUS: 1 line")
+        pg = self.hub.mgr.app(pid).engine.notion()["changes"][0]["pages"][0]
+        self.assertEqual((pg["title"], pg["row"]), ("ARCUS", True))
+        self.assertEqual(pg["lines"], [{"old": "Generative: a VAE pool, scored by reconstruction error.", "new": "Approximative: a pool of AEs, scored by reconstruction error."}])
+        self.assertEqual([(m["path"], m["line"]) for m in pg["paper"]], [("main.tex", 4)])
 
         # small edits: a category, a venue, a new row, a ticked to-do
         self.nt.set_rows(DS, rows(cat_arcus="Approximative", meter_venue="VLDB 2024", extra=True))
@@ -212,7 +235,7 @@ class HubNotion(Base):
 
         tr = eng.trail()
         notes = [e for e in tr["entries"] if e["kind"] == "notes"]
-        self.assertEqual(len(notes), 2)
+        self.assertEqual(len(notes), 4)
         self.assertIn("Models: 1 added", notes[0]["title"])
         self.assertEqual(notes[0]["detail"]["notion"]["tables"][0]["title"], "Models")
 
@@ -243,6 +266,7 @@ class HubNotion(Base):
         self.assertFalse((self.data / "projects" / pid / "notion").exists())
         self.nt.shared.add(PAGE)
         self.assertEqual(self.follow(pid)[0], 200)
+        self.hub.mgr._notion_thread.join(60)
         self.api("PUT", "/api/hub/notion/token", {"token": "ntn_wrong"})
         r = self.hub.mgr.sync(pid)       # the code and paper sync still succeed
         self.assertEqual(r["notion"]["error"]["code"], "notion_auth_failed")
@@ -257,6 +281,7 @@ class HubNotion(Base):
         pid = self.project()
         self.api("PUT", "/api/hub/notion/token", {"token": TOKEN})
         self.assertEqual(self.follow(pid)[0], 200)
+        self.hub.mgr._notion_thread.join(60)
         self.hub.cfg.update(notion_min_interval=3600)
         n = len(self.nt.requests)
         self.assertEqual(self.hub.mgr.sync(pid)["notion"].get("skipped"), "rate_limited")

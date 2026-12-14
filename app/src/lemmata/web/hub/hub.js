@@ -346,7 +346,7 @@
         return;
       }
       if (!n) { box.append(h('button', { class: 'linkbtn small', onclick: () => paint(null, true) }, '+ Follow a Notion page')); return; }
-      box.append(h('span', { class: n.error ? 'warn' : '' }, 'Notion: ' + (n.title || 'a page') + (n.error ? ' · ' + n.error.message : ' · looked ' + ago(n.checked_at) + (n.changed_at ? ', changed ' + ago(n.changed_at) : ''))),
+      box.append(h('span', { class: n.error ? 'warn' : '' }, 'Notion: ' + (n.title || 'a page') + (n.error ? ' · ' + n.error.message : n.copying ? ' · copying the page behind each table row…' : ' · looked ' + ago(n.checked_at) + (n.changed_at ? ', changed ' + ago(n.changed_at) : ''))),
         h('button', { class: 'linkbtn small', onclick: () => paint(n, true) }, 'Change'),
         h('button', { class: 'linkbtn small', onclick: async () => { try { const r = await api('DELETE', url); p.notion = r.notion; paint(null, false); } catch (e) { paint(n, false); alert(e.message); } } }, 'Stop following'));
     };

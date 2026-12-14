@@ -24,6 +24,12 @@ made in Notion are captured. He chose "Build the Notion mirror" on the proposal 
   and the survey's list check (a Notion table whose first column is Model, Method or Dataset counts like the GitHub list).
 - Stopping keeps the copy (renamed `notion.off-<time>`). Rules only, no model (ADR-006).
 
+**Follow-up (Juhyeong, 2026-12-14):** "in the individual pages, I have summarized the details of the models, which is
+very very important for taxonomy building". The page behind every table row is now copied in full to
+`rows/<table>/<row>.md`; only rows whose `last_edited_time` changed are read again. Following a page returns after the quick
+copy (page, sub-pages, table rows) and the row pages are copied right after in the background (the card says so). A model
+page edit shows under Changed in Notion with where the paper names that model. [Screenshot](screenshots/after-model-page-edit.png).
+
 **Not done / limits:** Notion's API gives no per-keystroke history or per-block author, so changes are seen at sync
 granularity. Comments, files and images (only their names) are not copied. Webhooks need a public HTTPS address; not used.
 Free-text notes are linked to the paper only by exact row names.

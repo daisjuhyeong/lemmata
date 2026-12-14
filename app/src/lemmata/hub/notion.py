@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import time
 import urllib.error
 import urllib.parse
@@ -22,7 +23,7 @@ NOTION_VERSION = "2025-09-03"      # data sources (databases hold one or more da
 ID_RE = re.compile(r"([0-9a-fA-F]{8})-?([0-9a-fA-F]{4})-?([0-9a-fA-F]{4})-?([0-9a-fA-F]{4})-?([0-9a-fA-F]{12})(?![0-9a-fA-F])")
 HOSTS = ("notion.so", "www.notion.so", "app.notion.com", "notion.com", "www.notion.com")
 BAD_LINK = "That is not a Notion page link. In Notion open the page, choose Share → Copy link, and paste it here."
-MAX_BLOCKS = 4000          # per sync, all pages together
+MAX_BLOCKS = 20000         # per sync, all pages together (row pages that did not change are not read again)
 MAX_DEPTH = 6              # nested blocks (toggles, lists, columns)
 MAX_SUBPAGES = 30
 SUBPAGE_LEVELS = 2
@@ -116,7 +117,7 @@ class Notion:
             raise NotionError(409, "notion_token_missing", "Save your Notion integration secret on the hub page first.")
         if method not in ("GET", "POST") or (method == "POST" and not path.endswith("/query")):
             raise NotionError(500, "read_only", "Lemmata only reads from Notion.")      # never anything that writes
-        if self.calls >= MAX_BLOCKS + 200:
+        if self.calls >= MAX_BLOCKS // 4 + 500:
             raise NotionError(413, "notion_too_large", "The Notion page is too large to follow (more than %d blocks)." % MAX_BLOCKS)
         wait = GAP - (time.time() - self._last)
         if wait > 0:
@@ -286,10 +287,19 @@ def cell(s):
 
 
 class Snapshot:
-    """Reads one page tree from Notion and builds the files of the copy: {path: text}."""
+    """Reads one page tree from Notion and builds the files of the copy: {path: text}.
 
-    def __init__(self, client):
+    S54 (founder, 2026-12-14): "in the individual pages, I have summarized the details of the models, which is very very
+    important for taxonomy building". So every row of a table is also a page: its body is copied to rows/<table>/<row>.md.
+    A row whose last_edited_time is the same as at the last look keeps the text already copied (`prev`, `edited`), so
+    only rows that changed are read again."""
+
+    def __init__(self, client, prev=None, edited=None, bodies=True):
         self.c = client
+        self.prev = prev or {}           # path -> text of the copy as it is now
+        self.edited = edited or {}       # row id -> last_edited_time seen when its body was copied
+        self.seen = {}                   # row id -> last_edited_time now
+        self.bodies = bodies
         self.files = {}
         self.blocks = 0
         self.subpages = []       # (id, title, level)
@@ -324,7 +334,7 @@ class Snapshot:
             self.table(dbid)
         if len(self.tables) > MAX_TABLES:
             self.warnings.append("Only the first %d tables are followed." % MAX_TABLES)
-        return {"kind": kind, "title": title, "files": self.files, "warnings": self.warnings}
+        return {"kind": kind, "title": title, "files": self.files, "warnings": self.warnings, "seen": self.seen}
 
     def page_text(self, pid, title, level):
         lines = ["# " + title, ""]
@@ -418,7 +428,7 @@ class Snapshot:
             cols = sorted(n for n, p in props.items() if p.get("type") != "title" and p.get("type") not in SKIP_TYPES)
             name = dtitle if len(sources) == 1 else "%s · %s" % (dtitle, s.get("name") or title_of(ds))
             rows, cursor = {}, None
-            order = []
+            order, edited, row_path = [], {}, {}
             while True:
                 body = {"page_size": 100, "sorts": [{"timestamp": "created_time", "direction": "ascending"}]}
                 if cursor:
@@ -428,6 +438,7 @@ class Snapshot:
                     pp = pg.get("properties") or {}
                     rows[pg["id"]] = {"title": prop_text(pp.get(tcol)), "cells": {c: prop_text(pp.get(c)) for c in cols if pp.get(c) is not None}}
                     order.append(pg["id"])
+                    edited[pg["id"]] = pg.get("last_edited_time") or ""
                 if len(rows) >= MAX_ROWS:
                     self.warnings.append("Only the first %d rows of %s are followed." % (MAX_ROWS, name))
                     break
@@ -435,12 +446,51 @@ class Snapshot:
                     break
                 cursor = r["next_cursor"]
             key = s["id"].replace("-", "")
+            if self.bodies:
+                folder = "rows/%s-%s" % (slug(name), key[:8])
+                for rid in order:
+                    path = "%s/%s-%s.md" % (folder, slug(rows[rid]["title"]), rid.replace("-", "")[:8])
+                    old = self.prev.get(path)
+                    if old is not None and edited[rid] and self.edited.get(rid) == edited[rid]:
+                        text = old            # unchanged since the last look: not read again
+                    else:
+                        text = self.page_text(rid, rows[rid]["title"] or "Untitled", SUBPAGE_LEVELS)
+                    self.files[path] = text
+                    self.seen[rid] = edited[rid]
             self.files[".rows/%s.json" % key] = json.dumps({"title": name, "columns": cols, "rows": rows}, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
             md = ["# " + name, "", "| " + " | ".join(cell(x) for x in [tcol] + cols) + " |", "|" + "---|" * (len(cols) + 1)]
             for rid in order:
                 if rid in rows:
                     md.append("| " + " | ".join(cell(x) for x in [rows[rid]["title"]] + [rows[rid]["cells"].get(c, "") for c in cols]) + " |")
             self.files["tables/%s-%s.md" % (slug(name), key[:8])] = "\n".join(md) + "\n"
+
+
+PATH_RE = re.compile(r"(page\.md|(pages|tables)/[a-z0-9-]+\.md|rows/[a-z0-9-]+/[a-z0-9-]+\.md|\.rows/[0-9a-f]{32}\.json)")
+
+
+def read_copy(mirror: Path, dirs=("pages", "tables", ".rows", "rows")):
+    """{path: text} of the copy's files now on disk (page.md is read by the caller)."""
+    out = {}
+    for d in dirs:
+        base = mirror / d
+        if not base.is_dir() or base.is_symlink():
+            continue
+        for f in sorted(base.rglob("*")):
+            if f.is_file() and not f.is_symlink():
+                rel = f.relative_to(mirror).as_posix()
+                if PATH_RE.fullmatch(rel):
+                    out[rel] = f.read_text(encoding="utf-8")
+    return out
+
+
+def load_edited(mirror: Path):
+    """Row id -> last_edited_time of the copied row pages (kept beside the copy, outside its history)."""
+    d = read_json(mirror / ".git" / "lemmata-edited.json", None)
+    return d if isinstance(d, dict) else {}
+
+
+def save_edited(mirror: Path, seen):
+    write_private(mirror / ".git" / "lemmata-edited.json", json.dumps(seen, sort_keys=True) + "\n")
 
 
 def write_copy(mirror: Path, files):
@@ -451,15 +501,13 @@ def write_copy(mirror: Path, files):
         p = mirror / sub
         if p.is_file():
             old[sub] = p.read_text(encoding="utf-8")
-    for d in ("pages", "tables", ".rows"):
+    old.update(read_copy(mirror, ("pages", "tables", ".rows", "rows")))
+    for d in ("pages", "tables", ".rows", "rows"):
         base = mirror / d
-        if base.is_dir():
-            for f in base.iterdir():
-                if f.is_file() and not f.is_symlink():
-                    old["%s/%s" % (d, f.name)] = f.read_text(encoding="utf-8")
-                    f.unlink()
+        if base.is_dir() and not base.is_symlink():
+            shutil.rmtree(base)
     for path, text in files.items():
-        assert re.fullmatch(r"(page\.md|(pages|tables)/[a-z0-9-]+\.md|\.rows/[0-9a-f]{32}\.json)", path), path
+        assert PATH_RE.fullmatch(path), path
         p = mirror / path
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")

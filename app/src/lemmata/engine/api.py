@@ -903,6 +903,9 @@ class Engine:
                                 seen.add(k)
                                 ms.append(m_)
                     r["paper"] = ms[:notionsrc.MAX_MENTIONS]
+            for p_ in e["pages"]:
+                if p_.get("row"):      # a model's own page: where the paper names that model
+                    p_["paper"] = notionsrc.mentions(p_["title"], places, surveymod.phrase_re)
             out.append(e)
         return {"schema": notionsrc.SCHEMA, "state": "ok", "title": st.get("title"), "page_id": st.get("page_id"), "checked_at": st.get("checked_at"),
                 "changed_at": st.get("changed_at"), "error": st.get("error"), "warnings": st.get("warnings") or [],

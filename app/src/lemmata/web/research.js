@@ -2818,9 +2818,10 @@ function ntChange(c, repo) {
   }
   for (const p of c.pages || []) {
     rows.push(h('div', { class: 'hm-row sv-row' }, h('span', { class: 'hm-turn' }, h('i', { class: 'hm-sd warn', 'aria-hidden': 'true' }), p.state === 'added' ? 'new page' : p.state === 'removed' ? 'page removed' : 'text'),
-      h('span', { class: 'hm-line' }, h('b', null, p.title), (p.lines || []).map(l => h('span', { class: 'sv-sp small serif' }, l.old ? h('del', null, l.old) : null, l.old && l['new'] ? ' → ' : null, l['new'] ? h('ins', null, l['new']) : null)),
-        p.more ? h('span', { class: 'muted small' }, 'And ' + plural(p.more, 'more line') + '.') : null)));
+      h('span', { class: 'hm-line' }, h('span', null, h('b', null, p.title), p.row ? h('span', { class: 'muted small' }, ' · its own page') : null), (p.lines || []).map(l => h('span', { class: 'sv-sp small serif' }, l.old ? h('del', null, l.old) : null, l.old && l['new'] ? ' → ' : null, l['new'] ? h('ins', null, l['new']) : null)),
+        p.more ? h('span', { class: 'muted small' }, 'And ' + plural(p.more, 'more line') + '.') : null, p.row ? ntPaper(p, repo) : null)));
   }
+  if (c.pages_more) rows.push(h('div', { class: 'muted small sv-more' }, 'And ' + plural(c.pages_more, 'more page') + '.'));
   return h('div', { class: 'sv-ch nt-ch' }, h('div', { class: 'sv-h' }, h('b', null, dmon(c.time) + ' ' + c.time.slice(11, 16)), h('span', { class: 'muted small' }, c.first ? 'Started following this page' : trunc(c.subject, 140))), rows);
 }
 function ntSection(NT) {

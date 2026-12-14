@@ -7,6 +7,7 @@ Layout of the copy (written by lemmata.hub.notion):
     page.md                    the followed page as markdown
     pages/<slug>-<id8>.md      its sub-pages (two levels at most)
     tables/<slug>-<id8>.md     each table (data source) as a markdown table, the title column first
+    rows/<table>/<row>.md      the page behind each row (for the ODAD survey: one page per model, with his summary of it)
     .rows/<data source id>.json  the same table as {"title", "columns", "rows": {row id: {"title", "cells": {column: text}}}}
 """
 from __future__ import annotations
@@ -24,6 +25,7 @@ MAX_COMMITS = 120
 MAX_ROWS_SHOWN = 30
 MAX_LINES_SHOWN = 20
 MAX_MENTIONS = 5
+COPY_SUBJECT = "Copied the page behind each row of "      # the hub's commit right after following (hub.projects)
 LIST_HEADS = ("model", "models", "method", "methods", "dataset", "datasets", "dataset name")
 
 
@@ -118,6 +120,10 @@ def summary_line(tables, pages):
             bits.append("column removed: %s" % ", ".join(t["columns_removed"][:3]))
         if bits:
             parts.append("%s: %s" % (t["title"], ", ".join(bits)))
+    rp = [p for p in pages if p.get("row")]
+    if len(rp) > 3:      # many row pages at once (a new table, or the first copy of its pages): one phrase
+        parts.append("%d row pages (%s)" % (len(rp), ", ".join(p["title"] for p in rp[:3]) + ", …"))
+        pages = [p for p in pages if not p.get("row")]
     for p in pages:
         n = len(p["lines"])
         if p.get("state") == "added":
@@ -142,12 +148,12 @@ def compare_trees(read_old, read_new, names_old, names_new):
                 d["new"] = True
             if d["added"] or d["removed"] or d["changed"] or d["columns_added"] or d["columns_removed"] or d.get("gone"):
                 tables.append(d)
-        elif path.endswith(".md") and (path == "page.md" or path.startswith("pages/")):
+        elif path.endswith(".md") and (path == "page.md" or path.startswith(("pages/", "rows/"))):
             a = read_old(path) if path in names_old else None
             b = read_new(path) if path in names_new else None
             if a == b:
                 continue
-            p = {"path": path, "title": _page_title(b if b is not None else a, path), "lines": text_diff(a, b)}
+            p = {"path": path, "title": _page_title(b if b is not None else a, path), "lines": text_diff(a, b), "row": path.startswith("rows/")}
             if a is None:
                 p["state"], p["lines"] = "added", []
             elif b is None:
@@ -170,8 +176,13 @@ def history(mirror, n=MAX_COMMITS):
         if parent is None:      # the first copy: nothing changed yet, it is where following started
             tables_n = sum(1 for x in names_new if x.startswith(".rows/"))
             pages_n = sum(1 for x in names_new if x == "page.md" or x.startswith("pages/"))
+            rows_n = sum(1 for x in names_new if x.startswith("rows/"))
             out.append({"sha": sha, "short": sha[:7], "time": t, "subject": subj[:300], "first": True, "tables": [], "pages": [],
-                        "counts": {"tables": tables_n, "pages": pages_n}})
+                        "counts": {"tables": tables_n, "pages": pages_n, "row_pages": rows_n}})
+            continue
+        if subj.startswith(COPY_SUBJECT):      # the pages behind the rows, copied right after following: not edits
+            out.append({"sha": sha, "short": sha[:7], "time": t, "subject": subj[:300], "first": True, "tables": [], "pages": [],
+                        "counts": {"row_pages": sum(1 for x in names_new if x.startswith("rows/"))}})
             continue
         touched = set((_git(mirror, ["diff", "--name-only", parent, sha]) or "").splitlines())
         names_old = set((_git(mirror, ["ls-tree", "-r", "--name-only", parent]) or "").splitlines())
@@ -193,7 +204,11 @@ def trim(entry):
                 t[k] = t[k][:MAX_ROWS_SHOWN]
         tabs.append(t)
     pages = []
-    for p in entry.get("pages") or []:
+    allp = entry.get("pages") or []
+    if len(allp) > MAX_ROWS_SHOWN:
+        e["pages_more"] = len(allp) - MAX_ROWS_SHOWN
+        allp = allp[:MAX_ROWS_SHOWN]
+    for p in allp:
         p = dict(p)
         if len(p["lines"]) > MAX_LINES_SHOWN:
             p["more"] = len(p["lines"]) - MAX_LINES_SHOWN

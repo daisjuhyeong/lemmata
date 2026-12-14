@@ -179,7 +179,7 @@ def build(events, steps, stages, claims_doc, runs, tasks, mapdoc, checkpoints, p
         if c.get("tables") or c.get("pages"):
             out[-1]["detail"] = {"notion": {"tables": [{"title": t["title"], "added": len(t["added"]), "removed": len(t["removed"]), "changed": len(t["changed"]),
                                                         "rows": [{"title": r["title"], "fields": r["fields"][:4]} for r in t["changed"][:6]]} for t in c.get("tables") or []],
-                                            "pages": [{"title": p_["title"], "lines": p_["lines"][:4], "n": len(p_["lines"])} for p_ in c.get("pages") or []]}}
+                                            "pages": [{"title": p_["title"], "lines": p_["lines"][:4], "n": len(p_["lines"])} for p_ in (c.get("pages") or [])[:8]]}}
     sess = sessionsmod.build(out, exps or [], repos or [], notes)
     for e in out:
         e.pop("_run", None)
