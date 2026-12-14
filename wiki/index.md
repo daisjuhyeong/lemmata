@@ -65,6 +65,8 @@ last_reviewed: 2026-11-02
   - S55 Related works (experimented / used / referenced, why each is there, extracted from LaTeX and code): [handoff S55-01](sprints/S55/S55-01-handoff.md)
   - S54 Follow a Notion page read-only (local copy, Trail, Changed in Notion, list check; ADR-017 proposed): [handoff S54-01](sprints/S54/S54-01-handoff.md)
   - S48 One checklist, the garden's: Ready to submit? lists and marks its venue items inside it; ADR-016 "Use AI, not depend on it": [handoff S48-01](sprints/S48/S48-01-handoff.md), [ADR-016](decisions/ADR-016-use-ai-not-depend-on-it.md)
+  - S47 The greenhouse shell: project pages and project list in the garden's look, sidebar by plant part, the pot with "you are here": [handoff S47-01](sprints/S47/S47-01-handoff.md)
+  - S49 Reviews: paste a review, plan each point with your own Claude, confirm replies; soundness checklist (contradictions, notation, flow): [handoff S49-01](sprints/S49/S49-01-handoff.md)
 - [Product](product/README.md) — [Demo spec S02](product/demo-spec.md)
 - Code: [app/ (localhost demo)](../app/README.md) — working name "Lemmata" / `lemmata`
 - [Research: problem evidence](research/problem-evidence/README.md) · [interviews](research/interviews/README.md) — [interview template](research/interviews/interview-template.md) · [market](research/market/README.md) — [naming screen 2026-11-04](research/market/naming-screen-2026-11-04.md) (draft, rounds 1-2)

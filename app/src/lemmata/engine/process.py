@@ -24,6 +24,7 @@ REF_PATTERNS = [
     (re.compile(r"\b(?:table|tab\.?)\s*(\d+)\b", re.I), "table"), (re.compile(r"\b(?:figure|fig\.?)\s*(\d+)\b", re.I), "figure"),
     (re.compile(r"\b(?:section|sec\.?|§)\s*(\d+(?:\.\d+)*)\b", re.I), "section"),
     (re.compile(r"\b(?:appendix|app\.?)\s*([A-Z])\b"), "appendix"),
+    (re.compile(r"\b(?:equations?|eqs?\.?|eqn\.?)\s*\(?(\d+)\)?", re.I), "equation"),     # S49: "Eq. (3)", "equation 3"
 ]
 STMT_RE = re.compile(r"\b(theorem|lemma|proposition|corollary|assumption|definition)\s*(\d+)\b", re.I)
 
@@ -216,7 +217,7 @@ def match_targets(text, nodes, claims_doc):
             num = m.group(1)
             for nid, n in nodes.items():
                 a = n.get("attrs") or {}
-                if kind in ("table", "figure") and n["kind"] == kind and str(a.get("number")) == num and not a.get("in_appendix"):
+                if kind in ("table", "figure", "equation") and n["kind"] == kind and str(a.get("number")) == num and not a.get("in_appendix"):
                     add(nid, "named")
                 elif kind == "section" and n["kind"] == "section" and str(a.get("number")) == num and not a.get("in_appendix"):
                     add(nid, "named")

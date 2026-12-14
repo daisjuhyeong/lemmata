@@ -252,7 +252,7 @@ def start(app, backend):
 # task. Proposals still go through the engine's rules and wait for the researcher to confirm, as when pasted by hand.
 READ_TOOLS = ("explain", "findings", "node", "search", "claims", "timeline", "experiments", "setup", "todo", "trail", "sessions", "runs",
               "tasks", "notation", "project_brief", "project_map", "study", "key_numbers", "survey_brief", "venue_brief", "baselines",
-              "latex", "hypotheses", "confound_brief", "experiment_brief")
+              "latex", "hypotheses", "confound_brief", "experiment_brief", "review_points", "soundness_brief")
 AUTONOMY = ("\n\nYou run inside Lemmata with no person watching: do not ask questions, and do not edit or run anything. Use the "
             "project name \"this\" in every Lemmata tool call. When you are done, answer with two or three sentences: what you "
             "proposed, and what the researcher should check before confirming it.")
@@ -296,6 +296,18 @@ def _p_latex(a):
         " Copy every number exactly."
 
 
+def _p_reviews(a):
+    return ("Call review_points with page=1 and read every page until next_page is empty; open the paper files themselves when you "
+            "can. Then, following its guide, call propose_review_plan with a kind, an action, the places in the paper and a short reply "
+            "draft for every open point. Fix whatever the checker drops and propose again.")
+
+
+def _p_sound(a):
+    return ("Call soundness_brief with page=1 and read every page until next_page is empty; open the paper files themselves when you "
+            "can. Then, following its guide, report statements that contradict each other and places where the argument does not follow "
+            "with propose_soundness (an empty list when you are not sure of any). Fix whatever the checker drops and propose again.")
+
+
 TASKS = {      # id -> (what the page calls it, proposal tool, needs the web, prompt, required argument)
     "survey_map": ("Survey claims and taxonomy", "propose_survey_map", False, _p_survey, None),
     "baselines": ("Baseline cards", "propose_baselines", True, _p_baselines, None),
@@ -303,6 +315,8 @@ TASKS = {      # id -> (what the page calls it, proposal tool, needs the web, pr
     "map": ("Project map", "propose_map", False, _p_map, None),
     "plan": ("Next experiment", "propose_experiments", False, _p_plan, "target"),
     "latex": ("LaTeX", "submit_latex", False, _p_latex, None),
+    "reviews": ("Plan for the reviews", "propose_review_plan", False, _p_reviews, None),        # S49
+    "soundness": ("Contradictions and flow", "propose_soundness", False, _p_sound, None),       # S49
 }
 
 

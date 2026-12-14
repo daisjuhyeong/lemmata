@@ -836,6 +836,50 @@ def _map_text(d):
     return "\n".join(lines)
 
 
+# ------------------------------------------------------------------ S49: reviewer points and the soundness checklist
+def _page(args):
+    page = args.get("page", 1)
+    if not isinstance(page, int) or page < 1:
+        raise _Fail("Argument 'page' must be a whole number from 1.")
+    return page
+
+
+def t_review_points(ctx, args):
+    pid, eng = _project(ctx, args)
+    b = eng.reviews_brief(_page(args))
+    head = [b["guide"] if b["page"] == 1 else "", "Open points (%d):" % len(b["points"]) if b["page"] == 1 else "",
+            json.dumps(b["points"], ensure_ascii=False, indent=1) if b["page"] == 1 else "",
+            "Paper, page %d.%s" % (b["page"], (" Call review_points with page=%d next." % b["next_page"]) if b["next_page"] else " This is the last page.")]
+    return "\n".join(x for x in head if x) + "\n\n" + b["paper"], {k: v for k, v in b.items() if k != "paper"}, \
+        ("Read page %d next." % b["next_page"]) if b["next_page"] else "Now call propose_review_plan."
+
+
+def t_propose_review_plan(ctx, args):
+    pid, eng = _project(ctx, args)
+    if not isinstance(args.get("points"), list):
+        raise _Fail("Argument 'points' must be a list. Call review_points for the format.")
+    with getattr(ctx, "write_lock", None) or threading.RLock():
+        d = eng.propose_review_plan(args["points"])
+    return "\n".join(d["notes"]) + "\nStored as proposals. The researcher accepts, changes or dismisses each point on the Reviews page.", d, "Nothing to narrow."
+
+
+def t_soundness_brief(ctx, args):
+    pid, eng = _project(ctx, args)
+    b = eng.sound_brief(_page(args))
+    head = [b["guide"], "Paper, page %d.%s" % (b["page"], (" Call soundness_brief with page=%d next." % b["next_page"]) if b["next_page"] else " This is the last page.")]
+    return "\n".join(x for x in head if x) + "\n\n" + b["paper"], {k: v for k, v in b.items() if k != "paper"}, \
+        ("Read page %d next." % b["next_page"]) if b["next_page"] else "Now call propose_soundness."
+
+
+def t_propose_soundness(ctx, args):
+    pid, eng = _project(ctx, args)
+    if not isinstance(args.get("issues"), list):
+        raise _Fail("Argument 'issues' must be a list (empty when you found none). Call soundness_brief for the format.")
+    with getattr(ctx, "write_lock", None) or threading.RLock():
+        d = eng.propose_soundness(args["issues"])
+    return "\n".join(d["notes"]) + "\nStored. The researcher marks each issue fixed or not a problem on the Reviews page.", d, "Nothing to narrow."
+
+
 def t_confound_brief(ctx, args):
     from lemmata.engine import review as rev
     pid, eng = _project(ctx, args)
@@ -1493,6 +1537,27 @@ TOOLS = [
                     "Only call it when the user asked you to do Lemmata's jobs.",
      "inputSchema": _schema({"project": _PROJECT_PROP, "job": {"type": "string", "description": "The job id from hypothesis_job, e.g. job-3."}, "result": {"type": "object", "description": "The answer, in the job's format."}}, ["project", "job", "result"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}},
+    {"name": "review_points", "fn": t_review_points, "title": "Reviewer points and the paper", "max_text": 60000,
+     "description": "For the Reviews page: the open points of the reviews the researcher pasted (what rules matched each to), how to propose "
+                    "a plan for them, and the paper as numbered LaTeX lines, one page at a time. Read every page, then call propose_review_plan.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "page": {"type": "integer", "description": "Page of the paper text, from 1."}}, ["project"]),
+     "annotations": dict(_RO)},
+    {"name": "propose_review_plan", "fn": t_propose_review_plan, "title": "Propose a plan for reviewer points",
+     "description": "Per reviewer point: its kind, what to do (revise, experiment, clarify, disagree, none), where in the paper (exact quotes) "
+                    "and a short reply draft. Lemmata drops places whose quote is not in the paper; nothing becomes a task or a reply "
+                    "until the researcher confirms it. Only call it when the user asked for a plan for their reviews.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "points": {"type": "array", "items": {"type": "object"}, "description": "One entry per point; see review_points."}}, ["project", "points"]),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
+    {"name": "soundness_brief", "fn": t_soundness_brief, "title": "Brief for checking contradictions and flow", "max_text": 60000,
+     "description": "For the Reviews page's soundness checklist: how to report statements that contradict each other and places where the "
+                    "argument does not follow, and the paper as numbered LaTeX lines, one page at a time. Read every page, then call propose_soundness.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "page": {"type": "integer", "description": "Page of the paper text, from 1."}}, ["project"]),
+     "annotations": dict(_RO)},
+    {"name": "propose_soundness", "fn": t_propose_soundness, "title": "Report contradictions and flow issues",
+     "description": "Submit contradictions (two places) and flow issues (one place or more), each with exact quotes from the paper. Lemmata "
+                    "drops what it cannot find and stores the rest for the researcher. Only call it when the user asked for this check.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "issues": {"type": "array", "items": {"type": "object"}, "description": "See soundness_brief; [] when none."}}, ["project", "issues"]),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
     {"name": "confound_brief", "fn": t_confound_brief, "title": "Brief for checking confounds", "max_text": 30000,
      "description": "For the Review page's checklist. Returns each research question with its experiments (files, methods, runs, scripts, "
                     "settings, commands) and how to report confounds: things other than the method that could explain a result. Read it, "
