@@ -124,6 +124,39 @@ class Rubric(unittest.TestCase):
         self.assertIn("data-streams", ids)
 
 
+class ScorePage(unittest.TestCase):
+    """S54: "How is the score evaluated?", the % switch, and plants that follow the phase, not the number."""
+    WEB = APP / "src" / "lemmata" / "web"
+
+    def test_catalogue_is_the_rubric(self):
+        c = G.catalogue()
+        self.assertEqual([i["id"] for i in c["items"]], [r[0] for r in G.RUBRIC])
+        self.assertEqual([a["id"] for a in c["axes"]], list(G.AXES))
+        self.assertEqual({i["by"] for i in c["items"] if i["id"] in ("d_who", "d_closest")}, {"you"})
+        self.assertEqual(next(i for i in c["items"] if i["id"] == "w_taxonomy")["kinds"], ["survey"])
+        json.dumps(c)
+
+    def test_score_page_and_switch_are_wired(self):
+        hub = self.WEB / "hub"
+        page = (hub / "score.html").read_text(encoding="utf-8")
+        self.assertIn("How is the score evaluated?", page)
+        self.assertIn('src="score.js"', page)
+        js = (hub / "score.js").read_text(encoding="utf-8")
+        self.assertIn("/api/hub/rubric", js)
+        for k in ("ideation", "developing", "drafting", "review", "revision", "accepted"):
+            self.assertTrue((self.WEB / "img" / "stage" / (k + ".svg")).is_file(), k)
+        garden = (hub / "garden.html").read_text(encoding="utf-8")
+        self.assertIn('href="/score.html"', garden)
+        self.assertIn('id="g-pct-slot"', garden)
+        self.assertIn("html.no-pct .pct", (hub / "garden.css").read_text(encoding="utf-8"))
+        self.assertIn("pctOn() || !c.pct", (hub / "garden-table.js").read_text(encoding="utf-8"))
+        g3 = (hub / "garden3d.js").read_text(encoding="utf-8")
+        self.assertIn('<span class="pct">', g3)
+        self.assertNotIn("r.score || 0) / 100", g3)      # the plant's size no longer follows the score
+        for k in ("PHASE === 'ideation'", "PHASE === 'developing'", "PHASE === 'drafting'"):
+            self.assertIn(k, g3)
+
+
 class OnTheSample(unittest.TestCase):
     def test_engine_garden(self):
         with tempfile.TemporaryDirectory() as t:
@@ -297,6 +330,12 @@ if HubBase is not None:
             self.api("POST", "/api/hub/garden/mark", {"research": pid, "item": "d_who", "state": "clear"})
             gid = next(e["id"] for e in g["calendar"] if e["title"] == "Fast")
             self.assertEqual(self.api("POST", "/api/hub/garden", {"action": "goal_remove", "id": gid})[0], 200)
+
+        def test_rubric_api(self):
+            self.signin()
+            s, c = self.api("GET", "/api/hub/rubric")
+            self.assertEqual(s, 200, c)
+            self.assertEqual(len(c["items"]), len(G.RUBRIC))
 
         def test_busy_research_waits_then_uses_last_copy(self):
             """A research whose lock is held (a sync) does not hold up the page: pending at first, the last copy later."""

@@ -3,6 +3,7 @@
    "Group by", filter by text, and show or hide properties. Everything is read from GET /api/hub/garden; the only
    writes are the ones the garden already has (submission state, open a research, open a root). View choices are kept
    in localStorage (lemmata.garden.table). */
+import { pctOn } from './pct.js';
 
 const KIND = { method: 'Method', benchmark: 'Benchmark / metric', survey: 'Survey' };
 const PHASES = [['ideation', 'Ideation'], ['developing', 'Developing'], ['drafting', 'Drafting'], ['review', 'Review'], ['revision', 'Revision'], ['accepted', 'Accepted']];
@@ -15,10 +16,10 @@ const RCOLS = [
   { k: 'kind', w: 'Type', off: true },
   { k: 'phase', w: 'Phase' },
   { k: 'status', w: 'Status', off: true },
-  { k: 'score', w: 'Completeness' },
-  { k: 'writing', w: 'Writing', off: true },
-  { k: 'experiments', w: 'Experiments', off: true },
-  { k: 'design', w: 'Design', off: true },
+  { k: 'score', w: 'Completeness', pct: true },      // pct: a score number, left out while "% hidden" is on (S54)
+  { k: 'writing', w: 'Writing', off: true, pct: true },
+  { k: 'experiments', w: 'Experiments', off: true, pct: true },
+  { k: 'design', w: 'Design', off: true, pct: true },
   { k: 'roots', w: 'Roots' },
   { k: 'due', w: 'Next due' },
   { k: 'activity', w: 'Last activity', off: true },
@@ -28,7 +29,7 @@ const OCOLS = [
   { k: 'root', w: 'Root', always: true },
   { k: 'research', w: 'Research' },
   { k: 'count', w: 'Count' },
-  { k: 'avg', w: 'Avg. completeness' },
+  { k: 'avg', w: 'Avg. completeness', pct: true },
   { k: 'due', w: 'Next due' },
   { k: 'state', w: 'State' },
 ];
@@ -116,7 +117,7 @@ export function createTable(box, ctx) {
     const q = h('input', { type: 'search', placeholder: 'Filter…', value: V.q, 'aria-label': 'Filter rows' });
     q.oninput = () => { V.q = q.value; save(V); drawBody(); };
     const props = h('details', { class: 'tb-props' }, h('summary', null, 'Properties'),
-      h('div', null, cols.filter(c => !c.always).map(c => {
+      h('div', null, cols.filter(c => !c.always && (pctOn() || !c.pct)).map(c => {
         const hid = (V.hide[V.tab] || defHide(cols)).includes(c.k);
         const cb = h('input', { type: 'checkbox', checked: !hid });
         cb.onchange = () => { const s = new Set(V.hide[V.tab] || defHide(cols)); cb.checked ? s.delete(c.k) : s.add(c.k); V.hide[V.tab] = [...s]; save(V); draw(); };
@@ -127,7 +128,7 @@ export function createTable(box, ctx) {
     return h('div', { class: 'tb-tool' }, tabs, h('span', { class: 'g-grow' }), q, h('label', { class: 'tb-grp' }, 'Group by ', grp), props);
   }
   const defHide = cols => cols.filter(c => c.off).map(c => c.k);
-  const shown = cols => { const hid = V.hide[V.tab] || defHide(cols); return cols.filter(c => c.always || !hid.includes(c.k)); };
+  const shown = cols => { const hid = V.hide[V.tab] || defHide(cols); return cols.filter(c => (c.always || !hid.includes(c.k)) && (pctOn() || !c.pct)); };
 
   function head(cols) {
     const s = V.sort[V.tab] || {};
@@ -259,5 +260,6 @@ export function createTable(box, ctx) {
     if (scroll && first) { const w = box.querySelector('.tb-wrap'); const b = first.getBoundingClientRect(), c = w.getBoundingClientRect(); if (b.top < c.top || b.bottom > c.bottom) w.scrollTop += b.top - c.top - 40; }
   }
 
+  window.addEventListener('lemmata:pct', () => draw());
   return { update(data) { D = data; draw(); }, select };
 }

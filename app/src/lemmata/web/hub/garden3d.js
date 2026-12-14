@@ -2,9 +2,16 @@
    research that share a theme. Contract: GET /api/hub/garden (hub/garden.py). three.js is vendored (web/vendor, MIT).
 
    What the plant shows (founder, 2026-12-11; plan doc "Lemmata 연구 정원 홈 화면 계획"):
+     phase    the form follows the research phase (S54, founder 2026-12-12: "I want the progress to be aligned with the
+              plant, but not confusing"), never the percentage, so the "% hidden" switch changes no plant:
+                ideation    a seed half-buried in a small pile of soil, nothing else
+                developing  a short stem (the core message) with one small leaf per claim; a claim with no test is pale
+                drafting    the full plant, and a page of the paper beside the pot watering it: its lines and drops,
+                            like the leaves, grow with the writing
+                review      the plant flowers; revision: a bud again, a few leaves yellowed; accepted: flower and fruit
      species  from the paper kind: method = a tree with fruit, survey = a fern whose fronds are taxonomy categories,
               benchmark = a columnar cactus whose arms are claims
-     size     experiments score -> stem height and thickness; writing score -> leaf density and flowers; design -> roots
+     density  writing score -> leaf density; design -> roots (see them with Roots)
      branch   one per claim (or category); a finding bears a flower or fruit, a hypothesis is a bud
      leaf     one per experiment (or surveyed model); a result older than what it depends on is a withered leaf
    Everything is seeded by the research id, so a plant keeps its shape between visits. */
@@ -20,6 +27,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const ease = t => 1 - Math.pow(1 - t, 3);
 
 const PAL = {
+  stem: 0x6f8f4e, seed: 0xd7b377, seedLine: 0xa9844c, mound: 0x7a5a3d, paper: 0xfbf7ec, ink: 0x5b5a57, water: 0x7fb4d9, yellowed: 0xd9b44a,
   bark: 0x6c5a44, barkDark: 0x51432f, leaf: 0x5f9a6a, leafHi: 0x7fb889, leafPale: 0xa9c7a0, withered: 0xb99559,
   cactus: 0x5d8f6b, fern: 0x4f8a5e, root: 0xb08a62, rootShared: 0x8a6a48, soil: 0x6b4f36, grass: 0x9bbf8e, fruitCore: 0xf3e4b0,
 };
@@ -67,7 +75,10 @@ export function growPlant(r, opts) {
   const grp = new THREE.Group();
   grp.userData = { type: 'plant', rid: r.id };
   const ax = r.axes || {};
-  const exp = (ax.experiments ? ax.experiments.score : 0) / 100, wri = (ax.writing ? ax.writing.score : 0) / 100, des = (ax.design ? ax.design.score : 0) / 100;
+  const wri = (ax.writing ? ax.writing.score : 0) / 100, des = (ax.design ? ax.design.score : 0) / 100;
+  const PHASE = ['ideation', 'developing', 'drafting', 'review', 'revision', 'accepted'].includes(r.phase) ? r.phase : 'drafting';
+  const young = PHASE === 'ideation' || PHASE === 'developing';
+  const grown = PHASE === 'drafting' ? 0.55 : 0.85;      // how far the full plant has grown: by phase, not by score
   const tint = new THREE.Color(r.color || getComputedStyle(document.documentElement).getPropertyValue('--garden-fallback').trim() || 'gray');
   const picks = [], tips = [];
 
@@ -85,7 +96,7 @@ export function growPlant(r, opts) {
   const plant = new THREE.Group(); plant.position.y = 0.38; grp.add(plant);
   const kind = r.kind === 'survey' ? 'fern' : r.kind === 'benchmark' ? 'cactus' : 'tree';
   const branches = (r.plant && r.plant.branches && r.plant.branches.length) ? r.plant.branches : [{ id: '_bud', label: '', text: 'No claims yet', stage: 'hypothesis', leaves: [] }];
-  const vigor = 0.45 + 0.55 * exp;
+  const vigor = 0.45 + 0.55 * grown;
   const leafMat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.6, metalness: 0, color: 0xffffff });
   const leafSpecs = [];      // {matrix, color, info}
   const flowers = [];
@@ -99,20 +110,66 @@ export function growPlant(r, opts) {
     m.compose(pos, q, new THREE.Vector3(size, size, size));
     leafSpecs.push({ m, color, info });
   };
-  const leafColor = lf => lf && lf.stale ? PAL.withered : lf && lf.state === 'loose' ? PAL.leafPale : (R() < 0.5 ? PAL.leaf : PAL.leafHi);
+  const leafColor = lf => lf && lf.stale ? PAL.withered : lf && lf.state === 'loose' ? PAL.leafPale
+    : (!lf && PHASE === 'revision' && R() < 0.22) ? PAL.yellowed : (R() < 0.5 ? PAL.leaf : PAL.leafHi);
+  const claims = branches.filter(b => b.id !== '_bud');
+  let youngH = 0;
 
-  // the crown: a bud while drafting, a flower once submitted (and through review and rebuttal), fruit once accepted
+  // the crown follows the phase: a bud when ready to submit or under revision, a flower in review, fruit once accepted
+  const crown = PHASE === 'accepted' ? 'fruiting' : PHASE === 'review' ? 'blooming' : PHASE === 'revision' ? 'budding' : (r.ready ? 'budding' : null);
   const crownAt = at => {
-    if (r.stage === 'fruiting') { flowers.push({ at, kind: 'flower', branch: null }); flowers.push({ at: at.clone().add(new THREE.Vector3(0.1, -0.07, 0.05)), kind: 'fruit', branch: null }); flowers.push({ at: at.clone().add(new THREE.Vector3(-0.09, -0.1, -0.04)), kind: 'fruit', branch: null }); }
-    else if (r.stage === 'blooming') flowers.push({ at, kind: 'flower', branch: null });
-    else if (r.stage === 'budding') flowers.push({ at, kind: 'bud', branch: null });
+    if (crown === 'fruiting') { flowers.push({ at, kind: 'flower', branch: null }); flowers.push({ at: at.clone().add(new THREE.Vector3(0.1, -0.07, 0.05)), kind: 'fruit', branch: null }); flowers.push({ at: at.clone().add(new THREE.Vector3(-0.09, -0.1, -0.04)), kind: 'fruit', branch: null }); }
+    else if (crown === 'blooming') flowers.push({ at, kind: 'flower', branch: null });
+    else if (crown === 'budding') flowers.push({ at, kind: 'bud', branch: null });
   };
-  if (kind === 'tree') {
+  if (PHASE === 'ideation') {
+    // a seed half-buried in a small pile of soil: the idea is there, nothing has grown from it yet
+    const mound = new THREE.Mesh(new THREE.SphereGeometry(0.3, 28, 12, 0, TAU, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: PAL.mound, roughness: 1 }));
+    mound.scale.y = 0.42; mound.receiveShadow = true; mound.castShadow = true;
+    mound.userData = { type: 'plant', rid: r.id }; plant.add(mound); picks.push(mound);
+    for (let k = 0; k < 7; k++) {      // crumbs of soil
+      const a = k * GOLD + R(), rr = 0.12 + 0.2 * R();
+      const c = new THREE.Mesh(new THREE.SphereGeometry(0.018 + 0.014 * R(), 6, 5), new THREE.MeshStandardMaterial({ color: k % 2 ? PAL.soil : 0x5a4130, roughness: 1 }));
+      c.position.set(Math.cos(a) * rr, 0.126 * Math.sqrt(Math.max(0, 1 - (rr / 0.3) ** 2)) + 0.005, Math.sin(a) * rr); plant.add(c);
+    }
+    const seed = new THREE.Group(); seed.position.set(0.02, 0.118, 0); seed.rotation.set(0.25, R() * TAU, -0.35);
+    const sm = new THREE.Mesh(new THREE.SphereGeometry(0.075, 18, 12), new THREE.MeshStandardMaterial({ color: PAL.seed, roughness: 0.55 }));
+    sm.scale.set(1.45, 0.85, 1); sm.castShadow = true; sm.userData = { type: 'plant', rid: r.id }; seed.add(sm); picks.push(sm);
+    const seam = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.006, 6, 24, Math.PI), new THREE.MeshStandardMaterial({ color: PAL.seedLine, roughness: 0.7 }));
+    seam.scale.set(1.46, 1, 0.86); seam.rotation.x = Math.PI / 2; seam.position.y = 0.035; seed.add(seam);
+    plant.add(seed);
+    youngH = 0.62;
+  } else if (PHASE === 'developing') {
+    // a short stem, the core message, with one small leaf per claim: the claims hang on the thesis
+    const Hs = 0.55 + 0.05 * Math.min(4, claims.length);
+    const stemMat = new THREE.MeshStandardMaterial({ color: PAL.stem, roughness: 0.75 });
+    const top = new THREE.Vector3((R() - 0.5) * 0.08, Hs, (R() - 0.5) * 0.08);
+    const sc = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3((R() - 0.5) * 0.06, Hs * 0.5, (R() - 0.5) * 0.06), top]);
+    const stem = tube(sc, 0.03, 0.013, stemMat, 18, 7);
+    stem.castShadow = true; stem.userData = { type: 'plant', rid: r.id }; plant.add(stem); picks.push(stem);
+    const leafLook = b => b.stage === 'refuted' ? 0xb5b0a6 : b.stage === 'hypothesis' ? PAL.leafPale : b.stage === 'finding' ? PAL.leafHi : PAL.leaf;
+    claims.forEach((b, i) => {
+      const t = lerp(0.35, 0.88, claims.length === 1 ? 0.6 : i / (claims.length - 1));
+      const base = sc.getPoint(t), ang = i * GOLD + R() * 0.3;
+      const out = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
+      const tip = base.clone().addScaledVector(out, 0.1).add(new THREE.Vector3(0, 0.05, 0));
+      const g = new THREE.Group(); plant.add(g); sway.push({ g, phase: R() * TAU, amp: 0.02 + 0.01 * R() });
+      const twig = tube(new THREE.CatmullRomCurve3([base, base.clone().addScaledVector(out, 0.05).add(new THREE.Vector3(0, 0.035, 0)), tip]), 0.011, 0.006, stemMat, 8, 5);
+      twig.userData = { type: 'branch', rid: r.id, branch: b }; g.add(twig); picks.push(twig);
+      addLeaf(tip.clone().add(plant.position), out.clone().multiplyScalar(0.85).add(new THREE.Vector3(0, 0.45, 0)), 0.95, leafLook(b), { type: 'branch', rid: r.id, branch: b });
+      tips.push({ obj: g, local: tip.clone().add(plant.position).add(new THREE.Vector3(0, 0.12, 0)), branch: b });
+    });
+    for (const sgn of [-1, 1]) {      // two seed leaves at the tip: a sprout even before the first claim
+      const a = R() * 0.4 + (sgn > 0 ? 0 : Math.PI);
+      addLeaf(top.clone().add(plant.position), new THREE.Vector3(Math.cos(a), 0.55, Math.sin(a)), 0.6, PAL.leafHi, { type: 'plant', rid: r.id });
+    }
+    youngH = Hs + 0.45;
+  } else if (kind === 'tree') {
     const H = 1.1 + 1.6 * vigor;
     const bark = new THREE.MeshStandardMaterial({ color: PAL.bark, roughness: 0.9 });
     const top = new THREE.Vector3((R() - 0.5) * 0.3, H, (R() - 0.5) * 0.3);
     const trunkC = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3((R() - 0.5) * 0.15, H * 0.35, (R() - 0.5) * 0.15), new THREE.Vector3((R() - 0.5) * 0.25, H * 0.7, (R() - 0.5) * 0.25), top]);
-    const trunk = tube(trunkC, 0.07 + 0.06 * exp, 0.025, bark, 28, 8);
+    const trunk = tube(trunkC, 0.07 + 0.06 * grown, 0.025, bark, 28, 8);
     trunk.castShadow = true; trunk.userData = { type: 'plant', rid: r.id };
     plant.add(trunk); picks.push(trunk);
     branches.forEach((b, i) => {
@@ -186,7 +243,7 @@ export function growPlant(r, opts) {
     });
     crownAt(new THREE.Vector3(0, 0.55 + 0.4 * vigor, 0).add(plant.position));
   } else {      // cactus
-    const H = 0.9 + 1.5 * vigor, rad = 0.2 + 0.08 * exp;
+    const H = 0.9 + 1.5 * vigor, rad = 0.2 + 0.08 * grown;
     const mat = new THREE.MeshStandardMaterial({ color: PAL.cactus, roughness: 0.7 });
     const col = new THREE.CylinderGeometry(rad * 0.82, rad, H, 28, 18, false);
     const pos = col.attributes.position;
@@ -273,9 +330,37 @@ export function growPlant(r, opts) {
     grp.add(fg);
   }
 
-  // the plant's own roots: depth and spread grow with the design score
+  // drafting: a page of the paper leans over the pot and waters the plant. The more is written, the more lines on the
+  // page and the more drops (S54, founder: "for the drafting show how the writing is helping with the plant")
+  const drips = [];
+  if (PHASE === 'drafting') {
+    const page = new THREE.Group();
+    page.position.set(0.6, 0.7, 0.12); page.rotation.set(0, -0.35, 0.95);      // resting on the rim, leaning in
+    const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.008), new THREE.MeshStandardMaterial({ color: PAL.paper, roughness: 0.85 }));
+    sheet.castShadow = true; sheet.userData = { type: 'plant', rid: r.id }; page.add(sheet); picks.push(sheet);
+    const ink = new THREE.MeshStandardMaterial({ color: PAL.ink, roughness: 0.9 });
+    const nLines = 2 + Math.round(9 * wri);
+    for (let k = 0; k < nLines; k++) {
+      const ln = new THREE.Mesh(new THREE.BoxGeometry(k === 0 ? 0.14 : 0.2 + 0.02 * ((k * 7) % 3), 0.011, 0.002), ink);
+      ln.position.set(k === 0 ? -0.04 : -0.01, 0.16 - k * 0.03, 0.006); page.add(ln);
+    }
+    grp.add(page);
+    const from = new THREE.Vector3(-0.15, 0.2, 0);      // the page's upper corner hangs over the soil
+    page.updateMatrix(); from.applyMatrix4(page.matrix);
+    const to = new THREE.Vector3(from.x * 0.6, 0.4, from.z * 0.6);
+    const wm = new THREE.MeshStandardMaterial({ color: PAL.water, roughness: 0.2, metalness: 0, emissive: PAL.water, emissiveIntensity: 0.15, transparent: true, opacity: 0.9 });
+    const nDrops = 1 + Math.round(3 * wri);
+    for (let k = 0; k < nDrops; k++) {
+      const d = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), wm); d.scale.y = 1.35;
+      d.userData = { type: 'plant', rid: r.id };
+      const ph = k / nDrops; d.position.lerpVectors(from, to, ph); grp.add(d);
+      drips.push({ mesh: d, from, to, phase: ph });
+    }
+  }
+
+  // the plant's own roots: depth and spread grow with the design score (none under a seed yet)
   const rootMat = new THREE.MeshStandardMaterial({ color: PAL.root, roughness: 0.95, transparent: true, opacity: 0.92 });
-  const nRoots = 3 + Math.round(5 * des), depth = 0.5 + 1.3 * des;
+  const nRoots = PHASE === 'ideation' ? 0 : PHASE === 'developing' ? 2 + Math.round(2 * des) : 3 + Math.round(5 * des), depth = (PHASE === 'developing' ? 0.3 : 0.5) + (PHASE === 'developing' ? 0.5 : 1.3) * des;
   for (let k = 0; k < nRoots; k++) {
     const a = k * GOLD + R(), spread = 0.25 + 0.6 * R() * (0.5 + des);
     const pts = [new THREE.Vector3(0, -0.18, 0), new THREE.Vector3(Math.cos(a) * spread * 0.4, -0.18 - depth * 0.35, Math.sin(a) * spread * 0.4),
@@ -284,9 +369,10 @@ export function growPlant(r, opts) {
     rm.userData = { type: 'plant', rid: r.id }; grp.add(rm);
   }
 
-  const scale = 0.85 + 0.25 * clamp((r.score || 0) / 100, 0, 1);
+  const scale = 1;      // S54: the size no longer follows the score; the phase sets the form
   grp.scale.setScalar(scale);
-  return { group: grp, picks, tips, sway, height: (kind === 'fern' ? 1.6 : kind === 'cactus' ? 2.2 : 2.6) * scale };
+  const height = young ? youngH : (kind === 'fern' ? 1.6 : kind === 'cactus' ? 2.2 : 2.6) * (PHASE === 'drafting' ? 0.88 : 1);
+  return { group: grp, picks, tips, sway, drips, scale, height: height * scale };
 }
 
 /* ------------------------------------------------------------------ the garden */
@@ -456,7 +542,9 @@ export function createGarden(canvas, labels, hooks) {
       const sub = p.r.submission || {}, phase = sub.state && sub.state !== 'drafting' ? sub.word : (p.r.ready ? 'Ready to submit' : '');
       const al = p.r.alert;
       const star = al ? '<b class="star' + (al.urgent ? ' urgent' : '') + '" title="' + esc(al.first.title + ' ' + (al.first.overdue ? 'is overdue' : 'is due ' + (al.first.days === 0 ? 'today' : al.first.days === 1 ? 'tomorrow' : 'in ' + al.first.days + ' days'))) + '">★' + (al.items.length > 1 ? al.items.length : '') + '</b>' : '';
-      const el = mk('plant', '<i></i>' + esc(p.r.short || p.r.name) + ' <small>' + (phase ? esc(phase) + ' · ' : '') + esc(p.r.score) + '%</small>' + star, p.r.color, () => select(p.r.id));
+      // S54: the label names the phase (what the plant shows); the number is a .pct span the "% shown/hidden" switch can hide
+      const word = phase || p.r.phase_word || '';
+      const el = mk('plant', '<i></i>' + esc(p.r.short || p.r.name) + ' <small>' + esc(word) + '<span class="pct">' + (word ? ' · ' : '') + esc(p.r.score) + '%</span></small>' + star, p.r.color, () => select(p.r.id));
       labelEls.push({ el, kind: 'plant', prio: 0, p, at: () => p.group.localToWorld(new THREE.Vector3(0, p.height / p.group.scale.x + 0.25, 0)) });
       for (const t of p.tips) {
         if (!t.branch || t.branch.id === '_bud') continue;
@@ -609,8 +697,9 @@ export function createGarden(canvas, labels, hooks) {
     camera.lookAt(view.target);
     if (grow < 1) grow = Math.min(1, grow + 0.018);
     for (const p of plants) {
-      const s = ease(grow) * (0.85 + 0.25 * clamp((p.r.score || 0) / 100, 0, 1));
+      const s = ease(grow) * (p.scale || 1);
       p.group.scale.setScalar(Math.max(0.001, s));
+      if (!reduce) for (const d of p.drips || []) d.mesh.position.lerpVectors(d.from, d.to, (t * 0.7 + d.phase) % 1);
       if (!reduce) for (const w of p.sway) { w.g.rotation.z = Math.sin(t * 1.1 + w.phase) * w.amp * amp; w.g.rotation.x = Math.cos(t * 0.9 + w.phase) * w.amp * 0.6 * amp; }
       const dim = focus && focus !== p.r.id;
       p.group.traverse(o => { if (o.isMesh && o.material && o.material.opacity !== undefined && !o.userData.keep) { o.material.transparent = true; o.material.opacity = dim ? 0.28 : (o.material.userData.base ?? (o.material.userData.base = o.material.opacity)); } });
