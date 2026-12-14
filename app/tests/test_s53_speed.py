@@ -98,5 +98,42 @@ class Speed(HubBase):
         self.assertEqual(g["pending"], [])
 
 
+class Engine(unittest.TestCase):
+    def test_number_tracer_matches_rounding_every_number(self):
+        import random
+        from lemmata.engine.checks import _tracer
+        rnd = random.Random(7)
+        xs = [round(rnd.uniform(-2, 120), rnd.choice([1, 2, 3, 6])) for _ in range(5000)] + [rnd.random() for _ in range(5000)] + [float("inf")]
+        vals = [(round(rnd.uniform(-2, 110), d), d) for d in (1, 2, 3) for _ in range(300)]
+        vals += [(round(f * x, d), d) for x in rnd.sample(xs[:-1], 300) for d in (1, 2, 3) for f in (1, 100)]
+        tr = _tracer(xs)
+        fin = [x for x in xs if x != float("inf")]
+        for v, d in vals:
+            self.assertEqual(tr(v, d), v in ({round(x, d) for x in fin} | {round(100 * x, d) for x in fin}), (v, d))
+
+    def test_mentions_are_searched_once_per_scan(self):
+        from unittest import mock
+        from lemmata.engine import setup as SM
+
+        class G:
+            paper, bib_entries, nodes = None, [], {}
+        g = G()
+        calls = []
+        real = SM.mentions
+
+        def spy(items, *a):
+            calls.append(sorted(items))
+            return real(items, *a)
+        with mock.patch.object(SM, "mentions", side_effect=spy):
+            a = {"x": {"tokens": ["adam"]}, "y": {"tokens": ["sgd"]}}
+            SM._mentions_cached(a, g, {})
+            b = {"x2": {"tokens": ["adam"]}, "z": {"tokens": ["lstm"]}}
+            SM._mentions_cached(b, g, {})
+        self.assertEqual(calls, [["x", "y"], ["z"]])
+        self.assertEqual(b["x2"]["paper"], a["x"]["paper"])
+        b["x2"]["paper"]["n"] = 99      # a copy, not the remembered one
+        self.assertNotEqual(g._mentions_memo[(("adam",), ())][0]["n"], 99)
+
+
 if __name__ == "__main__":
     unittest.main()

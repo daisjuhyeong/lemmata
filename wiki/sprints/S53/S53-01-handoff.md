@@ -29,6 +29,16 @@ last_reviewed: 2026-12-14
 - `hub/garden.py`: an old in-memory read is answered at once and read again in the background (`refreshing`); a research
   with a last copy on disk waits at most QUICK = 0.4 s.
 
+**Measured on the Mac mini (preview data, before):** mcd-extension dominates. Cold scan 15 s, of which about 13 s is the
+untraced-numbers check (checks.py: every number in ~1,575 code files rounded to every paper precision, 53 M round() calls);
+its garden takes 4 to 6 s even on a warm engine because setup.mentions() searched every paper line and code file three times
+(Setup, baselines, to-do). Other projects: 0.4 to 2.7 s. Static files: about 2 ms each on the machine itself.
+
+**Also done (engine)**
+- `engine/checks.py` `_tracer`: the numbers are sorted once and each paper number checks only its neighbours, with the same
+  round() test as before (same answers; a test compares both on random data).
+- `engine/setup.py` `_mentions_cached`: mentions remembered on the scanned graph per item's tokens, so a garden read searches once.
+
 **Measured** (this container, 4 projects with a simulated 1.5 s read each, headless Chrome; painted / up to date):
 before 2.4 s / 2.5 s first visit, 2.2 s / 2.3 s coming back; after 1.6 s / 2.8 s first visit (empty browser), 0.7 s / 2.2 s
 coming back. Tests: app/tests/test_s53_speed.py.

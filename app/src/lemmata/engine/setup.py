@@ -6,6 +6,7 @@ For every item: which experiments use it and in what role, which claims those ex
 the code mention it, and a few checks (a metric read in two directions, a baseline missing on some datasets, a dataset
 or method the paper never names). Rules only: no language model, nothing is run.
 """
+import copy
 import re
 
 from .claims import detex
@@ -148,6 +149,26 @@ def mentions(items, P, bib, nodes, trees):
             if len(keep) >= MAX_HITS:
                 break
         it["code"] = {"n": it["code"]["n"], "files": len({h["path"] for h in it["code"]["hits"]}), "hits": keep}
+
+
+def _mentions_cached(items, G, trees):
+    """mentions(), remembered on the scanned graph G per item's tokens (S53). Setup, the baselines and the to-do list each
+    build the Setup document, so one garden read searched every paper line and code file three times (about 5 s for a
+    paper with a large code repo). G is rebuilt on every scan, so a sync starts afresh."""
+    try:
+        memo = G.__dict__.setdefault("_mentions_memo", {})
+    except AttributeError:      # a graph without a __dict__: no memo
+        return mentions(items, getattr(G, "paper", None), getattr(G, "bib_entries", None), G.nodes, trees)
+    key = lambda it: (tuple(it["tokens"]), tuple(sorted(trees)))
+    todo = {k: it for k, it in items.items() if key(it) not in memo}
+    if todo:
+        mentions(todo, getattr(G, "paper", None), getattr(G, "bib_entries", None), G.nodes, trees)
+        for it in todo.values():
+            memo[key(it)] = (copy.deepcopy(it["paper"]), copy.deepcopy(it["code"]))
+    for k, it in items.items():
+        if k not in todo:
+            pp, cc = memo[key(it)]
+            it["paper"], it["code"] = copy.deepcopy(pp), copy.deepcopy(cc)
 
 
 def build(E, G=None, trees=None):
@@ -371,7 +392,7 @@ def build(E, G=None, trees=None):
         it["tokens"] = _tokens(it["name"], it["aliases"] + (list(method.get("aliases") or []) if method and it.get("role") == "ours" and it["kind"] == "method" else [])
                                + (list(base.get("aliases") or []) if base and it.get("role") == "base" and it["kind"] == "method" else []))
     if G is not None:
-        mentions(items, getattr(G, "paper", None), getattr(G, "bib_entries", None), G.nodes, trees)
+        _mentions_cached(items, G, trees)
     else:
         for it in items.values():
             it["paper"], it["code"] = {"n": 0, "lines": [], "cites": [], "appendix_only": False, "main_n": 0}, {"n": 0, "files": 0, "hits": []}

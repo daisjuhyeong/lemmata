@@ -1,4 +1,5 @@
 """The 8 integrity checks (data-model 6). Neutral wording; every finding carries evidence."""
+import bisect
 import hashlib
 import math
 import re
@@ -61,6 +62,27 @@ def _text_numbers(G, trees):
                 except ValueError:
                     pass
     return xs, files
+
+
+def _tracer(xs):
+    """traced(v, d): does some x in xs give v when rounded to d decimals, as is or as a percentage (100 * x)?
+    S53: it used to round every x to every precision the paper uses (a code repo with millions of numbers in its result
+    files made that 50 million round() calls, about 15 s per scan). Now the numbers are sorted once and each paper number
+    looks only at the few x near it, then checks those with the same round() as before."""
+    xs = sorted({x for x in xs if math.isfinite(x)})
+    memo = {}
+
+    def near(lo, hi):
+        return xs[bisect.bisect_left(xs, lo):bisect.bisect_right(xs, hi)]
+
+    def traced(v, d):
+        k = (v, d)
+        if k not in memo:
+            w = 10.0 ** -d
+            memo[k] = any(round(x, d) == v for x in near(v - w, v + w)) or \
+                any(round(100 * x, d) == v for x in near((v - w) / 100, (v + w) / 100))
+        return memo[k]
+    return traced
 
 
 def run(G, trees):
@@ -176,13 +198,10 @@ def run(G, trees):
             emit("undefined_ref", lab, 'Reference to "%s" has no matching label.' % lab, nodes, [P.ev(i, "ref") for i in uses[lab][:10]])
         # untraced numbers
         xs, nfiles = _text_numbers(G, trees)
-        index = {}
+        traced = _tracer(xs)
         found = {}
         for val, idx in P.numbers:
-            d = len(val.split(".")[1])
-            if d not in index:
-                index[d] = {round(x, d) for x in xs} | {round(100 * x, d) for x in xs}
-            if float(val) in index[d]:
+            if traced(float(val), len(val.split(".")[1])):
                 continue
             k = P.owner[idx]
             if k is None:
