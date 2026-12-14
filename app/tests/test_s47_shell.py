@@ -27,8 +27,9 @@ class ShellTest(unittest.TestCase):
     def test_seven_pages_in_the_sidebar_and_nothing_lost(self):
         main = self.app[self.app.index("const SIDE = ["):self.app.index("const SIDE_MORE")]
         more = self.app[self.app.index("const SIDE_MORE"):self.app.index("const MERGED_INTO")]
-        self.assertEqual(len(re.findall(r"\['[a-z]+', '[^']+'\]", main)), 7)
-        for k in ("graph", "baselines", "numbers", "checks", "notation", "changes", "timeline", "tasks", "ask"):
+        self.assertEqual(len(re.findall(r"\['[a-z]+', '[^']+'\]", main)), 8)      # S55 added Roots > Related works (the Baselines page, renamed)
+        self.assertIn("['baselines', 'Related works']", main)
+        for k in ("graph", "numbers", "checks", "notation", "changes", "timeline", "tasks", "ask"):
             self.assertIn("'%s'" % k, more)      # merged pages stay reachable until their content has moved
 
     def test_pages_load_the_shell_and_the_vs_code_tab_does_not_get_it(self):
