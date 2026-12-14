@@ -153,6 +153,21 @@
     S.flowOpts = opts;
     clear(box);
     if (S.flow) return flowCard(box);
+    // S56: one-click "Sign in with GitHub" on the public site when the hub has a GitHub App secret: the browser goes to
+    // GitHub and comes back signed in. The sign-in code stays as a fallback.
+    const web = S.status && S.status.github_web_login && (opts.kind === 'login' || opts.reconnect);
+    if (web && !opts.codeInstead) {
+      const appMode = !!S.status.github_app_install;
+      box.append(h('div', { class: 'card', id: 'signin-card' },
+        h('h2', null, opts.title || 'Sign in with GitHub'),
+        h('p', null, opts.text || (appMode ? 'GitHub asks you to authorize Lemmata. Lemmata reads only the repositories you choose, and never writes to them.'
+          : 'Signing in lets Lemmata see your GitHub repositories, so you can pick your code and your paper from a list.')),
+        errBox(err || loginError()),
+        h('div', { class: 'acts' },
+          h('a', { class: 'btn primary', id: 'gh-web', href: '/api/hub/login/github' + (opts.reconnect ? '?reconnect=1' : '') }, opts.button || 'Sign in with GitHub'),
+          h('button', { class: 'linkbtn small', id: 'gh-code', onclick: () => signInCard(box, null, Object.assign({}, opts, { codeInstead: true })) }, 'Use a sign-in code instead'))));
+      return;
+    }
     const priv = h('input', { type: 'radio', name: 'scope', id: 'scope-private', checked: S.privateRepos, onchange: () => { S.privateRepos = true; } });
     const pubOnly = h('input', { type: 'radio', name: 'scope', id: 'scope-public', checked: !S.privateRepos, onchange: () => { S.privateRepos = false; } });
     box.append(h('div', { class: 'card', id: 'signin-card' },
@@ -165,6 +180,19 @@
           h('span', { class: 'muted small' }, 'GitHub is asked only who you are. Choose this to try Lemmata on open-source work without granting repository access.')))),
       errBox(err),
       h('div', { class: 'acts' }, h('button', { class: 'btn primary', id: 'gh-start', onclick: () => startFlow(box) }, opts.button || 'Sign in with GitHub'))));
+  }
+  function loginError() {      // S56: why the GitHub round trip came back without a session (?login_error=<code>)
+    const c = new URLSearchParams(location.search).get('login_error');
+    if (!c) return null;
+    history.replaceState(null, '', location.pathname + location.hash);
+    return ({ denied: 'You cancelled on GitHub. Press Sign in with GitHub to try again.',
+      expired: 'That sign-in took too long or was started in another browser. Start again.',
+      login_expired: 'That sign-in took too long. Start again.',
+      not_invited: 'This Lemmata site is invite-only for now. Ask the person who sent you the link to add your GitHub name.',
+      site_full: 'This Lemmata site has reached its user limit for now.',
+      not_owner: 'This Lemmata site is private.',
+      wrong_account: 'You approved as a different GitHub account than this session. Sign in to GitHub as the right account and try again.' })[c]
+      || 'GitHub sign-in did not finish (' + c + '). Try again.';
   }
   async function startFlow(box) {
     const o = S.flowOpts || {};
@@ -389,7 +417,9 @@
         if (my !== seq) return;
         clear(list); clear(errs);
         if (!r.repos.length) list.append(h('li', { class: 'muted pad' }, q ? 'No repository matches “' + q + '”. Type part of its name, not a link.' :
+          r.install_url ? h('span', null, 'Lemmata cannot read any of your repositories yet. ', h('a', { href: r.install_url, target: '_blank', rel: 'noopener noreferrer' }, 'Choose repositories on GitHub ↗'), ', then refresh the list.') :
           (S.status.user && S.status.user.private_repos === false ? 'No public repositories found. You signed in for public repositories only; sign out and choose private access to see the rest.' : 'No repositories found.')));
+        if (r.install_url && !box.querySelector('.gh-install')) box.lastChild.append(' · ', h('a', { class: 'gh-install', href: r.install_url, target: '_blank', rel: 'noopener noreferrer' }, 'Let Lemmata read more repositories ↗'));
         for (const rp of r.repos) {
           const b = h('button', { 'aria-pressed': String(!!picked && picked.full_name === rp.full_name), onclick: () => {
             picked = rp; onPick(rp);

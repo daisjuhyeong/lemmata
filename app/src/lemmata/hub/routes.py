@@ -45,7 +45,9 @@ def extension_build(root=None):
     f = root / ("lemmata-%s.vsix" % v)
     return {"version": v, "file": f} if f.is_file() else None
 CAL_RE = re.compile(r"^/cal/([A-Za-z0-9_-]{1,80})/([A-Za-z0-9_-]{20,80})\.ics$")
-PUBLIC_API = {("GET", "/api/hub/status"), ("POST", "/api/hub/pair"), ("POST", "/api/hub/login/start"), ("GET", "/api/hub/login/poll")}
+PUBLIC_API = {("GET", "/api/hub/status"), ("POST", "/api/hub/pair"), ("POST", "/api/hub/login/start"), ("GET", "/api/hub/login/poll"),
+              ("GET", "/api/hub/login/github"), ("GET", "/api/hub/login/callback")}
+STATE_COOKIE = "lemmata_gh_state"     # S56: binds a "Sign in with GitHub" round trip to the browser that started it
 EVENTS = {"tutorial_shown", "tutorial_done", "tutorial_skipped", "view_open", "view_switch", "project_created", "project_opened", "claim_confirmed",
           "claim_rejected", "claim_linked", "feedback_added", "task_done", "ask", "digest_sent", "signup", "useful_yes", "useful_no"}
 MAX_EVENTS_FILE = 20 * 1024 * 1024
@@ -223,6 +225,12 @@ class HubHandler(Handler):
     def _is_admin(self, dev):
         o = self.hub.cfg.load().get("owner")
         return bool(dev) and bool(o) and (self._user(dev) or "").lower() == o.lower()
+
+    def _garden(self, out, dev):
+        """S56: the garden's folder on the hub's disk (it names the Mac's user account) is shown to the owner only."""
+        if not self._is_admin(dev):
+            out = {k: v for k, v in out.items() if k != "folder"}
+        return self._json(out)
 
     def _via_public(self):
         return self.hub.guard.is_public(self.headers.get("Host"))
@@ -404,8 +412,10 @@ class HubHandler(Handler):
                   "signup": c.get("signup", "owner") if pub else None,
                   "paired": bool(dev) if pub else bool(hub.auth.devices()), "github_connected": bool(acct) if dev else (False if pub else bool(hub.gh.stored())),
                   "github_configured": bool(c.get("github_client_id")),
+                  "github_web_login": bool(pub and hub.gh.web_ready()),      # S56: one-click "Sign in with GitHub"
+                  "github_app_install": hub.gh.install_url() if pub else None,
                   "github_needs_reauth": bool(acct and acct.get("needs_reauth")),
-                  "owner": c.get("owner") if dev else None, "is_admin": self._is_admin(dev),
+                  "owner": c.get("owner") if self._is_admin(dev) else None, "is_admin": self._is_admin(dev),
                   "user": acct, "device": dev["name"] if dev else None,
                   "start_view": (acct or {}).get("view") or (acct or {}).get("variant"), "variant": (acct or {}).get("variant")}
             if dev:      # S31: which build this hub runs, so "I do not see the new page" can be answered from the website
@@ -470,6 +480,47 @@ class HubHandler(Handler):
                 hub.log_event(login, "signup", v=res["user"].get("variant"))
             return self._send(200, json.dumps({"state": "ok", "user": res["user"]}).encode(), "application/json; charset=utf-8",
                               {"Set-Cookie": cookie_header(token, secure=pub)})
+        # --- S56: "Sign in with GitHub" (web flow): the site -> GitHub -> back here. Needs the GitHub App's secret on the hub.
+        if (method, r) == ("GET", "/login/github"):
+            if not hub.public_mode() or not pub:
+                raise ApiError(404, "not_found", "This hub is private. Pair this device with a code instead.")
+            if not hub.allow("login", 30):
+                raise ApiError(429, "busy", "Too many sign-ins right now. Try again in a minute.")
+            sdev, _ = self._session()
+            expect = (sdev or {}).get("user") if q.get("reconnect") == "1" else None
+            state, url = hub.gh.web_start(c["public_url"].rstrip("/") + "/api/hub/login/callback", expect=expect)
+            return self._send(302, b"", "text/plain; charset=utf-8",
+                              {"Location": url, "Set-Cookie": "%s=%s; HttpOnly; Secure; SameSite=Lax; Path=/api/hub/login; Max-Age=600" % (STATE_COOKIE, state)})
+        if (method, r) == ("GET", "/login/callback"):
+            if not hub.public_mode() or not pub:
+                raise ApiError(404, "not_found", "unknown sign-in")
+            clear = "%s=; HttpOnly; Secure; SameSite=Lax; Path=/api/hub/login; Max-Age=0" % STATE_COOKIE
+            state = q.get("state") or ""
+            mine = None
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                k, _, v = part.strip().partition("=")
+                if k == STATE_COOKIE:
+                    mine = v
+            def back(code):
+                return self._send(302, b"", "text/plain; charset=utf-8", {"Location": "/?login_error=" + code, "Set-Cookie": clear})
+            if q.get("error"):          # the person pressed Cancel on GitHub
+                hub.gh.web_flows.pop(state, None)
+                return back("denied")
+            if not mine or not hmac.compare_digest(mine, state):
+                return back("expired")
+            try:
+                res = hub.gh.web_finish(state, q.get("code"))
+            except GitHubError as e:
+                return back(e.code if re.match(r"^[a-z_]{1,40}$", e.code or "") else "error")
+            login = res["login"]
+            sdev, _ = self._session()
+            if sdev and (sdev.get("user") or "").lower() == login.lower() and sdev.get("kind") == "web":
+                return self._send(302, b"", "text/plain; charset=utf-8", {"Location": "/", "Set-Cookie": clear})     # a reconnect keeps its session
+            first = not any((d.get("user") or "").lower() == login.lower() for d in hub.auth._load()["devices"])
+            token, _did = hub.auth.new_device("Browser", user=login, kind="web")
+            if first:
+                hub.log_event(login, "signup", v=(res.get("user") or {}).get("variant"))
+            return self._send(302, b"", "text/plain; charset=utf-8", {"Location": "/", "Set-Cookie": [clear, cookie_header(token, secure=True)]})
         user = self._user(dev)
         if (method, r) == ("POST", "/session/logout"):
             self._body()
@@ -574,8 +625,8 @@ class HubHandler(Handler):
             elif method != "GET":
                 raise ApiError(405, "method_not_allowed", "method not allowed")
             # a garden change (goal, root, on-going, colour) touches no research: answer from the last read of each one
-            return self._json(gardenhub.build(hub.mgr, user, owner, hub.data, q.get("today") if gardenhub.DATE_RE.match(q.get("today") or "") else None,
-                                              reuse=gardenhub.MEMO_ACT if method == "POST" else gardenhub.MEMO_LOAD))
+            return self._garden(gardenhub.build(hub.mgr, user, owner, hub.data, q.get("today") if gardenhub.DATE_RE.match(q.get("today") or "") else None,
+                                                reuse=gardenhub.MEMO_ACT if method == "POST" else gardenhub.MEMO_LOAD), dev)
         if (method, r) == ("GET", "/garden/plant"):      # S47: the pot beside the project pages
             row = planthub.one(hub.mgr, user, c.get("owner"), hub.data, q.get("id") or "")
             if row is None:
@@ -590,7 +641,7 @@ class HubHandler(Handler):
             with a.lock:
                 a.engine.garden_mark(body.get("item"), body.get("state"), body.get("note"))
             gardenhub.forget(pid)
-            return self._json(gardenhub.build(hub.mgr, user, c.get("owner"), hub.data, reuse=gardenhub.MEMO_ACT))
+            return self._garden(gardenhub.build(hub.mgr, user, c.get("owner"), hub.data, reuse=gardenhub.MEMO_ACT), dev)
         if (method, r) == ("POST", "/garden/venue"):      # the venue a research aims at; its due dates join the calendars
             body = self._body()
             pid = body.get("research")
@@ -606,7 +657,7 @@ class HubHandler(Handler):
                 else:
                     a.engine.target_venue(body.get("name"), yr)
             gardenhub.forget(pid)
-            return self._json(gardenhub.build(hub.mgr, user, c.get("owner"), hub.data, reuse=gardenhub.MEMO_ACT))
+            return self._garden(gardenhub.build(hub.mgr, user, c.get("owner"), hub.data, reuse=gardenhub.MEMO_ACT), dev)
         if (method, r) == ("GET", "/admin/ab"):
             if not self._is_admin(dev):
                 raise ApiError(404, "not_found", "unknown route")

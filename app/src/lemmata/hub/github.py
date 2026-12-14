@@ -1,8 +1,15 @@
-"""GitHub device flow, repo listing and per-command git auth. No client secret anywhere."""
+"""GitHub sign-in (device flow, and since S56 the web flow with a GitHub App), repo listing and per-command git auth.
+
+The device flow needs no client secret. The web flow ("Sign in with GitHub" -> GitHub -> back to the site) needs the app's
+client secret; it is set only on the hub machine (`lemmata hub github-app`) and kept in hub/github_client_secret (0600).
+With a GitHub App (`github_app_slug` set) a sign-in reads only the repositories the person chose when installing the app,
+with read-only access, instead of the OAuth `repo` scope (ADR-018)."""
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import secrets as _secrets
 import re
 import threading
 import time
@@ -43,6 +50,8 @@ SCOPE_PUBLIC = "read:user"          # sign in only; public repositories need no 
 VARIANTS = ("claims", "inbox", "timeline", "ask")
 REPO_CACHE_TTL = 120
 MAX_FLOWS = 200
+WEB_FLOW_TTL = 600                   # a "Sign in with GitHub" round trip must come back within ten minutes
+SCOPE_APP = "app"                    # marks a GitHub App sign-in: access is what the app was granted, not an OAuth scope
 REFRESH_EARLY = 600                  # renew a sign-in this many seconds before GitHub ends it
 
 
@@ -53,6 +62,7 @@ class GitHub:
     def __init__(self, data, cfg):
         self.data, self.cfg = data, cfg
         self.flows = {}      # flow id -> {"device_code","interval","expires","scope","expect"}
+        self.web_flows = {}  # state -> {"verifier","redirect","expires","expect"} (S56 web flow)
         self._repos = {}     # login -> (time, [repo dicts])
         self._lock = threading.Lock()
         self._rlock = threading.RLock()   # one renewal of a sign-in at a time (a refresh token works once)
@@ -122,8 +132,13 @@ class GitHub:
                 return True
             c = self.cfg.load()
             try:
-                r = self._http("POST", c["github_web"].rstrip("/") + "/login/oauth/access_token",
-                               {"client_id": c["github_client_id"], "grant_type": "refresh_token", "refresh_token": s["refresh"]})
+                form = {"client_id": c["github_client_id"], "grant_type": "refresh_token", "refresh_token": s["refresh"]}
+                if s.get("via") == "web":       # only a device-flow token renews without the client secret
+                    sec = self.client_secret()
+                    if not sec:
+                        return False
+                    form["client_secret"] = sec
+                r = self._http("POST", c["github_web"].rstrip("/") + "/login/oauth/access_token", form)
             except GitHubError:
                 return None
             if "access_token" not in r:
@@ -164,7 +179,7 @@ class GitHub:
         s = self.stored(login)
         if not s:
             return None
-        return {"login": s.get("login"), "name": s.get("name"), "avatar_url": s.get("avatar_url"), "private_repos": "repo" in (s.get("scope") or SCOPE).split(),
+        return {"login": s.get("login"), "name": s.get("name"), "avatar_url": s.get("avatar_url"), "private_repos": "repo" in (s.get("scope") or SCOPE).split() or s.get("scope") == SCOPE_APP,
                 "needs_reauth": bool(s.get("needs_reauth")), "variant": s.get("variant"), "view": s.get("view"),
                 # S31: does GitHub end this sign-in by itself, and does the hub renew it? (answers "why must I sign in again")
                 "expires": bool(s.get("expires")), "renews": bool(s.get("refresh")), "renewed": int(s.get("refreshes") or 0),
@@ -234,6 +249,112 @@ class GitHub:
             raise GitHubError(502, "github_error", "GitHub answered HTTP %d" % e.code)
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise GitHubError(502, "github_unreachable", "Could not reach GitHub: %s" % scrub(getattr(e, "reason", e), token))
+
+    # --- S56: GitHub App and the web flow
+    def client_secret(self):
+        try:
+            v = (self.data.hub / "github_client_secret").read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+        return v or None
+
+    def set_client_secret(self, value):
+        p = self.data.hub / "github_client_secret"
+        if not value:
+            try:
+                p.unlink()
+            except FileNotFoundError:
+                pass
+            return
+        write_private(p, value.strip() + "\n")
+
+    def app_slug(self):
+        v = self.cfg.load().get("github_app_slug")
+        return v if isinstance(v, str) and re.match(r"^[a-z0-9][a-z0-9-]{0,62}$", v) else None
+
+    def install_url(self):
+        """Where a person chooses which repositories the GitHub App may read (None without an app)."""
+        slug = self.app_slug()
+        return "%s/apps/%s/installations/new" % (self.cfg.load()["github_web"].rstrip("/"), slug) if slug else None
+
+    def web_ready(self):
+        return bool(self.cfg.load().get("github_client_id")) and bool(self.client_secret())
+
+    def web_start(self, redirect, expect=None):
+        """-> (state, the GitHub URL to send the browser to). PKCE (S256) plus a one-time state bound to the browser."""
+        if not self.web_ready():
+            raise GitHubError(404, "no_web_login", "This site has no GitHub App secret set. Use the sign-in code instead.")
+        now = time.time()
+        with self._lock:
+            for k in [k for k, v in self.web_flows.items() if v["expires"] < now]:
+                self.web_flows.pop(k, None)
+            if len(self.web_flows) >= MAX_FLOWS:
+                raise GitHubError(429, "busy", "Too many sign-ins are in progress. Try again in a minute.")
+            state = _secrets.token_urlsafe(24)
+            verifier = _secrets.token_urlsafe(48)
+            self.web_flows[state] = {"verifier": verifier, "redirect": redirect, "expires": now + WEB_FLOW_TTL, "expect": expect}
+        c = self.cfg.load()
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        q = {"client_id": c["github_client_id"], "redirect_uri": redirect, "state": state,
+             "code_challenge": challenge, "code_challenge_method": "S256", "allow_signup": "true"}
+        if not self.app_slug():
+            q["scope"] = SCOPE        # an OAuth app asks for scopes; a GitHub App's access is set by its installation
+        if expect:
+            q["login"] = expect
+        return state, "%s/login/oauth/authorize?%s" % (c["github_web"].rstrip("/"), urllib.parse.urlencode(q))
+
+    def web_finish(self, state, code):
+        """Trade GitHub's one-time code for a token. -> {"login", "user"}. Raises GitHubError (403 when not admitted)."""
+        with self._lock:
+            p = self.web_flows.pop(state, None) if isinstance(state, str) else None
+        if not p or time.time() > p["expires"]:
+            raise GitHubError(400, "login_expired", "That sign-in link has expired. Start again.")
+        if not isinstance(code, str) or not code or len(code) > 200:
+            raise GitHubError(400, "bad_request", "GitHub did not send a sign-in code.")
+        c = self.cfg.load()
+        r = self._http("POST", c["github_web"].rstrip("/") + "/login/oauth/access_token",
+                       {"client_id": c["github_client_id"], "client_secret": self.client_secret() or "", "code": code,
+                        "redirect_uri": p["redirect"], "code_verifier": p["verifier"]})
+        if "access_token" not in r:
+            raise GitHubError(502, "github_error", "GitHub did not accept the sign-in: %s" % scrub(r.get("error_description") or r.get("error") or "no token"))
+        token = r["access_token"]
+        u = self._http("GET", c["github_api"].rstrip("/") + "/user", token=token)
+        login = u.get("login") or ""
+        if not LOGIN_RE.match(login):
+            raise GitHubError(502, "github_error", "GitHub did not return a user name")
+        if p.get("expect") and p["expect"].lower() != login.lower():
+            raise GitHubError(403, "wrong_account", "You approved as %s, but this session belongs to %s." % (login, p["expect"]))
+        self._admit(login, c)
+        if not c.get("owner"):
+            self.cfg.update(owner=login)
+        life = self._lifetime(r)
+        life["via"] = "web"
+        self.save(token, u, scope=SCOPE_APP if self.app_slug() else (r.get("scope") or SCOPE).replace(",", " "), login=login, life=life)
+        return {"login": login, "user": self.user_public(login)}
+
+    def _app_repos(self, token, login):
+        """Repositories this person reaches through the GitHub App: their installations, then each one's repositories."""
+        api = self.cfg.load()["github_api"].rstrip("/")
+        out = []
+        inst = self._http("GET", "%s/user/installations?per_page=100" % api, token=token, login=login)
+        for i in (inst.get("installations") or [])[:20] if isinstance(inst, dict) else []:
+            iid = i.get("id")
+            if not isinstance(iid, int):
+                continue
+            for page in range(1, 6):
+                d = self._http("GET", "%s/user/installations/%d/repositories?per_page=100&page=%d" % (api, iid, page), token=token, login=login)
+                items = d.get("repositories") if isinstance(d, dict) else None
+                if not isinstance(items, list):
+                    break
+                out += items
+                if len(items) < 100:
+                    break
+        seen, uniq = set(), []
+        for r in out:
+            if r.get("full_name") and r["full_name"] not in seen:
+                seen.add(r["full_name"])
+                uniq.append(r)
+        return uniq
 
     # --- device flow
     def start(self, flow="owner", private=True, expect=None):
@@ -310,7 +431,7 @@ class GitHub:
         self._admit(login, c)
         if not c.get("owner"):
             self.cfg.update(owner=login)
-        self.save(token, u, scope=p.get("scope"), login=login, life=self._lifetime(r))
+        self.save(token, u, scope=SCOPE_APP if self.app_slug() else p.get("scope"), login=login, life=dict(self._lifetime(r), via="device"))
         return {"state": "ok", "user": self.user_public(login), "login": login}
 
     def check(self, login=None):
@@ -375,7 +496,9 @@ class GitHub:
         else:
             api = self.cfg.load()["github_api"].rstrip("/")
             out = []
-            for page in range(1, 6):
+            if (self.stored(login) or {}).get("scope") == SCOPE_APP:
+                out = self._app_repos(token, login)
+            for page in range(1, 6) if (self.stored(login) or {}).get("scope") != SCOPE_APP else ():
                 url = "%s/user/repos?%s" % (api, urllib.parse.urlencode({"affiliation": "owner,collaborator,organization_member",
                                                                           "sort": "pushed", "per_page": 100, "page": page}))
                 items = self._http("GET", url, token=token, login=login)
@@ -391,4 +514,7 @@ class GitHub:
         if q:
             res = [r for r in res if q in r["full_name"].lower() or q in (r["description"] or "").lower()]
         res.sort(key=lambda r: r["pushed_at"] or "", reverse=True)
-        return {"repos": res}
+        out = {"repos": res}
+        if (self.stored(login) or {}).get("scope") == SCOPE_APP:
+            out["install_url"] = self.install_url()      # "Choose which repositories Lemmata can read" on GitHub
+        return out
