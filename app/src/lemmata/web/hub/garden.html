@@ -8,6 +8,11 @@
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="garden.css">
+<!-- S53: fetch every script of the garden at once instead of one after another (garden.js -> garden3d.js -> three.js) -->
+<link rel="modulepreload" href="garden.js">
+<link rel="modulepreload" href="garden-table.js">
+<link rel="modulepreload" href="garden3d.js">
+<link rel="modulepreload" href="vendor/three-garden.min.js">
 </head>
 <body class="garden-page">
 <header class="g-top">

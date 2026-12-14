@@ -2,7 +2,6 @@
    and goals per research, and what is on-going with one click (or one key) to where it is done.
    Contract: GET/POST /api/hub/garden, POST /api/hub/garden/mark (hub/garden.py, engine/garden.py). Plain ES modules, no
    build step, nothing fetched from another site. In the desktop app (Tauri) external links open in the system's apps. */
-import { createGarden } from './garden3d.js';
 import { createTable } from './garden-table.js';
 
 (function theme() { try { let v = JSON.parse(localStorage.getItem('lemmata.theme') || '"system"'); if (v !== 'light' && v !== 'dark') v = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; document.documentElement.dataset.theme = v; } catch (e) { /* light */ } })();
@@ -63,11 +62,27 @@ const S = {
 };
 const R = id => (S.data.research || []).find(r => r.id === id);
 
-/* ---------- boot ---------- */
+/* ---------- boot ----------
+   S53, a faster first load. The 3D garden (garden3d.js and the 580 KB three.js) loads beside the request for the data
+   instead of before it, and the garden as last seen (kept in this browser) is drawn at once while the hub answers; the
+   hub's answer then updates it in place, without growing it again. */
+let createGarden = null;
+const G3D = import('./garden3d.js').then(m => { createGarden = m.createGarden; }, e => { console.warn('Lemmata: 3D garden unavailable', e); });
+const LAST_DAYS = 14;      // an older copy is not worth showing first
+async function firstPaint() {
+  let last = null; try { last = JSON.parse(localStorage.getItem('lemmata.garden.last') || 'null'); } catch (e) { /* none */ }
+  if (!last || !last.data || !(last.data.research || []).length || !(Date.now() - Date.parse(last.at) < LAST_DAYS * 864e5)) return;
+  await G3D;
+  if (S.data) return;      // the hub answered first
+  S.data = last.data; S.early = true;
+  render(); S.shown = true;
+}
+
 async function load(again) {
+  if (!again) firstPaint();
   const slow = again ? 0 : setTimeout(() => { if (!S.data) $('g-loading').textContent = 'Reading your research. The first time after Lemmata starts can take a minute…'; }, 5000);
   try {
-    S.data = await api('GET', '/api/hub/garden?today=' + iso(new Date()), undefined, 90000);
+    S.data = await api('GET', '/api/hub/garden?today=' + iso(new Date()), undefined, 90000); S.early = false;
     try { localStorage.setItem('lemmata.garden.last', JSON.stringify({ at: new Date().toISOString(), data: S.data })); } catch (e) { /* full or private */ }
   } catch (e) {
     if (e.status === 401) { location.replace('/'); return; }
@@ -75,19 +90,24 @@ async function load(again) {
     // offline (the hub is asleep, or Tailscale is off): show the garden as it was last seen, read-only
     let last = null; try { last = JSON.parse(localStorage.getItem('lemmata.garden.last') || 'null'); } catch (x) { /* none */ }
     if (!e.network || !last) { $('g-loading').textContent = e.message; S.data = S.data || { research: [], roots: [], suggested: [], calendar: [], ongoing: [], goals: [], pending: [], errors: [] }; renderCal(); renderOngoing(); return; }
-    S.data = last.data; S.offline = last.at;
+    S.data = last.data; S.offline = last.at; S.early = false;
   } finally { clearTimeout(slow); }
-  render();
+  await G3D;
+  render(!!S.shown); S.shown = true;
   if (S.offline) toast('Lemmata is not reachable. This is your garden as of ' + new Date(S.offline).toLocaleString() + '.');
-  // research still being read on the hub: ask again in a few seconds, for up to about three minutes
-  if ((S.data.pending || []).length && (S.polls = (S.polls || 0) + 1) < 45) setTimeout(() => load(true), 4000);
+  // research still being read on the hub: ask again in a few seconds, for up to about three minutes; research shown from
+  // its last read while the hub reads it again ("refreshing"): ask again sooner
+  const pend = (S.data.pending || []).length, refr = (S.data.refreshing || []).length;
+  if ((pend || refr) && (S.polls = (S.polls || 0) + 1) < 45) setTimeout(() => load(true), pend ? 4000 : 1500);
 }
 function status() {
   const d = S.data || {}, el = $('g-status'), parts = [];
   const names = xs => xs.map(x => x.name || x.id).join(', ');
   if ((d.pending || []).length) parts.push('Still reading ' + names(d.pending) + '…');
-  const stale = (d.research || []).filter(r => r.stale);
+  const refr = d.refreshing || [];
+  const stale = (d.research || []).filter(r => r.stale && !refr.includes(r.id));
   if (stale.length) parts.push(names(stale) + ': shown as last read');
+  if (S.early || refr.length) parts.push('Updating…');
   if ((d.errors || []).length) parts.push('Could not read ' + d.errors.map(x => (x.name || x.id) + ' (' + x.error + ')').join(', '));
   el.textContent = parts.join(' · '); el.hidden = !parts.length;
   const empty = !(d.research || []).length && !(d.pending || []).length && !(d.errors || []).length;
@@ -96,9 +116,9 @@ function status() {
   else if (!(d.research || []).length && (d.pending || []).length) { ld.textContent = 'Reading your research. The first time after Lemmata starts can take a minute…'; ld.hidden = false; }
 }
 const whenWord = x => x.overdue ? 'overdue' : x.days === 0 ? 'today' : x.days === 1 ? 'tomorrow' : 'in ' + x.days + ' days';
-function render() {
-  hero(); chips(); renderGarden(); renderTable(); renderCal(); renderOngoing(); status();
-  if (S.focus) openDrawer(S.focus);
+function render(quiet) {
+  hero(); chips(); renderGarden(quiet); renderTable(); renderCal(); renderOngoing(); status();
+  if (S.focus && !(quiet && $('g-drawer').contains(document.activeElement))) openDrawer(S.focus);      // don't redraw a drawer being typed in
 }
 
 function hero() {
@@ -142,10 +162,10 @@ function focusOn(rid) {
 }
 
 /* ---------- garden ---------- */
-function renderGarden() {
+function renderGarden(quiet) {
   $('g-loading').hidden = true;
   if (!S.garden) {
-    S.garden = createGarden($('g-canvas'), $('g-labels'), {
+    S.garden = createGarden && createGarden($('g-canvas'), $('g-labels'), {
       onFocus: rid => { if (rid) { S.focus = rid; S.rootFocus = null; openDrawer(rid); } else { S.focus = null; if (!S.rootFocus) closeDrawer(); } chips(); pointAt(); },
       onBranch: (rid, b) => { S.focus = rid; S.drawerTab = 'branches'; S.branch = b.id; openDrawer(rid); },
       onLeaf: (rid, lf, b) => { S.focus = rid; S.drawerTab = 'branches'; S.branch = b && b.id; openDrawer(rid); },
@@ -155,8 +175,8 @@ function renderGarden() {
     });
     if (!S.garden) return fallback();
   }
-  S.garden.build(S.data);
-  if (S.focus) S.garden.select(S.focus);
+  S.garden.build(S.data, { quiet });
+  if (S.focus && !quiet) S.garden.select(S.focus);
   careSinceLastVisit();
 }
 // Work done since you last looked: water for what added something, pruning for what changed what was there.

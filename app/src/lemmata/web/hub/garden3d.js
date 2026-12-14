@@ -328,7 +328,9 @@ export function createGarden(canvas, labels, hooks) {
   function wake(motion) { const n = performance.now(); if (motion) motionAt = n; else renderUntil = Math.max(renderUntil, n + 400); if (!raf && visible) raf = requestAnimationFrame(frame); }
   const view = { az: -0.35, el: 0.32, dist: 14, target: new THREE.Vector3(0, 0.6, 0) };
   const goal = { az: view.az, el: view.el, dist: view.dist, target: view.target.clone() };
-  let width = 1, height = 1, t0 = performance.now(), grow = reduce ? 1 : 0;
+  // S53: the grow-in takes GROW_MS whatever the frame rate (it was a step per frame: about 0.9 s at 60 fps, twice that on a busy machine)
+  const GROW_MS = 900;
+  let width = 1, height = 1, t0 = performance.now(), grow = reduce ? 1 : 0, growAt = performance.now();
 
   function ground(w, d) {
     while (groundGrp.children.length) groundGrp.remove(groundGrp.children[0]);
@@ -366,7 +368,10 @@ export function createGarden(canvas, labels, hooks) {
     return m;
   }
 
-  function build(d) {
+  // opts.quiet (S53): new data for what is already on screen (the page's refresh after showing the last copy): no grow-in
+  // again and the camera stays where it is.
+  function build(d, opts) {
+    const quiet = !!(opts && opts.quiet) && plants.length > 0;
     data = d; wake(true);
     for (const p of plants) world.remove(p.group);
     for (const n of rootNodes) world.remove(n.mesh);
@@ -439,8 +444,9 @@ export function createGarden(canvas, labels, hooks) {
       }
     }
     buildLabels();
+    if (quiet) { if (focus && !plants.some(p => p.r.id === focus)) overview(true); return; }
     overview(true);
-    grow = reduce ? 1 : 0;
+    grow = reduce ? 1 : 0; growAt = performance.now();
   }
 
   function buildLabels() {
@@ -607,7 +613,7 @@ export function createGarden(canvas, labels, hooks) {
     if (!drag && !focus && !reduce) goal.az += 0.0006 * amp;      // a slow turn, only for a few seconds
     camera.position.set(view.target.x + view.dist * Math.cos(view.el) * Math.sin(view.az), view.target.y + view.dist * Math.sin(view.el), view.target.z + view.dist * Math.cos(view.el) * Math.cos(view.az));
     camera.lookAt(view.target);
-    if (grow < 1) grow = Math.min(1, grow + 0.018);
+    if (grow < 1) grow = Math.min(1, (now - growAt) / GROW_MS);
     for (const p of plants) {
       const s = ease(grow) * (0.85 + 0.25 * clamp((p.r.score || 0) / 100, 0, 1));
       p.group.scale.setScalar(Math.max(0.001, s));
