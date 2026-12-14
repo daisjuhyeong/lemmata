@@ -450,7 +450,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/checkpoints": eng.checkpoints, "/triage": eng.triage,
                 "/claims": need("claims"), "/timeline": need("timeline"), "/ledger": need("ledger"), "/tasks": need("tasks"), "/tree": need("tree"), "/notation": need("notation"), "/experiments": need("experiments"), "/setup": need("setup"), "/todo": need("todo"), "/map": need("project_map"), "/brief": need("brief"), "/runs": need("runs"), "/plans": need("plans"), "/bench": need("bench"), "/hypothesis": need("hypothesis"),
                 "/study": need("study"), "/survey": need("survey"), "/survey/map": need("survey_map"), "/survey/taxonomy": need("survey_taxonomy"), "/survey/roadmap": need("survey_roadmap"), "/readiness": lambda: dict(need("venue")(), research=self._research_info()), "/agent": self._agent_info, "/readiness/brief": need("venue_brief"), "/survey/brief": lambda: need("survey_brief")(q.get("page") or 1), "/numbers": need("numbers"), "/numbers/brief": need("numbers_brief"),
-                "/baselines": need("baselines"), "/baselines/brief": need("baselines_brief"), "/related": need("related"), "/latex": need("latex")}
+                "/baselines": need("baselines"), "/baselines/brief": need("baselines_brief"), "/related": need("related"), "/latex": need("latex"), "/notion": need("notion")}
         if method == "GET":
             # engine reads wait for a running (re)scan: a half-built scan state must never be served
             if r in gets:

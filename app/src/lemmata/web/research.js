@@ -103,16 +103,17 @@ async function rxLoad() {
     let baselines = null; try { baselines = await apiGet('/api/baselines'); } catch (e) { /* S30: older hubs and snapshots have no Baselines page */ }
     let latex = null; try { latex = await apiGet('/api/latex'); } catch (e) { /* S31: same for the LaTeX page */ }
     let related = null; try { related = await apiGet('/api/related'); } catch (e) { /* S55: older hubs and snapshots have no related works */ }
-    let survey = null, svmap = null, taxo = null, venue = null;
+    let survey = null, svmap = null, taxo = null, venue = null, notion = null;
     try { venue = await apiGet('/api/readiness'); } catch (e) { /* S40: older hubs have no readiness page */ }
     if (!READONLY) { try { RX.agent = await apiGet('/api/agent'); } catch (e) { RX.agent = null; } }
     if (study && study.kind === 'survey') {
       try { survey = await apiGet('/api/survey'); } catch (e) { /* S37: older hubs have no survey check */ }
       try { svmap = await apiGet('/api/survey/map'); } catch (e) { /* S37: older hubs have no survey map */ }
       try { taxo = await apiGet('/api/survey/taxonomy'); } catch (e) { /* S39: older hubs have no taxonomy checks */ }
+      try { notion = await apiGet('/api/notion'); } catch (e) { /* S54: older hubs do not follow Notion */ }
     }
     if (!READONLY) { try { RX.plans = await apiGet('/api/plans'); } catch (e) { RX.plans = null; } }
-    Object.assign(RX, { claims, timeline, ledger, tasks, tree, notation, experiments, map, setup, todo, trail, hf, study, numbers, baselines, related, latex, survey, svmap, taxo, venue, loaded: true, error: null });
+    Object.assign(RX, { claims, timeline, ledger, tasks, tree, notation, experiments, map, setup, todo, trail, hf, study, numbers, baselines, related, latex, survey, svmap, taxo, venue, notion, loaded: true, error: null });
   } catch (e) { RX.loaded = true; RX.error = e.status === 501 ? 'Not available on sample data.' : e.message; }
 }
 async function rxRefresh(render) { await rxLoad(); if (render !== false) { renderLeft(); renderPage(true); renderStatus(); } }
@@ -1886,9 +1887,9 @@ function rxTodoList(limit) {
   if (limit && D.items.length > shown) out.push(h('div', { class: 'row-line' }, h('span', { class: 'rtag' }), h('span', { class: 'muted small' }, (D.items.length - shown) + ' more below the first ' + shown)));
   return out;
 }
-const TR_KIND = { paper: 'Paper', code: 'Code', runs: 'Runs', claims: 'Claims', feedback: 'Feedback', decisions: 'Decisions' };
+const TR_KIND = { paper: 'Paper', code: 'Code', runs: 'Runs', claims: 'Claims', feedback: 'Feedback', decisions: 'Decisions', notes: 'Notion' };
 function trEntry(e) {
-  const can = e.target && (e.target.view !== 'commit' || e.target.url);
+  const can = e.target && (e.target.view !== 'commit' || e.target.url) && !(e.kind === 'notes' && !rxSurvey());
   return h('div', { class: 'tr-e k-' + e.kind }, h('span', { class: 'tr-c mono' }, e.t.slice(11, 16)), h('span', { class: 'tag tr-k' }, TR_KIND[e.kind]),
     can ? h('button', { class: 'ilink', onclick: () => rxOpenTarget(Object.assign({}, e.target, { at: e.at })) }, trunc(e.title, 130)) : h('span', null, trunc(e.title, 130)),
     e.ref ? h('span', { class: 'mono muted small' }, e.ref) : null, e.decision ? h('span', { class: 'tag warn' }, 'decision') : null, e.why ? h('span', { class: 'muted small' }, e.why) : null);
@@ -2902,15 +2903,60 @@ function pageSurvey() {
     const rows = L.rows.filter(r => r.shown !== 'left'), left = L.rows.filter(r => r.shown === 'left');
     const main = rows.filter(r => r.kind !== 'not_in_paper'), quiet = rows.filter(r => r.kind === 'not_in_paper');
     const lrow = r => { const st = SV_LIST[r.kind] || SV_LIST.two_lists; return h('div', { class: 'hm-row sv-row' }, h('span', { class: 'hm-turn' }, h('i', { class: 'hm-sd ' + (r.shown === 'left' ? 'ok' : st[0]), 'aria-hidden': 'true' }), r.shown === 'left' ? 'left as is' : st[1]),
-      h('span', { class: 'hm-line' }, r.why, h('div', { class: 'muted small' }, rxWhere({ path: r.path, line: r.line }, r.repo || 'paper'), r.paper ? [' · paper: ', rxWhere({ path: r.paper.path, line: r.paper.line }, 'paper')] : null)),
+      h('span', { class: 'hm-line' }, r.why, h('div', { class: 'muted small' }, r.repo === 'notion' ? h('span', { class: 'small' }, 'Notion · ' + ntTable(r.path)) : rxWhere({ path: r.path, line: r.line }, r.repo || 'paper'), r.paper ? [' · paper: ', rxWhere({ path: r.paper.path, line: r.paper.line }, 'paper')] : null)),
       h('span', { class: 'hm-act' }, READONLY ? null : r.mark ? h('button', { class: 'btn sm', onclick: () => svAct({ action: 'mark', row: r.key, state: 'open' }) }, 'Undo') : h('button', { class: 'btn sm', onclick: () => svAct({ action: 'mark', row: r.key, state: 'leave' }) }, 'Leave as is'))); };
-    root.append(rxSection('Model list on GitHub', main.length, rxHelp('sv-list', 'The model and dataset tables in ' + L.files.join(', ') + ', read against the paper. The paper is the reference: “add” is a model the paper surveys that the list lacks, “update” a column the paper and the list share and disagree on. Lemmata never writes to the repository.'),
+    const fromNotion = L.files.some(f => f.startsWith('tables/')), fromGit = L.files.some(f => !f.startsWith('tables/'));
+    root.append(rxSection(fromNotion ? (fromGit ? 'Model list on GitHub and Notion' : 'Model list in Notion') : 'Model list on GitHub', main.length, rxHelp('sv-list', 'The model and dataset tables in ' + L.files.join(', ') + ', read against the paper. The paper is the reference: “add” is a model the paper surveys that the list lacks, “update” a column the paper and the list share and disagree on. Lemmata never writes to the repository.'),
       h('p', { class: 'muted small' }, plural(L.models, 'model') + ' in the list, ' + L.mentioned + ' named in the paper; ' + plural(L.datasets, 'dataset') + '.'),
       main.length ? main.map(lrow) : h('div', { class: 'muted hm-none' }, 'The list and the paper agree.'),
       quiet.length ? h('details', { class: 'details' }, h('summary', null, plural(quiet.length, 'model') + ' in the list that the paper never names'), quiet.map(lrow)) : null,
       left.length ? h('details', { class: 'details' }, h('summary', null, plural(left.length, 'row') + ' left as is'), left.map(lrow)) : null));
   }
+  const NT = RX.notion;
+  if (NT && NT.state === 'ok') root.append(ntSection(NT));
   return root;
+}
+/* ---------- Changed in Notion (S54) ----------
+   Founder (thread 2026-12-14): "is it possible to align it with Notion to capture changes in the notion for little details?"
+   The hub keeps its own copy of the followed Notion page and commits each change it sees; this lists them, newest first,
+   field by field, with the places of the paper that name a changed row. Read-only: Lemmata never writes to Notion. */
+const ntTable = path => String(path || '').replace(/^tables\//, '').replace(/-[0-9a-f]{8}\.md$/, '').replace(/-/g, ' ');
+function ntPaper(r, repo, gone) {
+  const ms = r.paper || [];
+  if (!ms.length) return h('span', { class: 'muted small' }, gone ? 'The paper does not name it.' : 'Not named in the paper.');
+  return h('span', { class: 'small' }, gone ? 'The paper still names it: ' : 'In the paper: ', ms.map((m, i) => [i ? ', ' : '', rxWhere({ path: m.path, line: m.line }, repo || 'paper')]));
+}
+function ntChange(c, repo) {
+  const rows = [];
+  for (const t of c.tables || []) {
+    const head = t.title + (t.gone ? ' (no longer on the page)' : t['new'] ? ' (new table)' : '');
+    for (const r of t.changed || []) rows.push(h('div', { class: 'hm-row sv-row' }, h('span', { class: 'hm-turn' }, h('i', { class: 'hm-sd warn', 'aria-hidden': 'true' }), 'edited'),
+      h('span', { class: 'hm-line' }, h('span', null, h('b', null, r.title), h('span', { class: 'muted small' }, ' · ' + head)),
+        r.fields.map(f => h('span', { class: 'sv-sp small' }, f.col + ': ', f.old ? h('del', null, f.old) : h('i', { class: 'muted' }, 'empty'), ' → ', f['new'] ? h('ins', null, f['new']) : h('i', { class: 'muted' }, 'empty'))),
+        ntPaper(r, repo))));
+    for (const r of t.added || []) rows.push(h('div', { class: 'hm-row sv-row' }, h('span', { class: 'hm-turn' }, h('i', { class: 'hm-sd ok', 'aria-hidden': 'true' }), 'new row'),
+      h('span', { class: 'hm-line' }, h('span', null, h('b', null, r.title), h('span', { class: 'muted small' }, ' · ' + head)), ntPaper(r, repo))));
+    for (const r of t.removed || []) rows.push(h('div', { class: 'hm-row sv-row' }, h('span', { class: 'hm-turn' }, h('i', { class: 'hm-sd err', 'aria-hidden': 'true' }), 'removed'),
+      h('span', { class: 'hm-line' }, h('span', null, h('b', null, r.title), h('span', { class: 'muted small' }, ' · ' + head)), ntPaper(r, repo, true))));
+    const more = (t.changed_more || 0) + (t.added_more || 0) + (t.removed_more || 0);
+    if (more) rows.push(h('div', { class: 'muted small sv-more' }, 'And ' + plural(more, 'more row') + ' in ' + t.title + '.'));
+    if ((t.columns_added || []).length || (t.columns_removed || []).length) rows.push(h('div', { class: 'muted small sv-more' }, t.title + ': ' + [].concat((t.columns_added || []).map(x => 'new column ' + x), (t.columns_removed || []).map(x => 'column ' + x + ' removed')).join(', ') + '.'));
+  }
+  for (const p of c.pages || []) {
+    rows.push(h('div', { class: 'hm-row sv-row' }, h('span', { class: 'hm-turn' }, h('i', { class: 'hm-sd warn', 'aria-hidden': 'true' }), p.state === 'added' ? 'new page' : p.state === 'removed' ? 'page removed' : 'text'),
+      h('span', { class: 'hm-line' }, h('span', null, h('b', null, p.title), p.row ? h('span', { class: 'muted small' }, ' · its own page') : null), (p.lines || []).map(l => h('span', { class: 'sv-sp small serif' }, l.old ? h('del', null, l.old) : null, l.old && l['new'] ? ' → ' : null, l['new'] ? h('ins', null, l['new']) : null)),
+        p.more ? h('span', { class: 'muted small' }, 'And ' + plural(p.more, 'more line') + '.') : null, p.row ? ntPaper(p, repo) : null)));
+  }
+  if (c.pages_more) rows.push(h('div', { class: 'muted small sv-more' }, 'And ' + plural(c.pages_more, 'more page') + '.'));
+  return h('div', { class: 'sv-ch nt-ch' }, h('div', { class: 'sv-h' }, h('b', null, dmon(c.time) + ' ' + c.time.slice(11, 16)), h('span', { class: 'muted small' }, c.first ? 'Started following this page' : trunc(c.subject, 140))), rows);
+}
+function ntSection(NT) {
+  const real = NT.changes.filter(c => !c.first), recent = real.slice(0, 8), older = real.slice(8);
+  const status = h('p', { class: 'muted small' }, 'Following ', h('b', null, NT.title || 'a Notion page'), NT.checked_at ? ' · last looked ' + dmon(NT.checked_at) + ' ' + NT.checked_at.slice(11, 16) : '',
+    NT.error ? h('span', { class: 'warn' }, ' · ' + NT.error.message) : null, (NT.warnings || []).length ? h('span', null, ' · ' + NT.warnings.join(' ')) : null);
+  return rxSection('Changed in Notion', real.length, rxHelp('nt-changes', 'The hub reads the Notion page you linked every few minutes and keeps its own copy on this computer. Each change it saw is listed here: rows added, removed or edited (field by field), and lines of the page that changed. For a row, Lemmata shows where the paper names it, so you can see where a detail you changed in Notion may need the same change in the paper. Rules only; Lemmata never writes to Notion.'),
+    status, recent.length ? recent.map(c => ntChange(c, NT.paper_repo)) : h('div', { class: 'muted hm-none' }, 'No change in Notion since Lemmata started following the page.'),
+    older.length ? h('details', { class: 'details' }, h('summary', null, plural(older.length, 'older change')), older.map(c => ntChange(c, NT.paper_repo))) : null);
 }
 /* ---------- Claims and taxonomy (S37) ----------
    Founder (chat 2026-11-23 18:08 KST): "for a survey, the claim is the most important thing, along with the taxonomy that is

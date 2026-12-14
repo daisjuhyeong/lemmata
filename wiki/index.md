@@ -63,6 +63,7 @@ last_reviewed: 2026-11-02
   - S53 Target venue per research; its due dates and the garden goals on the project calendar: [handoff S53-01](sprints/S53/S53-01-handoff.md)
   - S53 Faster first load of the research garden: [handoff S53-02](sprints/S53/S53-02-handoff.md)
   - S55 Related works (experimented / used / referenced, why each is there, extracted from LaTeX and code): [handoff S55-01](sprints/S55/S55-01-handoff.md)
+  - S54 Follow a Notion page read-only (local copy, Trail, Changed in Notion, list check; ADR-017 proposed): [handoff S54-01](sprints/S54/S54-01-handoff.md)
 - [Product](product/README.md) — [Demo spec S02](product/demo-spec.md)
 - Code: [app/ (localhost demo)](../app/README.md) — working name "Lemmata" / `lemmata`
 - [Research: problem evidence](research/problem-evidence/README.md) · [interviews](research/interviews/README.md) — [interview template](research/interviews/interview-template.md) · [market](research/market/README.md) — [naming screen 2026-11-04](research/market/naming-screen-2026-11-04.md) (draft, rounds 1-2)
