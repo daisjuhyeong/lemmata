@@ -60,6 +60,8 @@ last_reviewed: 2026-11-02
   - S50 Garden as a Notion-style table of research and roots (demo): [handoff S50-01](sprints/S50/S50-01-handoff.md)
   - S51 Garden and table in one card with linked picks; phases ideation/developing/drafting/review/revision: [handoff S51-01](sprints/S51/S51-01-handoff.md)
   - S52 Garden and table side by side, details over the table column: [handoff S52-01](sprints/S52/S52-01-handoff.md)
+  - S53 Target venue per research; its due dates and the garden goals on the project calendar: [handoff S53-01](sprints/S53/S53-01-handoff.md)
+  - S53 Faster first load of the research garden: [handoff S53-02](sprints/S53/S53-02-handoff.md)
   - S55 Related works (experimented / used / referenced, why each is there, extracted from LaTeX and code): [handoff S55-01](sprints/S55/S55-01-handoff.md)
 - [Product](product/README.md) — [Demo spec S02](product/demo-spec.md)
 - Code: [app/ (localhost demo)](../app/README.md) — working name "Lemmata" / `lemmata`

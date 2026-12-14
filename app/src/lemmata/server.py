@@ -7,6 +7,7 @@ Additions beyond the contract (read-only, flagged in the handoff): GET /api/file
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import mimetypes
 import re
@@ -26,6 +27,24 @@ MAX_FILE = 1024 * 1024
 MAX_RAW = 5 * 1024 * 1024
 STATIC_TYPES = {".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8",
                 ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
+# Static files (S53, the garden's first load): sent gzip-compressed when the browser accepts it (the 3D library is 580 KB,
+# about a quarter of that compressed) and with an ETag, so a second visit asks "changed?" and gets an empty 304 instead of
+# every file again. "no-cache" still revalidates each time, so an update to Lemmata shows on the next load.
+GZIP_SUFFIXES = {".js", ".css", ".html", ".json", ".svg", ".txt"}
+_gz_cache = {}
+_gz_lock = threading.Lock()
+
+
+def _gzipped(p, etag, data):
+    key = str(p)
+    with _gz_lock:
+        hit = _gz_cache.get(key)
+        if hit and hit[0] == etag:
+            return hit[1]
+    z = gzip.compress(data, 6, mtime=0)
+    with _gz_lock:
+        _gz_cache[key] = (etag, z)
+    return z
 
 
 def parse_length(value, default=None):
@@ -267,7 +286,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        if "Cache-Control" not in (extra or {}):
+            self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         if "Content-Security-Policy" not in (extra or {}):
             self.send_header("Content-Security-Policy", CSP)
@@ -377,7 +397,22 @@ class Handler(BaseHTTPRequestHandler):
         if not p.is_relative_to(root) or not p.is_file():
             raise ApiError(404, "not_found", "not found")
         ctype = STATIC_TYPES.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-        self._send(200, p.read_bytes(), ctype)
+        st = p.stat()
+        etag = '"%x-%x"' % (st.st_mtime_ns, st.st_size)
+        extra = {"Cache-Control": "no-cache", "ETag": etag}
+        if etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
+            self.send_response(304)
+            for k, v in extra.items():
+                self.send_header(k, v)
+            self.end_headers()
+            return
+        data = p.read_bytes()
+        if p.suffix.lower() in GZIP_SUFFIXES and len(data) > 1024:
+            extra["Vary"] = "Accept-Encoding"
+            if "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+                data = _gzipped(p, etag, data)
+                extra["Content-Encoding"] = "gzip"
+        self._send(200, data, ctype, extra)
 
     # --- body
     def _body(self):
@@ -508,7 +543,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method_not_allowed", "use POST")
             raise ApiError(404, "not_found", "unknown route")
         # POST
-        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench")
+        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench")
         if r not in ("/scan", "/checkpoints", "/triage", "/links/decide", "/ask", "/runs") + RESEARCH:
             if r in gets or r in ("/events", "/analyze", "/export", "/file", "/raw"):
                 raise ApiError(405, "method_not_allowed", "use GET")
@@ -655,6 +690,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(need("session_note")(txt("id", True), txt("text"), txt("action")))
                 if r == "/deadlines":
                     return self._json(need("set_deadline")(txt("date"), txt("title"), txt("target"), txt("remove"), txt("kind"), txt("venue")))
+                if r == "/venue/target":      # the venue this research aims at, and its due dates
+                    if body.get("clear") is True:
+                        return self._json(need("target_venue")(clear=True))
+                    yr = body.get("year")
+                    if not isinstance(yr, int) or isinstance(yr, bool):
+                        raise ApiError(400, "bad_request", "year must be a number")
+                    return self._json(need("target_venue")(txt("name", True), yr))
                 if r == "/venue":
                     yr = body.get("year")
                     if not isinstance(yr, int) or isinstance(yr, bool):

@@ -2187,7 +2187,10 @@ async function potLoad() {
   if (!row) return;
   if (row.pending && POT.tries++ < 6) { setTimeout(potLoad, 5000); return; }
   if (row.pending || row.error || !row.plant) return;
-  POT.row = row; renderCrumb(); potBuild();
+  const had = POT.row; POT.row = row; renderCrumb(); potBuild();
+  // the garden's goals and due dates join this project's calendar (research.js rxWithGarden)
+  const t = S.tabs[S.active];
+  if ((row.events || []).length && t && (t.k === 'trail' || t.k === 'home' || t.k === 'digest') && (!had || JSON.stringify(had.events) !== JSON.stringify(row.events))) renderPage(true);
 }
 function potSpot() {
   const t = S.tabs[S.active]; if (!t) return null;
