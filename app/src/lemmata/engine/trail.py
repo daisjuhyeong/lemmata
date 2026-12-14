@@ -41,6 +41,40 @@ def add_venue(store, found, kinds=None):
     return store
 
 
+def set_target(store, name, year, found=None, note=None):
+    """The venue this research aims at (founder's ask, 2026-12-14: set the target venue and see its due dates). Its dates,
+    when the open deadline data has them (`found`, from venues.lookup), are stored like any looked-up venue, replacing the
+    dates of the venue that was the target before. A venue the data does not know (a journal) is kept by name, with `note`
+    saying why there are no dates; the researcher adds them by hand. name None clears the target and its dates."""
+    old = store.get("target") or {}
+    if old.get("key"):
+        store["deadlines"] = [d for d in store["deadlines"] if d.get("venue") != old["key"]]
+    if name is None:
+        store.pop("target", None)
+        return store
+    if not isinstance(name, str) or not name.strip() or len(name) > 60:
+        raise BadRequest("venue must be a short name, e.g. ICML")
+    if not isinstance(year, int) or isinstance(year, bool) or not 2000 <= year <= 2100:
+        raise BadRequest("year must be a number")
+    t = {"name": name.strip(), "year": year, "key": None, "full_name": None, "link": None, "when": None, "place": None, "source": None, "note": note,
+         "set_at": datetime.now().astimezone().replace(microsecond=0).isoformat()}
+    if found:
+        try:
+            add_venue(store, found)
+            t["key"] = "%s %s" % (found["venue"], found["year"])
+        except BadRequest as e:       # the venue is listed but its dates are still to be announced
+            t["note"] = str(e)
+        t.update({k: found.get(k) for k in ("full_name", "link", "when", "place", "source")})
+        t["name"] = found.get("venue") or t["name"]
+    store["target"] = t
+    return store
+
+
+def target_dates(store):
+    t = store.get("target") or {}
+    return [d for d in store["deadlines"] if t.get("key") and d.get("venue") == t["key"]]
+
+
 def set_deadline(store, date=None, title=None, target=None, remove=None, kind=None, venue=None):
     if remove is not None:
         n = len(store["deadlines"])

@@ -84,6 +84,11 @@ def parse_bib(text, path):
             "key": key, "type": typ, "path": path,
             "title": _clean(f.get("title")), "year": int(yr.group(0)) if yr else None,
             "doi": _clean(f.get("doi")).lower() or None,
+            # S55 (related works): who wrote it, where it appeared and where to open it
+            "author": _clean(f.get("author"))[:300] or None,
+            "venue": _clean(f.get("booktitle") or f.get("journal") or f.get("publisher") or f.get("howpublished"))[:120] or None,
+            "url": _clean(f.get("url")) or None,
+            "eprint": _clean(f.get("eprint")) or None,
             "line": text.count("\n", 0, m.start()) + 1,
             "line_text": text.splitlines()[text.count("\n", 0, m.start())].rstrip()[:300],
             "hash": "sha256:" + hashlib.sha256(re.sub(r"\s+", " ", raw).strip().encode("utf-8")).hexdigest(),

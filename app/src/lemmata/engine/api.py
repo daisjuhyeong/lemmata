@@ -16,6 +16,7 @@ from . import notation as notationmod
 from . import notion as notionsrc
 from . import numbers as numbersmod
 from . import baselines as baselinesmod
+from . import related as relatedmod
 from . import bench as benchmod
 from . import texout as latexmod
 from . import process as processmod
@@ -713,6 +714,32 @@ class Engine:
         st = baselinesmod.decide(st, action, key)
         self.hub.write_json("baselines.json", st)
         return baselinesmod.build(st, setup)
+
+    # ------------------------------------------------------------------ related works (S55)
+    def related(self, setup=None):
+        """Every work the paper cites or the code runs, as experimented / used / referenced, with why it is there (engine/related.py)."""
+        s = self._ensure()
+        G = s["G"]
+        if setup is None:
+            try:
+                setup = self._baselines_setup()
+            except Exception:          # a project whose result files cannot be read still gets the paper and the code
+                setup = None
+        study = (setup or {}).get("study")
+        return relatedmod.build(G.paper, G.bib_entries, s["repos"], s["trees"], setup, relatedmod.load(self.hub), study)
+
+    def mark_related(self, wid, category=None, why=None, clear=False):
+        """The researcher confirms or corrects a work's category, or says why it is there. It counts at once."""
+        st = relatedmod.mark(relatedmod.load(self.hub), wid, category, why, "you", clear)
+        self.hub.write_json("related.json", st)
+        return self.related()
+
+    def confirm_related(self):
+        """Accept Lemmata's proposed category for every work not marked yet."""
+        view = self.related()
+        st = relatedmod.confirm_all(relatedmod.load(self.hub), view, "you")
+        self.hub.write_json("related.json", st)
+        return self.related()
 
     # ------------------------------------------------------------------ LaTeX to paste (S31)
     def _latex_ctx(self):
@@ -1957,10 +1984,13 @@ class Engine:
         for rec in exps.values():
             rec["_paths"] = paths
             rec["_match"] = [sessionsmod.matcher(p_) for p_ in pats.get(rec["id"]) or ([rec["result"]["path"]] if (rec.get("result") or {}).get("path") else [])]
-        return trailmod.build(s["events"], self.timeline()["steps"], self.hub.read_json("stages.json", None) or {}, C, runsmod.load(self.hub),
-                              processmod.load_tasks(self.hub), d, self.checkpoints(), self.plans(), trailmod.load_deadlines(self.hub)["deadlines"],
+        dl = trailmod.load_deadlines(self.hub)
+        out = trailmod.build(s["events"], self.timeline()["steps"], self.hub.read_json("stages.json", None) or {}, C, runsmod.load(self.hub),
+                              processmod.load_tasks(self.hub), d, self.checkpoints(), self.plans(), dl["deadlines"],
                               self._github(), start, end, today or now_iso()[:10], list(exps.values()), s["repos"], sessionsmod.load_notes(self.hub),
                               notion=self._notion_history())
+        out["target_venue"] = dl.get("target")
+        return out
 
     @staticmethod
     def _exp_patterns(d):
@@ -1989,6 +2019,27 @@ class Engine:
         self._ensure()
         found = self.venue_lookup(name, year, fetch)
         st = trailmod.add_venue(trailmod.load_deadlines(self.hub), found, kinds)
+        self.hub.write_json("deadlines.json", st)
+        return self.trail()
+
+    def target_venue(self, name=None, year=None, clear=False, fetch=None):
+        """Set (or clear) the venue this research aims at and store its due dates from the open deadline data. A venue the
+        data does not know, or no network, still sets the target by name; the answer says why no dates came."""
+        self._ensure()
+        st = trailmod.load_deadlines(self.hub)
+        if clear:
+            st = trailmod.set_target(st, None, None)
+        else:
+            found, note = None, None
+            try:
+                found = self.venue_lookup(name, year, fetch)
+            except NotFound as e:
+                note = str(e)
+            except BadRequest as e:
+                if not isinstance(name, str) or not name.strip() or len(name) > 60 or not isinstance(year, int):
+                    raise
+                note = str(e)
+            st = trailmod.set_target(st, name, year, found, note)
         self.hub.write_json("deadlines.json", st)
         return self.trail()
 
@@ -2032,14 +2083,15 @@ class Engine:
         text = gardenmod._text(files)
         return {"kind": kind, "files": files, "text": text, "sections": gardenmod._sections(files), "claims": C.get("claims") or [], "core": C.get("core"),
                 "leaves": leaves, "findings": s["findings"]["findings"], "triage": tri, "code_files": code_files, "readme": readme,
-                "venue": safe(self.venue), "numbers": safe(self.numbers), "baselines": safe(self.baselines), "taxonomy": tax,
+                "venue": safe(self.venue), "numbers": safe(self.numbers), "baselines": safe(self.baselines), "related": safe(self.related), "taxonomy": tax,
                 "problem": H.get("problem"), "hypotheses": H.get("hypotheses") or []}
 
     def garden(self):
         """How complete this research is on three axes (paper writing, experiments, design logic and novelty), each item
         from a published checklist, and the branches and leaves of its plant (engine/garden.py)."""
         out = gardenmod.build(self._garden_ctx(), gardenmod.load(self.hub)["marks"])
-        out["deadlines"] = trailmod.load_deadlines(self.hub)["deadlines"]
+        dl = trailmod.load_deadlines(self.hub)
+        out["deadlines"], out["target_venue"] = dl["deadlines"], dl.get("target")
         try:
             out["care"] = gardenmod.care(self._ensure()["events"], self._roles())
         except Exception:      # care is decoration; the garden must not fail for it

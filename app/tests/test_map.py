@@ -647,6 +647,21 @@ class MapTest(unittest.TestCase):
         tok = self.e.calendar("create")["token"]
         self.assertEqual((len(tok) >= 24, self.e.calendar()["token"] == tok, self.e.calendar("revoke")["token"]), (True, True, None))
         self.assertEqual(len(self.e.set_deadline(remove="ZCONF 2027")["deadlines"]), 1)                  # a venue is removed as a whole
+        # the target venue (2026-12-14): its dates are stored and shown with the trail; a new target replaces the old dates
+        tr = self.e.target_venue("zconf", 2027, fetch=fetch)
+        self.assertEqual((tr["target_venue"]["key"], tr["target_venue"]["link"], tr["target_venue"]["place"]), ("ZCONF 2027", "https://z.example/2027", "Rio"))
+        self.assertEqual(sorted(d["kind"] for d in tr["deadlines"] if d.get("venue") == "ZCONF 2027"), ["abstract", "paper"])
+        self.assertEqual(self.e.garden()["target_venue"]["key"], "ZCONF 2027")
+        tr = self.e.target_venue("nope", 2027, fetch=fetch)                                              # unknown: kept by name, no dates
+        self.assertEqual((tr["target_venue"]["name"], tr["target_venue"]["key"], bool(tr["target_venue"]["note"])), ("nope", None, True))
+        self.assertEqual([d for d in tr["deadlines"] if d.get("venue") == "ZCONF 2027"], [])
+        self.assertEqual(len(tr["deadlines"]), 1)                                                         # the journal date stays
+        tr = self.e.target_venue("zconf", 2026, fetch=fetch)                                             # listed, dates still TBD
+        self.assertEqual((tr["target_venue"]["key"], "announced" in tr["target_venue"]["note"]), (None, True))
+        tr = self.e.target_venue(clear=True)
+        self.assertEqual((tr["target_venue"], len(tr["deadlines"])), (None, 1))
+        with self.assertRaises(Exception):
+            self.e.target_venue("", 2027, fetch=fetch)
         # the day detail: what a commit did to each experiment's result
         c = next(x for x in self.e.trail()["entries"] if x["kind"] == "code" and x["title"] == "adaptive threshold")
         m = next(r_ for r_ in c["detail"]["results"] if r_["x"] == "map:main")

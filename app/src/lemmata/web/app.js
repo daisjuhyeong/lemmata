@@ -2111,16 +2111,17 @@ function usedByText(nid) {
    the trail and its records stay (the founder: seeing the history is very important). */
 const SIDE = [
   ['plant', null, [['digest', 'Home'], ['ready', 'Ready to submit?']]],
+  ['roots', 'Roots', [['baselines', 'Related works']], 'prior work'],      // S55 (founder, 2026-12-14: related works are "one of the most important parts in research"): Baselines became Related works, the plant's roots, with the baseline cards inside it
   ['stem', 'Stem & branches', [['experiments', 'Thesis'], ['setup', 'Setup']], 'experiments'],
   ['leaves', 'Leaves & flowers', [['review', 'Review'], ['latex', 'LaTeX']], 'writing'],
   ['records', 'Growth record', [['history', 'Trail']], 'what changed'],
 ];
-const SIDE_MORE = [['graph', 'Graph'], ['baselines', 'Baselines'], ['numbers', 'Key numbers'], ['checks', 'Checks'], ['notation', 'Notation'], ['changes', 'Changes'], ['timeline', 'Growth'], ['tasks', 'Tasks'], ['ask', 'Ask']];
-const MERGED_INTO = { baselines: 'setup', numbers: 'review', checks: 'review', notation: 'review', tasks: 'digest', ask: 'digest', graph: 'experiments', timeline: 'history', changes: 'history', survey: 'review' };
+const SIDE_MORE = [['graph', 'Graph'], ['numbers', 'Key numbers'], ['checks', 'Checks'], ['notation', 'Notation'], ['changes', 'Changes'], ['timeline', 'Growth'], ['tasks', 'Tasks'], ['ask', 'Ask']];
+const MERGED_INTO = { numbers: 'review', checks: 'review', notation: 'review', tasks: 'digest', ask: 'digest', graph: 'experiments', timeline: 'history', changes: 'history', survey: 'review' };
 /* Where each page is on the plant: the pot on the right turns there and marks it (founder: "show where I am on each page, for fun"). */
 const SPOTS = {
   digest: ['plant', 'The whole plant', 'Everything this research has grown'], ready: ['crown', 'The flower bud', 'It flowers when you submit'],
-  graph: ['roots', 'The roots', 'What your design logic rests on'], baselines: ['roots', 'The roots', 'The prior work you grow from'],
+  graph: ['roots', 'The roots', 'What your design logic rests on'], baselines: ['roots', 'The roots', 'The prior work you grow from: what you ran, used and cited'],
   experiments: ['branch', 'The branches', 'One branch per claim'], claims: ['branch', 'The branches', 'One branch per claim'], item: ['branch', 'A branch', 'The claim you opened'],
   setup: ['stem', 'The stem', 'Metrics, datasets and baselines hold it up'], numbers: ['stem', 'The stem', 'The numbers your claims stand on'], node: ['stem', 'The stem', 'A file the experiments use'],
   timeline: ['pot', 'Growth rings', 'How the plant grew over time'], history: ['pot', 'Growth rings', 'The trail of what changed'], trail: ['pot', 'Growth rings', 'The trail of what changed'],
@@ -2146,12 +2147,12 @@ function renderLeft() {
   const t = S.tabs[S.active], cur = t ? t.k : null;
   const nb = RX.numbers && RX.numbers.counts ? RX.numbers.counts : null;
   const sv = RX.survey && RX.survey.counts ? RX.survey.counts : null;
-  const n = { survey: sv ? sv.differs + sv.still + sv.check + sv.list : 0, changes: M.todo || 0, checks: ((S.findings && S.findings.findings) || []).length, tasks: RX.tasks && RX.tasks.counts ? RX.tasks.counts.open || 0 : 0, numbers: nb ? nb.mismatch + nb.missing + nb.gap + nb.proposed : 0, baselines: RX.baselines && RX.baselines.counts ? RX.baselines.counts.proposed : 0, latex: RX.latex && RX.latex.counts ? RX.latex.counts.stale + RX.latex.counts.open : 0 };
+  const n = { survey: sv ? sv.differs + sv.still + sv.check + sv.list : 0, changes: M.todo || 0, checks: ((S.findings && S.findings.findings) || []).length, tasks: RX.tasks && RX.tasks.counts ? RX.tasks.counts.open || 0 : 0, numbers: nb ? nb.mismatch + nb.missing + nb.gap + nb.proposed : 0, baselines: (RX.baselines && RX.baselines.counts ? RX.baselines.counts.proposed : 0) || (RX.related && RX.related.counts ? RX.related.counts.experimented_unconfirmed : 0), latex: RX.latex && RX.latex.counts ? RX.latex.counts.stale + RX.latex.counts.open : 0 };
   ['digest', 'experiments', 'setup', 'review'].forEach(k => { n[k] = navBadge(k); });
   const go = k => k === 'search' ? quickSwitcher() : openTab(k);
   const onKey = SIDE_KEYS.has(cur) ? cur : MERGED_INTO[cur] || NAV_OF[cur] || null;      // a sub-page (a claim, a file, a merged page) lights the page it belongs to
   const here = (SPOTS[cur] || SPOTS[onKey] || [])[0];
-  const lit = { plant: ['plant', 'crown'], stem: ['stem', 'branch', 'roots'], leaves: ['leaves'], records: ['pot'] };
+  const lit = { plant: ['plant', 'crown'], roots: ['roots'], stem: ['stem', 'branch'], leaves: ['leaves'], records: ['pot'] };
   const groups = SIDE.map(g => g[0] === 'leaves' && rxSurvey() ? [g[0], g[1], g[2].concat([['survey', 'Changes to apply']]), g[3]] : g);
   groups.forEach(([part, head, items, sub]) => side.append(h('div', { class: 'sd-g sd-' + part + ((lit[part] || [part]).includes(here) && SIDE_KEYS.has(onKey) && items.some(i => i[0] === onKey) ? ' here' : '') },
     head ? h('div', { class: 'sd-h' }, partIcon(part), h('span', null, head), sub ? h('small', null, sub) : null) : null,
@@ -2186,7 +2187,10 @@ async function potLoad() {
   if (!row) return;
   if (row.pending && POT.tries++ < 6) { setTimeout(potLoad, 5000); return; }
   if (row.pending || row.error || !row.plant) return;
-  POT.row = row; renderCrumb(); potBuild();
+  const had = POT.row; POT.row = row; renderCrumb(); potBuild();
+  // the garden's goals and due dates join this project's calendar (research.js rxWithGarden)
+  const t = S.tabs[S.active];
+  if ((row.events || []).length && t && (t.k === 'trail' || t.k === 'home' || t.k === 'digest') && (!had || JSON.stringify(had.events) !== JSON.stringify(row.events))) renderPage(true);
 }
 function potSpot() {
   const t = S.tabs[S.active]; if (!t) return null;
@@ -2353,7 +2357,7 @@ function renderStatus() {
   const nChecks = ((S.findings && S.findings.findings) || []).length;
   const embed = !!window.LEMMATA_EMBED;
   const link = (label, fn, extra) => h('button', Object.assign({ class: 'linkbtn flink', onclick: fn }, extra || {}), label);
-  const more = [rxSurvey() ? link('Changes to apply', () => openTab('survey')) : null, link('Baselines', () => openTab('baselines')), link('Key numbers', () => openTab('numbers')), link('Changes', () => openTab('changes')), link('Checks' + (nChecks ? ' (' + nChecks + ')' : ''), () => openTab('checks')), link('Trail', () => openTab('history')), link('Graph', () => openTab('graph')),
+  const more = [rxSurvey() ? link('Changes to apply', () => openTab('survey')) : null, link('Related works', () => openTab('baselines')), link('Key numbers', () => openTab('numbers')), link('Changes', () => openTab('changes')), link('Checks' + (nChecks ? ' (' + nChecks + ')' : ''), () => openTab('checks')), link('Trail', () => openTab('history')), link('Graph', () => openTab('graph')),
     link('Growth', () => openTab('timeline')), link('Notation', () => openTab('notation')), link('Tasks', () => openTab('tasks')), link('LaTeX', () => openTab('latex')), link('Ask', () => openTab('ask')), link('Search', () => quickSwitcher()), link('Settings', () => openTab('settings'))];
   bar.append(h('div', { class: 'flinks' + (embed ? '' : ' dup') }, embed ? null : more, embed ? (window.LEMMATA_EMBED.site ? h('a', { class: 'flink', href: window.LEMMATA_EMBED.site, id: 'open-site' }, 'Open on website') : null) : [link('Project menu', ev => projectMenu(ev.currentTarget), { id: 'foot-menu' }), link('How Lemmata works', () => intro(true))]),
     h('div', { class: 'fstate' },
@@ -2410,7 +2414,7 @@ function currentItemCmd(state) {
 function palette() {
   const it = S.tabs[S.active] && S.tabs[S.active].k === 'item' ? M.byId.get(S.tabs[S.active].id) : null;
   const cmds = [
-    { label: 'Go to Review', run: () => openTab('review') }, { label: 'Go to Claims', run: () => openTab('claims') }, { label: 'Go to Notation', run: () => openTab('notation') }, { label: 'Go to Timeline', run: () => openTab('timeline') }, { label: 'Go to Experiments', run: () => openTab('experiments') }, { label: 'Go to Setup (metrics, datasets, baselines)', run: () => openTab('setup') }, { label: 'Go to Baselines (paper, code, idea, published numbers)', run: () => openTab('baselines') }, { label: 'Go to Tasks', run: () => openTab('tasks') }, { label: 'Ask about this project', run: () => openTab('ask') },
+    { label: 'Go to Review', run: () => openTab('review') }, { label: 'Go to Claims', run: () => openTab('claims') }, { label: 'Go to Notation', run: () => openTab('notation') }, { label: 'Go to Timeline', run: () => openTab('timeline') }, { label: 'Go to Experiments', run: () => openTab('experiments') }, { label: 'Go to Setup (metrics, datasets, baselines)', run: () => openTab('setup') }, { label: 'Go to Related works (experimented, used, referenced; baseline cards)', run: () => openTab('baselines') }, { label: 'Go to Tasks', run: () => openTab('tasks') }, { label: 'Ask about this project', run: () => openTab('ask') },
     { label: 'Go to Changes', run: () => openTab('changes') }, { label: 'Go to Graph', run: () => openTab('graph') }, { label: 'Go to Checks', run: () => openTab('checks') }, { label: 'Go to History', run: () => openTab('history') },
     { label: 'Open item…', hint: 'Ctrl+O', run: () => quickSwitcher() },
     { label: 'Mark everything as looked at', run: () => markAllDialog(), disabled: READONLY, reason: 'Read-only snapshot' },
