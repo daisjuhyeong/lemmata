@@ -13,8 +13,10 @@ from . import checks as checksmod
 from . import claims as claimsmod
 from . import experiments as expmod
 from . import notation as notationmod
+from . import notion as notionsrc
 from . import numbers as numbersmod
 from . import baselines as baselinesmod
+from . import related as relatedmod
 from . import bench as benchmod
 from . import texout as latexmod
 from . import process as processmod
@@ -714,6 +716,32 @@ class Engine:
         self.hub.write_json("baselines.json", st)
         return baselinesmod.build(st, setup)
 
+    # ------------------------------------------------------------------ related works (S55)
+    def related(self, setup=None):
+        """Every work the paper cites or the code runs, as experimented / used / referenced, with why it is there (engine/related.py)."""
+        s = self._ensure()
+        G = s["G"]
+        if setup is None:
+            try:
+                setup = self._baselines_setup()
+            except Exception:          # a project whose result files cannot be read still gets the paper and the code
+                setup = None
+        study = (setup or {}).get("study")
+        return relatedmod.build(G.paper, G.bib_entries, s["repos"], s["trees"], setup, relatedmod.load(self.hub), study)
+
+    def mark_related(self, wid, category=None, why=None, clear=False):
+        """The researcher confirms or corrects a work's category, or says why it is there. It counts at once."""
+        st = relatedmod.mark(relatedmod.load(self.hub), wid, category, why, "you", clear)
+        self.hub.write_json("related.json", st)
+        return self.related()
+
+    def confirm_related(self):
+        """Accept Lemmata's proposed category for every work not marked yet."""
+        view = self.related()
+        st = relatedmod.confirm_all(relatedmod.load(self.hub), view, "you")
+        self.hub.write_json("related.json", st)
+        return self.related()
+
     # ------------------------------------------------------------------ LaTeX to paste (S31)
     def _latex_ctx(self):
         """(setup, claims, every number the project holds, the paper's citation keys or None when there is no bibliography)."""
@@ -847,7 +875,69 @@ class Engine:
                 key = name if name not in files else "%s/%s" % (r["id"], name)
                 files[key] = data.decode("utf-8", "replace")
                 repo_of[key] = (r["id"], name)
+        # S54: the tables of a followed Notion page whose first column is Model, Method or Dataset count as a list too
+        for name, text in notionsrc.list_files(self.root / notionsrc.DIR, self._read_small).items():
+            if len(files) >= self.LIST_MD_MAX:
+                break
+            files["notion/" + name] = text
+            repo_of["notion/" + name] = ("notion", name)
         return files, repo_of
+
+    @staticmethod
+    def _read_small(path):
+        try:
+            if path.stat().st_size > surveymod.MAX_FILE_BYTES:
+                return None
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+
+    # ------------------------------------------------------------------ Notion (S54): the hub's read-only copy of one page
+    def _notion_history(self):
+        mirror = self.root / notionsrc.DIR
+        if not (mirror / ".git").exists():
+            return None
+        head = treemod.run_git(mirror, ["rev-parse", "HEAD"], check=False).stdout.decode().strip()
+        c = getattr(self, "_nt_cache", None)
+        if c is not None and c[0] == head:
+            return c[1]
+        h = notionsrc.history(mirror)
+        self._nt_cache = (head, h)
+        return h
+
+    def notion(self):
+        """What changed in the followed Notion page, newest first, and where the paper names each changed row."""
+        st = self.hub.read_json(notionsrc.STATUS, None) or {}
+        h = self._notion_history()
+        if h is None:
+            return {"schema": notionsrc.SCHEMA, "state": "none", "changes": []}
+        places = []
+        s = self._ensure()
+        paper = next((r for r in s["repos"] if r["role"] == "paper"), None)
+        if paper is not None:
+            files = surveymod.Source(paper["abs_path"]).tex_files(None)
+            places = [p for f in sorted(files) for p in surveymod.places_of(f, files[f])]
+        out = []
+        for e in h[:60]:
+            e = notionsrc.trim(e)
+            for t in e["tables"]:
+                for r in t["changed"] + t["added"] + t["removed"]:
+                    names = [r["title"]] + ([r["old_title"]] if r.get("old_title") and r["old_title"] != r["title"] else [])
+                    seen, ms = set(), []
+                    for nm in names:
+                        for m_ in notionsrc.mentions(nm, places, surveymod.phrase_re):
+                            k = (m_["path"], m_["line"])
+                            if k not in seen:
+                                seen.add(k)
+                                ms.append(m_)
+                    r["paper"] = ms[:notionsrc.MAX_MENTIONS]
+            for p_ in e["pages"]:
+                if p_.get("row"):      # a model's own page: where the paper names that model
+                    p_["paper"] = notionsrc.mentions(p_["title"], places, surveymod.phrase_re)
+            out.append(e)
+        return {"schema": notionsrc.SCHEMA, "state": "ok", "title": st.get("title"), "page_id": st.get("page_id"), "checked_at": st.get("checked_at"),
+                "changed_at": st.get("changed_at"), "error": st.get("error"), "warnings": st.get("warnings") or [],
+                "paper_repo": paper["id"] if paper else None, "changes": out, "total": len(h)}
 
     def _survey_core(self):
         """The comparison itself, cached per scan and baseline (marks are applied on top, every time)."""
@@ -1895,9 +1985,13 @@ class Engine:
         for rec in exps.values():
             rec["_paths"] = paths
             rec["_match"] = [sessionsmod.matcher(p_) for p_ in pats.get(rec["id"]) or ([rec["result"]["path"]] if (rec.get("result") or {}).get("path") else [])]
-        return trailmod.build(s["events"], self.timeline()["steps"], self.hub.read_json("stages.json", None) or {}, C, runsmod.load(self.hub),
-                              processmod.load_tasks(self.hub), d, self.checkpoints(), self.plans(), trailmod.load_deadlines(self.hub)["deadlines"],
-                              self._github(), start, end, today or now_iso()[:10], list(exps.values()), s["repos"], sessionsmod.load_notes(self.hub))
+        dl = trailmod.load_deadlines(self.hub)
+        out = trailmod.build(s["events"], self.timeline()["steps"], self.hub.read_json("stages.json", None) or {}, C, runsmod.load(self.hub),
+                              processmod.load_tasks(self.hub), d, self.checkpoints(), self.plans(), dl["deadlines"],
+                              self._github(), start, end, today or now_iso()[:10], list(exps.values()), s["repos"], sessionsmod.load_notes(self.hub),
+                              notion=self._notion_history())
+        out["target_venue"] = dl.get("target")
+        return out
 
     @staticmethod
     def _exp_patterns(d):
@@ -1926,6 +2020,27 @@ class Engine:
         self._ensure()
         found = self.venue_lookup(name, year, fetch)
         st = trailmod.add_venue(trailmod.load_deadlines(self.hub), found, kinds)
+        self.hub.write_json("deadlines.json", st)
+        return self.trail()
+
+    def target_venue(self, name=None, year=None, clear=False, fetch=None):
+        """Set (or clear) the venue this research aims at and store its due dates from the open deadline data. A venue the
+        data does not know, or no network, still sets the target by name; the answer says why no dates came."""
+        self._ensure()
+        st = trailmod.load_deadlines(self.hub)
+        if clear:
+            st = trailmod.set_target(st, None, None)
+        else:
+            found, note = None, None
+            try:
+                found = self.venue_lookup(name, year, fetch)
+            except NotFound as e:
+                note = str(e)
+            except BadRequest as e:
+                if not isinstance(name, str) or not name.strip() or len(name) > 60 or not isinstance(year, int):
+                    raise
+                note = str(e)
+            st = trailmod.set_target(st, name, year, found, note)
         self.hub.write_json("deadlines.json", st)
         return self.trail()
 
@@ -1969,14 +2084,15 @@ class Engine:
         text = gardenmod._text(files)
         return {"kind": kind, "files": files, "text": text, "sections": gardenmod._sections(files), "claims": C.get("claims") or [], "core": C.get("core"),
                 "leaves": leaves, "findings": s["findings"]["findings"], "triage": tri, "code_files": code_files, "readme": readme,
-                "venue": safe(self.venue), "numbers": safe(self.numbers), "baselines": safe(self.baselines), "taxonomy": tax,
+                "venue": safe(self.venue), "numbers": safe(self.numbers), "baselines": safe(self.baselines), "related": safe(self.related), "taxonomy": tax,
                 "problem": H.get("problem"), "hypotheses": H.get("hypotheses") or []}
 
     def garden(self):
         """How complete this research is on three axes (paper writing, experiments, design logic and novelty), each item
         from a published checklist, and the branches and leaves of its plant (engine/garden.py)."""
         out = gardenmod.build(self._garden_ctx(), gardenmod.load(self.hub)["marks"])
-        out["deadlines"] = trailmod.load_deadlines(self.hub)["deadlines"]
+        dl = trailmod.load_deadlines(self.hub)
+        out["deadlines"], out["target_venue"] = dl["deadlines"], dl.get("target")
         try:
             out["care"] = gardenmod.care(self._ensure()["events"], self._roles())
         except Exception:      # care is decoration; the garden must not fail for it
@@ -1988,6 +2104,14 @@ class Engine:
         return out
 
     def garden_mark(self, item, state, note=None):
+        if isinstance(item, str) and item.startswith("v:"):      # a venue item: the mark lives with Ready to submit?, so it counts in both places
+            want = {"yes": "fixed", "na": "leave", "clear": "open"}.get(state)
+            if not want:
+                raise BadRequest("state must be yes, na or clear")
+            mk = taxmod.load_marks(self.hub)
+            surveymod.mark(mk, item[2:], want, now_iso())
+            self.hub.write_json(taxmod.MARKS_STORE, mk)
+            return self.garden()
         d = gardenmod.mark(gardenmod.load(self.hub), item, state, note, now_iso())
         self.hub.write_json(gardenmod.STORE, d)
         return self.garden()

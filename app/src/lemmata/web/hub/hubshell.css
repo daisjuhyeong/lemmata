@@ -46,6 +46,10 @@ body:has(#plist) main { max-width: 1120px; }
 .pc-ax[data-ax="writing"] i b { background: var(--garden-leaf); }
 .pcard .meta { margin: 0; gap: 6px 12px; }
 .pcard .meta.src { font-size: 12px; }
+.nt-line { align-items: center; gap: 8px; }
+.nt-form { display: grid; gap: 8px; width: 100%; padding: 8px 0; }
+.nt-form input { width: 100%; box-sizing: border-box; }
+.nt-form .btnrow { display: flex; gap: 8px; align-items: center; }
 .pc-foot { display: flex; align-items: center; gap: 12px; margin-top: auto; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .pc-foot .opt { flex: 1; margin: 0; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .pc-foot .opt input { margin: 0; }

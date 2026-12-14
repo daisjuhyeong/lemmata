@@ -16,6 +16,10 @@ DEFAULTS = {
     "overleaf_git": "https://git.overleaf.com",
     "overleaf_enabled": False,
     "overleaf_min_interval": 120,
+    "notion_api": "https://api.notion.com",   # S54: read-only Notion copy of one page per project (the owner's integration)
+    "notion_enabled": False,
+    "notion_min_interval": 300,
+    "notion_version": "2025-09-03",
     "allow_hosts": [],
     "owner": None,
     "sync_interval": 300,

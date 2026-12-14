@@ -27,9 +27,9 @@ class ShellTest(unittest.TestCase):
     def test_seven_pages_in_the_sidebar_and_nothing_lost(self):
         main = self.app[self.app.index("const SIDE = ["):self.app.index("const SIDE_MORE")]
         more = self.app[self.app.index("const SIDE_MORE"):self.app.index("const MERGED_INTO")]
-        # seven pages (S47-02), plus Reviews (S49, founder 2026-12-11: a page for reviewer feedback and the rebuttal)
-        self.assertEqual(len(re.findall(r"\['[a-z]+', '[^']+'\]", main)), 8)
-        for k in ("graph", "baselines", "numbers", "checks", "notation", "changes", "timeline", "tasks", "ask"):
+        self.assertEqual(len(re.findall(r"\['[a-z]+', '[^']+'\]", main)), 9)      # seven (S47-02) + Reviews (S49) + Roots > Related works (S55, the Baselines page renamed)
+        self.assertIn("['baselines', 'Related works']", main)
+        for k in ("graph", "numbers", "checks", "notation", "changes", "timeline", "tasks", "ask"):
             self.assertIn("'%s'" % k, more)      # merged pages stay reachable until their content has moved
 
     def test_pages_load_the_shell_and_the_vs_code_tab_does_not_get_it(self):
@@ -64,13 +64,16 @@ if __name__ == "__main__":
 
 
 class DueStar(unittest.TestCase):
-    def test_nearest_open_date_within_a_week(self):
-        from datetime import date
+    def test_pot_uses_the_gardens_due_soon(self):
+        src = (Path(plant.__file__)).read_text(encoding="utf-8")
+        self.assertIn("gardenhub.due_soon(", src)
+        self.assertFalse(hasattr(plant, "due_soon"))        # one rule for the garden and the pot
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn("const A = P.alert;", js)
+        from lemmata.hub import garden as gardenhub
         row = {"id": "p", "name": "p", "color": "#000", "deadlines": [{"date": "2026-12-30", "title": "Far"}, {"date": "2026-12-15", "title": "Rebuttal"}]}
-        g = {"goals": [{"id": "g1", "research": "p", "title": "Draft", "start": "2026-12-12", "done": True},
-                       {"id": "g2", "research": "p", "title": "Old", "start": "2026-12-01"}]}
-        self.assertEqual(plant.due_soon(row, g, date(2026, 12, 11)), {"title": "Rebuttal", "date": "2026-12-15", "days": 4})
-        self.assertIsNone(plant.due_soon(dict(row, deadlines=[{"date": "2026-12-30"}]), {"goals": []}, date(2026, 12, 11)))
+        a = gardenhub.due_soon(gardenhub.calendar([row], {"goals": []}), "p", "2026-12-11")
+        self.assertEqual((a["first"]["title"], a["first"]["days"], a["urgent"]), ("Rebuttal", 4, False))
 
 
 class GrowthRecord(unittest.TestCase):

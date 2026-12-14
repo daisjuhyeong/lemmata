@@ -39,29 +39,13 @@ def one(mgr, user, owner, data, pid):
     row = {"id": pid, "name": sm.get("name") or pid, "short": pref.get("short"),
            "color": pref.get("color") or gardenhub.PALETTE[i % len(gardenhub.PALETTE)],
            "kind": gd["kind"], "title": gd.get("title"), "stage": gd["stage"], "score": gd["score"], "axes": gd["axes"],
-           "plant": gd["plant"], "care": gd.get("care") or [], "stale": stale, "deadlines": gd.get("deadlines") or []}
+           "plant": gd["plant"], "care": gd.get("care") or [], "stale": stale, "deadlines": gd.get("deadlines") or [],
+           "venue": gd.get("target_venue")}
     gardenhub.lifecycle(row, pref.get("submission"))
-    row["due"] = due_soon(row, g)
+    cal = gardenhub.calendar([row], g)
+    row["alert"] = gardenhub.due_soon(cal, pid, date.today().isoformat())    # the same star as the garden
+    # the garden's calendar items for this research (goals, milestones, the submission's next date), so the project's own
+    # calendar shows the same due dates as the garden (founder's ask, 2026-12-14)
+    row["events"] = cal
     return row
 
-
-SOON = 7      # days: a date this close puts a star on the pot (founder, 2026-12-11: "when a due date nears, a star on my pot")
-
-
-def due_soon(row, g, today=None):
-    """The nearest open date on this research's calendar (deadline, submission date or goal) within SOON days, or None."""
-    today = today or date.today()
-    best = None
-    for e in gardenhub.calendar([row], g):
-        if e.get("done"):
-            continue
-        try:
-            start, end = date.fromisoformat(e["start"][:10]), date.fromisoformat((e.get("end") or e["start"])[:10])
-        except (TypeError, ValueError):
-            continue
-        if end < today:
-            continue
-        days = max(0, (start - today).days)
-        if days <= SOON and (best is None or days < best["days"]):
-            best = {"title": e.get("title") or "Due", "date": e["start"][:10], "days": days}
-    return best

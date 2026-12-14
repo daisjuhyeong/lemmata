@@ -2,7 +2,7 @@
    and goals per research, and what is on-going with one click (or one key) to where it is done.
    Contract: GET/POST /api/hub/garden, POST /api/hub/garden/mark (hub/garden.py, engine/garden.py). Plain ES modules, no
    build step, nothing fetched from another site. In the desktop app (Tauri) external links open in the system's apps. */
-import { createGarden } from './garden3d.js';
+import { createTable } from './garden-table.js';
 
 (function theme() { try { let v = JSON.parse(localStorage.getItem('lemmata.theme') || '"system"'); if (v !== 'light' && v !== 'dark') v = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; document.documentElement.dataset.theme = v; } catch (e) { /* light */ } })();
 
@@ -40,7 +40,11 @@ async function api(method, path, body, ms) {
   if (!r.ok) { const e = new Error((j.error && j.error.message) || (typeof j.error === 'string' ? j.error : 'HTTP ' + r.status)); e.status = r.status; throw e; }
   return j;
 }
-function toast(msg) { const t = $('g-toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 2600); }
+function toast(msg, action) {
+  const t = $('g-toast'); clear(t).append(msg); t.hidden = false;
+  if (action) t.append(h('button', { type: 'button', class: 'g-toast-act', onclick: () => { t.hidden = true; action.run(); } }, action.label));
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, action ? 6000 : 2600);
+}
 
 /* ---------- dates (local calendar days, ISO strings) ---------- */
 const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -58,11 +62,27 @@ const S = {
 };
 const R = id => (S.data.research || []).find(r => r.id === id);
 
-/* ---------- boot ---------- */
+/* ---------- boot ----------
+   S53, a faster first load. The 3D garden (garden3d.js and the 580 KB three.js) loads beside the request for the data
+   instead of before it, and the garden as last seen (kept in this browser) is drawn at once while the hub answers; the
+   hub's answer then updates it in place, without growing it again. */
+let createGarden = null;
+const G3D = import('./garden3d.js').then(m => { createGarden = m.createGarden; }, e => { console.warn('Lemmata: 3D garden unavailable', e); });
+const LAST_DAYS = 14;      // an older copy is not worth showing first
+async function firstPaint() {
+  let last = null; try { last = JSON.parse(localStorage.getItem('lemmata.garden.last') || 'null'); } catch (e) { /* none */ }
+  if (!last || !last.data || !(last.data.research || []).length || !(Date.now() - Date.parse(last.at) < LAST_DAYS * 864e5)) return;
+  await G3D;
+  if (S.data) return;      // the hub answered first
+  S.data = last.data; S.early = true;
+  render(); S.shown = true;
+}
+
 async function load(again) {
+  if (!again) firstPaint();
   const slow = again ? 0 : setTimeout(() => { if (!S.data) $('g-loading').textContent = 'Reading your research. The first time after Lemmata starts can take a minute…'; }, 5000);
   try {
-    S.data = await api('GET', '/api/hub/garden?today=' + iso(new Date()), undefined, 90000);
+    S.data = await api('GET', '/api/hub/garden?today=' + iso(new Date()), undefined, 90000); S.early = false;
     try { localStorage.setItem('lemmata.garden.last', JSON.stringify({ at: new Date().toISOString(), data: S.data })); } catch (e) { /* full or private */ }
   } catch (e) {
     if (e.status === 401) { location.replace('/'); return; }
@@ -70,19 +90,24 @@ async function load(again) {
     // offline (the hub is asleep, or Tailscale is off): show the garden as it was last seen, read-only
     let last = null; try { last = JSON.parse(localStorage.getItem('lemmata.garden.last') || 'null'); } catch (x) { /* none */ }
     if (!e.network || !last) { $('g-loading').textContent = e.message; S.data = S.data || { research: [], roots: [], suggested: [], calendar: [], ongoing: [], goals: [], pending: [], errors: [] }; renderCal(); renderOngoing(); return; }
-    S.data = last.data; S.offline = last.at;
+    S.data = last.data; S.offline = last.at; S.early = false;
   } finally { clearTimeout(slow); }
-  render();
+  await G3D;
+  render(!!S.shown); S.shown = true;
   if (S.offline) toast('Lemmata is not reachable. This is your garden as of ' + new Date(S.offline).toLocaleString() + '.');
-  // research still being read on the hub: ask again in a few seconds, for up to about three minutes
-  if ((S.data.pending || []).length && (S.polls = (S.polls || 0) + 1) < 45) setTimeout(() => load(true), 4000);
+  // research still being read on the hub: ask again in a few seconds, for up to about three minutes; research shown from
+  // its last read while the hub reads it again ("refreshing"): ask again sooner
+  const pend = (S.data.pending || []).length, refr = (S.data.refreshing || []).length;
+  if ((pend || refr) && (S.polls = (S.polls || 0) + 1) < 45) setTimeout(() => load(true), pend ? 4000 : 1500);
 }
 function status() {
   const d = S.data || {}, el = $('g-status'), parts = [];
   const names = xs => xs.map(x => x.name || x.id).join(', ');
   if ((d.pending || []).length) parts.push('Still reading ' + names(d.pending) + '…');
-  const stale = (d.research || []).filter(r => r.stale);
+  const refr = d.refreshing || [];
+  const stale = (d.research || []).filter(r => r.stale && !refr.includes(r.id));
   if (stale.length) parts.push(names(stale) + ': shown as last read');
+  if (S.early || refr.length) parts.push('Updating…');
   if ((d.errors || []).length) parts.push('Could not read ' + d.errors.map(x => (x.name || x.id) + ' (' + x.error + ')').join(', '));
   el.textContent = parts.join(' · '); el.hidden = !parts.length;
   const empty = !(d.research || []).length && !(d.pending || []).length && !(d.errors || []).length;
@@ -90,9 +115,10 @@ function status() {
   if (empty && !S.offline) { clear(ld).append('No research yet. ', h('a', { href: '/?projects=1' }, 'Add one in Projects')); ld.hidden = false; }
   else if (!(d.research || []).length && (d.pending || []).length) { ld.textContent = 'Reading your research. The first time after Lemmata starts can take a minute…'; ld.hidden = false; }
 }
-function render() {
-  hero(); chips(); renderGarden(); renderCal(); renderOngoing(); status();
-  if (S.focus) openDrawer(S.focus);
+const whenWord = x => x.overdue ? 'overdue' : x.days === 0 ? 'today' : x.days === 1 ? 'tomorrow' : 'in ' + x.days + ' days';
+function render(quiet) {
+  hero(); chips(); renderGarden(quiet); renderTable(); renderCal(); renderOngoing(); status();
+  if (S.focus && !(quiet && $('g-drawer').contains(document.activeElement))) openDrawer(S.focus);      // don't redraw a drawer being typed in
 }
 
 function hero() {
@@ -106,8 +132,8 @@ function hero() {
   const next = (S.data.calendar || []).filter(e => e.kind === 'deadline' && e.start >= today).sort((a, b) => a.start.localeCompare(b.start))[0];
   const sub = clear($('g-sub'));
   if (!rows.length) { sub.append('No research yet. ', h('a', { href: '/?projects=1' }, 'Add your first project'), ' and it will be planted here.'); return; }
-  const blooming = rows.filter(r => r.stage === 'blooming').length;
-  sub.append(rows.length + (rows.length === 1 ? ' research is' : ' research are') + ' growing' + (blooming ? ', ' + blooming + ' in bloom' : '') + '. ');
+  const review = rows.filter(r => r.phase === 'review').length;
+  sub.append(rows.length + (rows.length === 1 ? ' research is' : ' research are') + ' growing' + (review ? ', ' + review + ' in review' : '') + '. ');
   if (next) {
     const d = daysBetween(today, next.start);
     sub.append('Next due: ', h('button', { type: 'button', onclick: () => { S.cal.anchor = monday(parse(next.start)); S.cal.mode = 'week'; renderCal(); $('g-cal-h').scrollIntoView({ behavior: 'smooth', block: 'center' }); } },
@@ -128,29 +154,29 @@ function chips() {
 }
 
 function focusOn(rid) {
-  S.focus = rid;
+  S.focus = rid; if (rid) S.rootFocus = null;
   if (S.garden) { rid ? S.garden.select(rid) : S.garden.overview(); }
   else if (rid) openDrawer(rid);
   if (!rid) closeDrawer();
-  chips();
+  chips(); pointAt();
 }
 
 /* ---------- garden ---------- */
-function renderGarden() {
+function renderGarden(quiet) {
   $('g-loading').hidden = true;
   if (!S.garden) {
-    S.garden = createGarden($('g-canvas'), $('g-labels'), {
-      onFocus: rid => { if (rid) { S.focus = rid; openDrawer(rid); } else { S.focus = null; closeDrawer(); } chips(); },
+    S.garden = createGarden && createGarden($('g-canvas'), $('g-labels'), {
+      onFocus: rid => { if (rid) { S.focus = rid; S.rootFocus = null; openDrawer(rid); } else { S.focus = null; if (!S.rootFocus) closeDrawer(); } chips(); pointAt(); },
       onBranch: (rid, b) => { S.focus = rid; S.drawerTab = 'branches'; S.branch = b.id; openDrawer(rid); },
       onLeaf: (rid, lf, b) => { S.focus = rid; S.drawerTab = 'branches'; S.branch = b && b.id; openDrawer(rid); },
-      onRoot: root => openRoots(root.id),
+      onRoot: root => { openRoots(root.id); pointAt({ roots: [root.id] }); },
       onHover: (u, ev) => tip(u, ev),
       onInteract: () => { $('g-hint').style.opacity = 0; },
     });
     if (!S.garden) return fallback();
   }
-  S.garden.build(S.data);
-  if (S.focus) S.garden.select(S.focus);
+  S.garden.build(S.data, { quiet });
+  if (S.focus && !quiet) S.garden.select(S.focus);
   careSinceLastVisit();
 }
 // Work done since you last looked: water for what added something, pruning for what changed what was there.
@@ -179,7 +205,7 @@ function tip(u, ev) {
   if (u.type === 'leaf') { head = u.leaf.name; body = (u.branch ? (u.branch.label + ' · ') : '') + (u.leaf.stale ? 'Older than a change it depends on' : u.leaf.state === 'loose' ? 'Not traced to a file yet' : u.leaf.kind === 'model' ? 'Surveyed model' : 'Experiment'); }
   else if (u.type === 'branch' && u.branch) { head = (u.branch.label ? u.branch.label + ': ' : '') + (u.branch.text || ''); body = stageWord(u.branch.stage) + ' · ' + (u.branch.leaves || []).length + ' ' + (r && r.kind === 'survey' ? 'models' : 'experiments'); }
   else if (u.type === 'root') { head = u.root.name; body = u.root.state === 'suggested' ? 'Suggested root, click to confirm' : 'Shared root of ' + (u.root.projects || []).length + ' research'; }
-  else if (r) { head = r.name; body = stageWord(r.stage) + ' · writing ' + r.axes.writing.score + ' · experiments ' + r.axes.experiments.score + ' · design ' + r.axes.design.score; }
+  else if (r) { head = r.name; body = (r.phase_word || stageWord(r.stage)) + ' · writing ' + r.axes.writing.score + ' · experiments ' + r.axes.experiments.score + ' · design ' + r.axes.design.score; }
   if (!head) { t.hidden = true; return; }
   clear(t).append(h('b', null, head.length > 110 ? head.slice(0, 108) + '…' : head), body);
   const b = $('g-stage').getBoundingClientRect();
@@ -191,7 +217,7 @@ function fallback() {
   const st = $('g-stage'); st.classList.add('fallback'); clear(st);
   st.append(h('p', { class: 'g-note' }, 'This browser cannot draw the 3D garden, so here is the same garden as a list.'));
   for (const r of S.data.research || []) {
-    const row = h('button', { type: 'button', class: 'd-axis', style: 'width:100%', onclick: () => openDrawer(r.id) }, h('i', { style: 'background:' + r.color }), r.name + ' · ' + stageWord(r.stage), h('b', null, r.score + '%'));
+    const row = h('button', { type: 'button', class: 'd-axis', style: 'width:100%', onclick: () => openDrawer(r.id) }, h('i', { style: 'background:' + r.color }), r.name + ' · ' + (r.phase_word || stageWord(r.stage)), h('b', null, r.score + '%'));
     st.append(row);
   }
   st.append(h('aside', { class: 'g-drawer', id: 'g-drawer', hidden: true }));
@@ -244,17 +270,19 @@ function openDrawer(rid) {
   d.append(tabs);
   ({ overview: tabOverview, checklist: tabChecklist, branches: tabBranches, settings: tabSettings })[S.drawerTab](d, r);
 }
-function closeDrawer() { const d = $('g-drawer'); if (d) d.hidden = true; S.drawerTab = 'overview'; S.branch = null; }
+function closeDrawer() { const d = $('g-drawer'); if (d) d.hidden = true; S.drawerTab = 'overview'; S.branch = null; if (S.rootFocus) { S.rootFocus = null; pointAt(); } }
 
 function tabOverview(d, r) {
-  d.append(submissionBlock(r));
+  if (r.alert) d.append(h('div', { class: 'd-due' + (r.alert.urgent ? ' urgent' : '') }, h('b', null, '★ Coming up'),
+    h('ul', null, r.alert.items.slice(0, 4).map(x => h('li', null, x.title + ' · ', h('span', { class: x.overdue ? 'od' : '' }, whenWord(x)))))));
+  d.append(submissionBlock(r), venueBlock(r));
   const axes = h('div', { class: 'd-axes' });
   for (const a of ['writing', 'experiments', 'design']) {
     const ax = r.axes[a];
     axes.append(h('button', { type: 'button', class: 'd-axis', title: 'The ' + ax.review + ' score of the NeurIPS review form', onclick: () => { S.drawerTab = 'checklist'; S.axisOpen = a; openDrawer(r.id); } }, h('i', { style: 'background:' + AXC[a] }), ax.word + ' · ' + ax.done + '/' + ax.total, h('b', null, ax.score)));
   }
   d.append(h('div', { class: 'd-rings' }, rings(r, 112), axes));
-  d.append(h('p', { class: 'g-note', style: 'margin:10px 0 0' }, h('span', { class: 'd-stage' }, stageWord(r.stage)),
+  d.append(h('p', { class: 'g-note', style: 'margin:10px 0 0' }, h('span', { class: 'd-stage', title: r.phase_why || '' }, r.phase_word || stageWord(r.stage)),
     ' Each ring is one score of the NeurIPS review form (presentation, soundness, contribution), counted from published checklist items that pass. The flower opens when the paper is submitted, the fruit when it is accepted.'));
   if ((r.aspects || []).length) {
     d.append(h('div', { class: 'd-sec' }, 'What a reviewer reads for'),
@@ -293,10 +321,32 @@ function tabChecklist(d, r) {
       if (it.mark) acts.append(h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => mark(r.id, it.id, 'clear') }, 'Undo my mark'));
       ul.append(h('li', { class: 'd-item' }, h('span', { class: 'st ' + it.state, 'aria-label': it.state }, it.state === 'done' ? '✓' : ''),
         h('div', null, h('div', null, it.label, it.by === 'you' ? h('span', { class: 'by' }, 'you') : null), h('div', { class: 'why' }, it.why),
-          h('div', { class: 'basis' }, it.source ? h('a', { href: it.source, target: '_blank', rel: 'noopener' }, it.basis) : it.basis, it.aspect ? ' · ' + it.aspect : ''), acts.childNodes.length ? acts : null)));
+          h('div', { class: 'basis' }, it.source ? h('a', { href: it.source, target: '_blank', rel: 'noopener' }, it.basis) : it.basis, it.aspect ? ' · ' + it.aspect : ''), acts.childNodes.length ? acts : null,
+          it.children ? venueList(r, it, ax) : null)));
     }
     d.append(ul);
   }
+}
+/* The target venue's items, from Ready to submit? (founder 2026-12-11: the checklist is the garden's, Ready supports it).
+   They count together as the one item above; a mark here is kept with Ready to submit?, so both pages agree. */
+function venueList(r, it, ax) {
+  const L = r.links || {}, ready = L.lemmata ? L.lemmata + '#go=ready' : null;
+  if (!it.children.length) return h('div', { class: 'd-venue' }, h('p', { class: 'g-note' }, 'No target venue yet. ', ready ? h('a', { href: ready }, 'Name one on Ready to submit?') : 'Name one on Ready to submit?', ' and its requirements appear here.'));
+  const label = id => { for (const a of ['writing', 'experiments', 'design']) { const x = (r.axes[a].items || []).find(i => i.id === id); if (x) return x.label; } return null; };
+  const own = it.children.filter(c => !c.same_as), same = it.children.filter(c => c.same_as && label(c.same_as));
+  const done = own.filter(c => c.state === 'done').length, live = own.filter(c => c.state !== 'na').length;
+  return h('div', { class: 'd-venue' },
+    h('div', { class: 'g-note' }, (it.venue || 'Your venue') + ': ' + done + ' of ' + live + ' done. Researched by your agent and confirmed by you on ', ready ? h('a', { href: ready }, 'Ready to submit?') : 'Ready to submit?', '.'),
+    h('ul', { class: 'd-items d-sub' }, own.map(c => {
+      const acts = h('div', { class: 'acts' });
+      if (c.state === 'you' || c.state === 'open') acts.append(h('button', { class: 'g-btn sm', type: 'button', onclick: () => mark(r.id, c.id, 'yes') }, c.state === 'you' ? 'I have checked this' : 'Mark done'));
+      if (c.state !== 'na' && c.state !== 'done' && !c.mark) acts.append(h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => mark(r.id, c.id, 'na') }, 'Does not apply'));
+      if (c.mark) acts.append(h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => mark(r.id, c.id, 'clear') }, 'Undo my mark'));
+      return h('li', { class: 'd-item' }, h('span', { class: 'st ' + c.state, 'aria-label': c.state }, c.state === 'done' ? '✓' : ''),
+        h('div', null, h('div', null, c.label, c.by === 'you' ? h('span', { class: 'by' }, 'you') : null), c.why ? h('div', { class: 'why' }, c.why) : null,
+          h('div', { class: 'basis' }, c.step ? c.step + ' · ' : '', c.source ? h('a', { href: c.source, target: '_blank', rel: 'noopener' }, 'the venue\u2019s page') : ''), acts.childNodes.length ? acts : null));
+    })),
+    same.length ? h('p', { class: 'g-note' }, 'Also asked by the venue, and already in this checklist: ' + [...new Set(same.map(c => label(c.same_as)))].join('; ') + '.') : null);
 }
 async function mark(rid, item, state) {
   try { S.data = await api('POST', '/api/hub/garden/mark', { research: rid, item, state }); S.garden && S.garden.build(S.data); S.garden && S.garden.select(rid); openDrawer(rid); chips(); }
@@ -329,7 +379,7 @@ function submissionBlock(r) {
     btn.remove();
     const st = h('select', null, SUBMIT.map(([k, w]) => h('option', { value: k }, w)));
     st.value = s.state === 'drafting' ? 'submitted' : s.state;
-    const venue = h('input', { type: 'text', value: s.venue || '', placeholder: 'NeurIPS 2026', maxlength: 80 });
+    const venue = h('input', { type: 'text', value: s.venue || (r.venue ? r.venue.key || r.venue.name + ' ' + r.venue.year : ''), placeholder: 'NeurIPS 2026', maxlength: 80 });
     const date = h('input', { type: 'date', value: s.date || iso(new Date()) });
     const due = h('input', { type: 'date', value: s.due || '' });
     const lab = h('input', { type: 'text', value: s.due_label || '', placeholder: 'Rebuttal due', maxlength: 60 });
@@ -343,6 +393,49 @@ function submissionBlock(r) {
       } catch (e) { toast(e.message); }
     });
     box.append(f);
+  };
+  return box;
+}
+
+/* The venue this research aims at and its due dates (founder's ask, 2026-12-14). Lemmata looks the venue up in the open,
+   community-kept ccf-deadlines data (engine/venues.py: a plain lookup, no model); the dates join the garden's calendar and
+   the project's own calendar. Contract: POST /api/hub/garden/venue {research, name, year} or {research, clear: true}. */
+const VKIND = { abstract: 'Abstract', paper: 'Full paper', decision: 'Notification', journal: 'Journal', milestone: 'Milestone' };
+function venueDates(r) {
+  const v = r.venue;
+  return v && v.key ? (r.deadlines || []).filter(x => x.venue === v.key).sort((a, b) => a.date < b.date ? -1 : 1) : [];
+}
+function venueBlock(r) {
+  const v = r.venue, today = S.data.today, rows = venueDates(r);
+  const fmt = x => parse(x).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: x.slice(0, 4) !== today.slice(0, 4) ? 'numeric' : undefined });
+  const box = h('div', { class: 'd-venue' });
+  const head = h('div', { class: 'd-venue-h' }, h('div', null, h('b', null, v ? 'Target venue: ' + (v.key || (v.name + ' ' + v.year)) : 'No target venue yet'),
+    v && v.full_name ? h('div', { class: 'g-note' }, v.full_name + (v.place ? ' · ' + v.place : '') + (v.when ? ' · ' + v.when : '')) : null,
+    !v ? h('div', { class: 'g-note' }, 'Name the venue you aim for and its due dates appear here and on your calendars.') : null));
+  const btn = h('button', { class: 'g-btn ghost sm', type: 'button' }, v ? 'Change' : 'Set target venue');
+  head.append(btn); box.append(head);
+  if (rows.length) box.append(h('ul', { class: 'd-vdates' }, rows.map(x => {
+    const n = daysBetween(today, x.date);
+    return h('li', { class: n < 0 ? 'past' : n <= 7 ? 'soon' : '' }, h('span', { class: 'k' }, VKIND[x.kind] || x.kind), h('span', { class: 'dt' }, fmt(x.date), x.time ? h('span', { class: 'g-note' }, ' ' + x.time + ' ' + (x.tz || '')) : null),
+      h('span', { class: 'dd' }, n < 0 ? 'passed' : n === 0 ? 'today' : 'D-' + n));
+  })));
+  else if (v && v.note) box.append(h('p', { class: 'g-note' }, v.note));
+  if (v && (v.link || v.source)) box.append(h('div', { class: 'g-note d-vsrc' }, v.link ? h('a', { href: v.link, target: '_blank', rel: 'noopener' }, 'Venue page') : null, v.link && v.source ? ' · ' : null,
+    v.source ? h('a', { href: v.source, target: '_blank', rel: 'noopener', title: 'Community-kept data: check the venue page before you rely on a date' }, 'dates from ccf-deadlines') : null));
+  btn.onclick = () => {
+    btn.remove();
+    const name = h('input', { type: 'text', value: v ? v.name : '', placeholder: 'ICML, KDD, NeurIPS…', maxlength: 60, required: true });
+    const year = h('input', { type: 'number', min: 2020, max: 2100, value: String(v ? v.year : +today.slice(0, 4) + 1) });
+    const f = h('form', { class: 'd-form', style: 'margin-top:10px' }, h('label', null, 'Venue (short name)', name), h('label', null, 'Year', year),
+      h('div', { class: 'd-open' }, h('button', { class: 'g-btn primary sm', type: 'submit' }, 'Find dates and save'),
+        v ? h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => send({ research: r.id, clear: true }, 'Target venue cleared') }, 'Clear target') : null));
+    const send = async (body, ok) => {
+      f.querySelectorAll('button').forEach(b => { b.disabled = true; });
+      try { S.data = await api('POST', '/api/hub/garden/venue', body, 30000); render(); const n = R(r.id); toast(ok || (n && n.venue && n.venue.key && venueDates(n).length ? 'Saved with ' + venueDates(n).length + ' dates' : 'Saved. No dates found, add them on the Trail')); }
+      catch (e) { toast(e.message); f.querySelectorAll('button').forEach(b => { b.disabled = false; }); }
+    };
+    f.addEventListener('submit', ev => { ev.preventDefault(); if (name.value.trim()) send({ research: r.id, name: name.value.trim(), year: +year.value }); });
+    box.append(f); name.focus();
   };
   return box;
 }
@@ -392,10 +485,40 @@ function openRoots(focusId) {
     }
     return box;
   };
-  const under = (sel, skip) => h('select', { class: 'g-in', 'aria-label': 'Under' }, h('option', { value: '' }, 'Top level'), confirmed.filter(c => c.id !== skip).map(c => h('option', { value: c.id, selected: sel === c.id }, 'Under ' + c.name)));
+  // where a root sits: the roots you have as a tree (Lemmata's suggestions shown faint beside them); click a row to put
+  // this root under it. A root cannot go under itself or one of its own branches.
+  const under = (sel, skip, label) => {
+    const box = h('div', { class: 'rt', role: 'tree', 'aria-label': 'Where it sits' });
+    box.value = sel || '';
+    const all = [...confirmed.map(c => Object.assign({ ok: true }, c)), ...sug.filter(s => !confirmed.some(c => c.id === s.id)).map(s => Object.assign({ ok: false }, s))];
+    const kids = id => all.filter(x => (x.parent || '') === (id || '') && all.some(y => y.id === x.parent) === !!id);
+    const below = new Set();
+    if (skip) { const walk = id => { below.add(id); all.filter(x => x.parent === id).forEach(x => walk(x.id)); }; walk(skip); }
+    const rows = [];
+    const draw = () => {
+      clear(box);
+      const pick = (id, txt, depth, ok, why) => {
+        const b = h('button', { type: 'button', role: 'treeitem', class: 'rt-row' + (box.value === id ? ' on' : '') + (ok ? '' : ' off'), 'aria-selected': box.value === id ? 'true' : 'false', style: '--d:' + depth, disabled: !ok, title: why || '' }, txt);
+        if (ok) b.onclick = () => { box.value = id; draw(); };
+        box.append(b);
+        if (box.value === id && label) box.append(h('div', { class: 'rt-row ghost', style: '--d:' + (depth + 1) }, '+ ' + (label() || 'this root')));
+      };
+      pick('', 'Top level', 0, true);
+      const walk = (id, depth) => kids(id).forEach(x => {
+        const ok = x.ok && !below.has(x.id);
+        pick(x.id, x.name + (x.ok ? '' : ' · suggested'), depth, ok, !x.ok ? 'Confirm this suggestion first' : below.has(x.id) ? 'It grows from this root' : '');
+        walk(x.id, depth + 1);
+      });
+      walk(null, 1);
+    };
+    draw();
+    box.redraw = draw;
+    return box;
+  };
 
   const nn = h('input', { type: 'text', class: 'g-in', placeholder: 'A root of your own, e.g. Concept drift', 'aria-label': 'New root name' });
-  const np = picker([]), nu = under('', null);
+  const np = picker([]), nu = under('', null, () => nn.value.trim());
+  nn.addEventListener('input', () => nu.redraw());
   d.append(h('div', { class: 'd-sec' }, 'Add a root'), h('div', { class: 'd-root' }, nn, np, nu,
     h('div', { class: 'd-open' }, h('button', { class: 'g-btn primary sm', type: 'button', onclick: () => { if (!nn.value.trim()) { nn.focus(); return; } rootAct({ action: 'root_new', name: nn.value.trim(), projects: [...np.picked], parent: nu.value || null }); } }, 'Add root'))));
 
@@ -403,7 +526,7 @@ function openRoots(focusId) {
   if (!confirmed.length) d.append(h('p', { class: 'g-note' }, 'None yet. Confirm a suggestion below or add one above.'));
   for (const x of confirmed) {
     const nm = h('input', { type: 'text', class: 'g-in', value: x.name, 'aria-label': 'Root name' });
-    const pk = picker(x.projects), pa = under(x.parent, x.id);
+    const pk = picker(x.projects), pa = under(x.parent, x.id, () => nm.value.trim());
     d.append(h('div', { class: 'd-root', style: focusId === x.id ? 'border-color:var(--accent-dark)' : '' }, nm, pk, pa,
       h('div', { class: 'd-open' }, h('button', { class: 'g-btn sm', type: 'button', onclick: () => rootAct({ action: 'root_edit', id: x.id, name: nm.value, parent: pa.value || null, projects: [...pk.picked] }) }, 'Save'),
         h('button', { class: 'g-btn ghost sm danger', type: 'button', onclick: () => rootAct({ action: 'root_remove', id: x.id }) }, 'Delete'))));
@@ -411,7 +534,7 @@ function openRoots(focusId) {
   if (sug.length) d.append(h('div', { class: 'd-sec' }, 'Suggested by Lemmata'));
   for (const x of sug) {
     const nm = h('input', { type: 'text', class: 'g-in', value: x.name, 'aria-label': 'Root name' });
-    const pk = picker(x.projects), pa = under(x.parent, null);
+    const pk = picker(x.projects), pa = under(x.parent && confirmed.some(c => c.id === x.parent) ? x.parent : '', x.id, () => nm.value.trim());
     d.append(h('div', { class: 'd-root suggested', style: focusId === x.id ? 'border-color:var(--accent-dark)' : '' }, nm, pk, pa,
       h('div', { class: 'd-open' }, h('button', { class: 'g-btn primary sm', type: 'button', onclick: () => rootAct({ action: 'root_confirm', id: x.id, name: nm.value, projects: [...pk.picked], parent: pa.value || null }) }, 'Confirm'),
         h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => rootAct({ action: 'root_dismiss', id: x.id }) }, 'Delete'))));
@@ -423,7 +546,11 @@ async function rootAct(body) {
 }
 
 /* ---------- calendar ---------- */
-function calEvents() { return (S.data.calendar || []).filter(e => !S.cal.hidden.has(e.research)); }
+function calEvents() {
+  const pv = S.cal.preview;      // a goal being dragged shows at its new days before anything is saved
+  return (S.data.calendar || []).filter(e => !S.cal.hidden.has(e.research)).map(e => pv && e.id === pv.id ? Object.assign({}, e, { start: pv.start, end: pv.end, dragging: true }) : e);
+}
+function drawCal() { S.cal.mode === 'month' ? calMonth() : calWeek(); }
 function renderCal() {
   const f = clear($('g-cal-filter'));
   for (const r of S.data.research || []) {
@@ -432,7 +559,7 @@ function renderCal() {
     b.style.setProperty('--c', r.color); f.append(b);
   }
   f.append(h('button', { type: 'button', class: 'g-chip', 'aria-pressed': S.cal.weekend ? 'true' : 'false', onclick: () => { S.cal.weekend = !S.cal.weekend; renderCal(); } }, 'Weekend'));
-  document.querySelectorAll('.g-seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === S.cal.mode ? 'true' : 'false'));
+  document.querySelectorAll('.g-cal .g-seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === S.cal.mode ? 'true' : 'false'));
   S.cal.mode === 'month' ? calMonth() : calWeek();
 }
 function lanes(evs) {
@@ -458,59 +585,108 @@ function calWeek() {
   const colW = 100 / n;
   evs.forEach((e, i) => {
     const s0 = Math.max(0, daysBetween(first, e.start)), s1 = Math.min(n - 1, daysBetween(first, e.end));
-    const el = h('div', { class: 'ev ' + e.kind + (e.editable ? ' editable' : '') + (e.done ? ' done' : ''), tabindex: 0, role: 'button', 'aria-label': e.title + ', ' + e.label + ', ' + e.start + (e.end !== e.start ? ' to ' + e.end : '') },
-      e.kind === 'deadline' ? '⚑' : null, h('span', { class: 'tt' }, e.title), s1 > s0 ? h('span', { class: 'rl' }, e.label) : null, e.editable ? h('span', { class: 'grip' }) : null);
+    const el = h('div', { class: 'ev ' + e.kind + (e.editable ? ' editable' : '') + (e.done ? ' done' : '') + (e.dragging ? ' dragging' : '') + (e.start < first ? ' cont-l' : '') + (e.end > last ? ' cont-r' : ''), tabindex: 0, role: 'button', 'aria-label': e.title + ', ' + e.label + ', ' + e.start + (e.end !== e.start ? ' to ' + e.end : '') },
+      e.kind === 'deadline' ? '⚑' : null, h('span', { class: 'tt' }, e.title), s1 > s0 ? h('span', { class: 'rl' }, e.label) : null);
     el.title = e.title + ' · ' + e.label;
     el.style.setProperty('--c', e.color);
     el.style.left = `calc(${s0 * colW}% + 4px)`; el.style.width = `calc(${(s1 - s0 + 1) * colW}% - 8px)`;
     el.dataset.lane = ln[i];
-    el.addEventListener('keydown', ev => { if (ev.key === 'Enter') editEvent(e, el); });
-    if (e.editable) dragEvent(el, e, cols, first, n);
-    else el.addEventListener('click', () => editEvent(e, el));
+    bindEvent(el, e);
     layer.append(el);
   });
   // one layout read for every event (reading the header height per event forced a layout each time)
   const hh = headH();
   for (const el of layer.children) el.style.top = (hh + 10 + Number(el.dataset.lane) * 38) + 'px';
-  // drag across days to add a goal
-  let sel = null;
-  cols.addEventListener('pointerdown', ev => {
-    const c = ev.target.closest('[data-d]'); if (!c) return;
-    sel = { a: c.dataset.d, b: c.dataset.d, ghost: h('div', { class: 'ev ghost' }) };
-    layer.append(sel.ghost); place(); cols.setPointerCapture(ev.pointerId);
-  });
-  cols.addEventListener('pointermove', ev => {
-    if (!sel) return;
-    const b = cols.getBoundingClientRect(), k = Math.max(0, Math.min(n - 1, Math.floor((ev.clientX - b.left) / (b.width / n))));
-    const d = iso(days[k]); if (d !== sel.b) { sel.b = d; place(); }
-  });
-  cols.addEventListener('pointerup', ev => { if (!sel) return; const [a, b] = [sel.a, sel.b].sort(); sel.ghost.remove(); sel = null; newGoal(a, b, ev); });
-  function place() { const [a, b] = [sel.a, sel.b].sort(); const s0 = daysBetween(first, a), s1 = daysBetween(first, b); sel.ghost.style.left = `calc(${s0 * colW}% + 4px)`; sel.ghost.style.width = `calc(${(s1 - s0 + 1) * colW}% - 8px)`; sel.ghost.style.top = (hh + 10 + (Math.max(-1, ...ln) + 1) * 38) + 'px'; }
+  bindCreate(cols);
 }
-function dragEvent(el, e, cols, first, n) {
-  el.addEventListener('pointerdown', ev => {
-    ev.stopPropagation();
-    const resize = ev.target.classList.contains('grip');
-    const colW = cols.getBoundingClientRect().width / n;
-    const x0 = ev.clientX, s0 = e.start, e0 = e.end;
-    let shift = 0, moved = false;
-    el.setPointerCapture(ev.pointerId); el.classList.add('dragging');
-    const mv = m => {
-      shift = Math.round((m.clientX - x0) / colW); moved = moved || Math.abs(m.clientX - x0) > 4;
-      const ns = resize ? s0 : iso(addDays(parse(s0), shift)), ne = iso(addDays(parse(e0), shift));
-      const a = Math.max(0, daysBetween(first, ns)), b = Math.min(n - 1, daysBetween(first, resize ? (ne < ns ? ns : ne) : ne));
-      el.style.left = `calc(${a * 100 / n}% + 4px)`; el.style.width = `calc(${(b - a + 1) * 100 / n}% - 8px)`;
-    };
-    const up = async () => {
-      el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.classList.remove('dragging');
-      if (!moved) return editEvent(e, el);
-      if (!shift) return renderCal();
-      const body = resize ? { end: iso(addDays(parse(e0), shift)) } : { start: iso(addDays(parse(s0), shift)), end: iso(addDays(parse(e0), shift)) };
-      if (body.end && body.end < (body.start || s0)) body.end = body.start || s0;
-      await goalAct(Object.assign({ action: 'goal_edit', id: e.id }, body));
-    };
-    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up);
+
+/* Editing like Google Calendar, in the week and the month: press a goal and drag it to other days, drag its left or right
+   end to change when it starts or ends, click it for a quick view (edit, done, delete), press and drag across empty days
+   (or click one) to add a goal. Delete or Backspace removes the focused goal; every change can be undone from the toast. */
+const shiftDay = (d, k) => iso(addDays(parse(d), k));
+function dayAt(x, y) { const el = document.elementFromPoint(x, y); const c = el && el.closest && el.closest('#g-cal-body [data-d]'); return c ? c.dataset.d : null; }
+function bindEvent(el, e) {
+  el.dataset.id = e.id;
+  el.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter') quickView(e, el);
+    else if ((ev.key === 'Delete' || ev.key === 'Backspace') && e.editable) { ev.preventDefault(); removeGoal(e); }
   });
+  if (!e.editable) { el.addEventListener('click', ev => { ev.stopPropagation(); quickView(e, el); }); return; }
+  if (!el.classList.contains('cont-l')) el.append(h('span', { class: 'grip gl', 'aria-hidden': 'true' }));
+  if (!el.classList.contains('cont-r')) el.append(h('span', { class: 'grip gr', 'aria-hidden': 'true' }));
+  el.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0) return;
+    ev.stopPropagation(); ev.preventDefault();
+    $('g-pop').hidden = true;
+    const mode = ev.target.classList.contains('gl') ? 'start' : ev.target.classList.contains('gr') ? 'end' : 'move';
+    document.body.classList.add('cal-drag', 'cal-drag-' + mode);
+    const d0 = dayAt(ev.clientX, ev.clientY) || e.start;
+    let moved = false, cur = d0;
+    const mv = m => {
+      if (!moved && Math.hypot(m.clientX - ev.clientX, m.clientY - ev.clientY) < 4) return;
+      moved = true;
+      const d = dayAt(m.clientX, m.clientY);
+      if (!d || d === cur) return;
+      cur = d;
+      const k = daysBetween(d0, d);
+      let s = e.start, en = e.end;
+      if (mode === 'move') { s = shiftDay(e.start, k); en = shiftDay(e.end, k); }
+      else if (mode === 'start') { s = shiftDay(e.start, k); if (s > en) s = en; }
+      else { en = shiftDay(e.end, k); if (en < s) en = s; }
+      S.cal.preview = { id: e.id, start: s, end: en };
+      drawCal();
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+      document.body.classList.remove('cal-drag', 'cal-drag-move', 'cal-drag-start', 'cal-drag-end');
+      const pv = S.cal.preview; S.cal.preview = null;
+      if (!moved) { const bar = document.querySelector('#g-cal-body [data-id="' + CSS.escape(e.id) + '"]') || el; return quickView(e, bar); }
+      if (!pv || (pv.start === e.start && pv.end === e.end)) return drawCal();
+      goalAct({ action: 'goal_edit', id: e.id, start: pv.start, end: pv.end },
+        { msg: mode === 'move' ? 'Moved to ' + fmtRange(pv.start, pv.end) : 'Now ' + fmtRange(pv.start, pv.end), undo: { action: 'goal_edit', id: e.id, start: e.start, end: e.end } });
+    };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  });
+}
+function bindCreate(box) {
+  box.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0 || ev.target.closest('.ev, .mev')) return;
+    const c = ev.target.closest('[data-d]'); if (!c) return;
+    ev.preventDefault();
+    const a = c.dataset.d; let b = a;
+    const mark = () => { const [lo, hi] = [a, b].sort(); box.closest('#g-cal-body').querySelectorAll('[data-d]').forEach(x => x.classList.toggle('sel', x.dataset.d >= lo && x.dataset.d <= hi)); };
+    mark();
+    const mv = m => { const d = dayAt(m.clientX, m.clientY); if (d && d !== b) { b = d; mark(); } };
+    const up = m => {
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
+      const [lo, hi] = [a, b].sort();
+      newGoal(lo, hi, m, () => document.querySelectorAll('#g-cal-body .sel').forEach(x => x.classList.remove('sel')));
+    };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+  });
+}
+function fmtRange(a, b) {
+  const f = x => parse(x).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  return a === b ? f(a) : f(a) + ' – ' + f(b);
+}
+function quickView(e, anchor) {
+  const p = popAt(anchor);
+  const r = R(e.research);
+  p.append(h('div', { class: 'qv-head' }, h('i', { class: 'qv-dot' }), h('div', null, h('h4', null, (e.kind === 'deadline' ? '⚑ ' : '') + e.title),
+    h('div', { class: 'g-note' }, fmtRange(e.start, e.end)), h('div', { class: 'g-note' }, (r ? (r.short || r.name) : e.label) + (e.kind && e.kind !== 'deadline' ? ' · ' + e.kind : '')))));
+  p.querySelector('.qv-dot').style.background = e.color;
+  if (!e.editable) {
+    p.append(h('p', { class: 'g-note' }, 'A deadline from the project or its submission. Change it in Lemmata.'),
+      h('div', { class: 'acts' }, r ? target('lemmata', r.links.lemmata + '#trail', 'Open calendar') : null));
+    return;
+  }
+  p.append(h('div', { class: 'acts' },
+    h('button', { type: 'button', class: 'g-btn ghost sm danger', onclick: () => { p.hidden = true; removeGoal(e); } }, 'Delete'),
+    h('button', { type: 'button', class: 'g-btn ghost sm', onclick: () => { p.hidden = true; goalAct({ action: 'goal_edit', id: e.id, done: !e.done }, { msg: e.done ? 'Not done' : 'Done', undo: { action: 'goal_edit', id: e.id, done: !!e.done } }); } }, e.done ? 'Not done' : 'Mark done'),
+    h('button', { type: 'button', class: 'g-btn primary sm', onclick: () => editEvent(e, anchor) }, 'Edit')));
+}
+function removeGoal(e) {
+  goalAct({ action: 'goal_remove', id: e.id }, { msg: 'Deleted "' + e.title + '"', undo: { action: 'goal_add', research: e.research, title: e.title, start: e.start, end: e.end, kind: e.kind || 'goal' } });
 }
 function calMonth() {
   const a = S.cal.anchor, m0 = new Date(a.getFullYear(), a.getMonth(), 1);
@@ -534,27 +710,30 @@ function calMonth() {
       const cell = h('div', { class: (d.getMonth() !== m0.getMonth() ? 'out ' : '') + (k === today ? 'today' : ''), 'data-d': k }, h('span', { class: 'dn' }, d.getDate()));
       const hidden = inWeek.filter((e, j) => ln[j] >= LANES && e.start <= k && e.end >= k).length;
       if (hidden) cell.append(h('span', { class: 'cm-more' }, '+' + hidden));
-      cell.addEventListener('click', ev => newGoal(k, k, ev));
       cells.append(cell);
     }
     const bars = h('div', { class: 'cm-bars' });
     inWeek.forEach((e, j) => {
       if (ln[j] >= LANES) return;
       const s0 = Math.max(0, daysBetween(first, e.start)), s1 = Math.min(6, daysBetween(first, e.end));
-      const cls = 'mev ' + e.kind + (e.done ? ' done' : '') + (e.start < first ? ' cont-l' : '') + (e.end > last ? ' cont-r' : '');
-      const m = h('button', { type: 'button', class: cls, title: e.title + ' · ' + e.label + ' · ' + e.start + (e.end !== e.start ? ' – ' + e.end : '') }, e.kind === 'deadline' ? '⚑ ' : '', e.title);
+      const cls = 'mev ' + e.kind + (e.done ? ' done' : '') + (e.editable ? ' editable' : '') + (e.dragging ? ' dragging' : '') + (e.start < first ? ' cont-l' : '') + (e.end > last ? ' cont-r' : '');
+      const m = h('div', { tabindex: 0, role: 'button', class: cls, title: e.title + ' · ' + e.label + ' · ' + e.start + (e.end !== e.start ? ' – ' + e.end : '') }, e.kind === 'deadline' ? '⚑ ' : '', e.title);
       m.style.setProperty('--c', e.color);
       m.style.left = `calc(${s0 * 100 / 7}% + 3px)`; m.style.width = `calc(${(s1 - s0 + 1) * 100 / 7}% - 6px)`; m.style.top = (24 + ln[j] * 21) + 'px';
-      m.addEventListener('click', ev => { ev.stopPropagation(); editEvent(e, m); });
+      bindEvent(m, e);
       bars.append(m);
     });
     row.append(cells, bars);
     g.append(row);
   }
   body.append(g);
+  bindCreate(g);
 }
-function popAt(anchor, ev) {
+function popAt(anchor, ev, onClose) {
   const p = $('g-pop'); clear(p); p.hidden = false;
+  if (popAt.closing) popAt.closing();
+  popAt.closing = onClose || null;
+  if (onClose) { const ob = new MutationObserver(() => { if (p.hidden) { ob.disconnect(); if (popAt.closing === onClose) popAt.closing = null; onClose(); } }); ob.observe(p, { attributes: true, attributeFilter: ['hidden'] }); }
   const b = anchor ? anchor.getBoundingClientRect() : { left: ev.clientX, bottom: ev.clientY, top: ev.clientY };
   const x = Math.min(window.innerWidth - 316, Math.max(8, b.left));
   const y = b.bottom + 300 > window.innerHeight ? Math.max(8, b.top - 310) : b.bottom + 6;
@@ -563,15 +742,15 @@ function popAt(anchor, ev) {
   return p;
 }
 function researchSelect(val) { return h('select', null, (S.data.research || []).map(r => h('option', { value: r.id, selected: r.id === val }, r.short || r.name))); }
-function newGoal(a, b, ev) {
-  if (!(S.data.research || []).length) return toast('Add a research first.');
-  const p = popAt(null, ev);
+function newGoal(a, b, ev, onClose) {
+  if (!(S.data.research || []).length) { onClose && onClose(); return toast('Add a research first.'); }
+  const p = popAt(null, ev, onClose);
   const vis = (S.data.research || []).find(r => !S.cal.hidden.has(r.id));
   const title = h('input', { type: 'text', placeholder: 'e.g. Experiment A, Intro for B', maxlength: 120 });
   const rs = researchSelect(S.focus || (vis && vis.id));
   const kind = h('select', null, ['goal', 'milestone', 'task'].map(k => h('option', { value: k }, k[0].toUpperCase() + k.slice(1))));
   const sd = h('input', { type: 'date', value: a }), ed = h('input', { type: 'date', value: b });
-  const f = h('form', null, h('h4', null, 'New goal'), h('label', null, 'What', title), h('label', null, 'Research', rs), h('div', { class: 'row' }, h('label', null, 'From', sd), h('label', null, 'To', ed)), h('label', null, 'Kind', kind),
+  const f = h('form', null, h('h4', null, 'New goal'), h('div', { class: 'g-note', style: 'margin:-6px 0 8px' }, fmtRange(a, b)), h('label', null, 'What', title), h('label', null, 'Research', rs), h('div', { class: 'row' }, h('label', null, 'From', sd), h('label', null, 'To', ed)), h('label', null, 'Kind', kind),
     h('div', { class: 'acts' }, h('button', { type: 'button', class: 'g-btn ghost sm', onclick: () => { p.hidden = true; } }, 'Cancel'), h('button', { type: 'submit', class: 'g-btn primary sm' }, 'Add')));
   f.addEventListener('submit', async e => { e.preventDefault(); if (!title.value.trim()) return title.focus(); p.hidden = true; await goalAct({ action: 'goal_add', research: rs.value, title: title.value.trim(), start: sd.value, end: ed.value || sd.value, kind: kind.value }); });
   p.append(f); title.focus();
@@ -590,13 +769,15 @@ function editEvent(e, anchor) {
   const done = h('input', { type: 'checkbox', checked: !!e.done });
   const f = h('form', null, h('h4', null, 'Goal'), h('label', null, 'What', title), h('label', null, 'Research', rs), h('div', { class: 'row' }, h('label', null, 'From', sd), h('label', null, 'To', ed)),
     h('label', { class: 'chk' }, done, 'Done'),
-    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'g-btn ghost sm danger', onclick: async () => { p.hidden = true; await goalAct({ action: 'goal_remove', id: e.id }); } }, 'Delete'),
+    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'g-btn ghost sm danger', onclick: () => { p.hidden = true; removeGoal(e); } }, 'Delete'),
       h('button', { type: 'submit', class: 'g-btn primary sm' }, 'Save')));
-  f.addEventListener('submit', async ev => { ev.preventDefault(); p.hidden = true; await goalAct({ action: 'goal_edit', id: e.id, title: title.value.trim() || e.title, research: rs.value, start: sd.value, end: ed.value || sd.value, done: done.checked }); });
+  f.addEventListener('submit', ev => { ev.preventDefault(); p.hidden = true; goalAct({ action: 'goal_edit', id: e.id, title: title.value.trim() || e.title, research: rs.value, start: sd.value, end: ed.value || sd.value, done: done.checked },
+    { msg: 'Saved', undo: { action: 'goal_edit', id: e.id, title: e.title, research: e.research, start: e.start, end: e.end, done: !!e.done } }); });
+  title.focus(); title.select();
   p.append(f);
 }
 // Calendar changes show at once (optimistic); the hub's answer replaces them, and a refusal puts the old calendar back.
-async function goalAct(body) {
+async function goalAct(body, opts) {
   const before = S.data.calendar, cal = (S.data.calendar || []).map(e => Object.assign({}, e));
   const r = R(body.research);
   if (body.action === 'goal_remove') S.data.calendar = cal.filter(e => e.id !== body.id);
@@ -612,7 +793,8 @@ async function goalAct(body) {
   const seq = (goalAct.seq = (goalAct.seq || 0) + 1);
   try {
     const d = await api('POST', '/api/hub/garden', body);
-    if (seq === goalAct.seq) { S.data = d; renderCal(); hero(); }      // a later change is already on screen: keep it
+    if (seq === goalAct.seq) { S.data = d; renderCal(); hero(); S.garden && S.garden.build(S.data); if (S.focus) S.garden.select(S.focus); }      // a later change is already on screen: keep it
+    if (opts && opts.msg) toast(opts.msg, opts.undo ? { label: 'Undo', run: () => goalAct(opts.undo) } : null);
   } catch (e) { S.data.calendar = before; toast(e.message); renderCal(); }
 }
 
@@ -658,7 +840,7 @@ function palette() {
   pal.hidden = false; inp.value = ''; inp.focus();
   let sel = 0, items = [];
   const all = () => [
-    ...(S.data.research || []).map(r => ({ label: r.name, hint: stageWord(r.stage) + ' · ' + r.score + '%', c: r.color, run: () => { focusOn(r.id); $('g-garden-h').scrollIntoView({ behavior: 'smooth', block: 'start' }); } })),
+    ...(S.data.research || []).map(r => ({ label: r.name, hint: (r.phase_word || stageWord(r.stage)) + ' · ' + r.score + '%', c: r.color, run: () => { focusOn(r.id); $('g-garden-h').scrollIntoView({ behavior: 'smooth', block: 'start' }); } })),
     ...(S.data.ongoing || []).map(o => ({ label: o.title, hint: o.label + ' · ' + TWORD[o.target], c: o.color, run: () => openLink(o.url) })),
     { label: 'Add a goal', hint: 'Calendar', run: () => newGoal(iso(new Date()), iso(new Date()), { clientX: innerWidth / 2 - 150, clientY: 140 }) },
     { label: 'Roots', hint: 'Shared themes', run: () => openRoots() },
@@ -684,8 +866,41 @@ function palette() {
   draw();
 }
 
+/* ---------- table view (S50 demo): the same research and roots as a Notion-style database ---------- */
+function renderTable() {
+  if (!S.table) S.table = createTable($('g-table'), {
+    h, clear,
+    onResearch: rid => { focusOn(rid); },
+    onRoot: id => { openRoots(id); pointAt({ roots: [id] }); },
+    onHover: o => { if (S.garden) S.garden.highlight(o || selection()); },
+    onStatus: async (r, st) => {
+      const sub = r.submission || {};
+      try { S.data = await api('POST', '/api/hub/garden', { action: 'submission', research: r.id, state: st, venue: sub.venue || null, date: st === 'drafting' ? null : (sub.date || null), due: sub.due || null, due_label: sub.due_label || null }); render(); toast((r.short || r.name) + ': ' + (R(r.id) || r).submission.word); }
+      catch (e) { toast(e.message); renderTable(); }
+    },
+    onPhase: async (r, ph) => {
+      try { S.data = await api('POST', '/api/hub/garden', { action: 'phase', research: r.id, phase: ph || null }); render(); toast((r.short || r.name) + ': ' + (R(r.id) || r).phase_word); }
+      catch (e) { toast(e.message); renderTable(); }
+    },
+  });
+  S.table.update(S.data);
+  S.table.select(selection());
+}
+/* what is picked, in garden and table alike: a research (and its roots) or a root (and its research) */
+function selection() {
+  if (S.focus) return { rids: [S.focus], roots: (S.data.roots || []).filter(x => (x.projects || []).includes(S.focus)).map(x => x.id) };
+  if (S.rootFocus) { const x = [...(S.data.roots || []), ...(S.data.suggested || [])].find(y => y.id === S.rootFocus); return { rids: x ? x.projects || [] : [], roots: [S.rootFocus] }; }
+  return { rids: [], roots: [] };
+}
+function pointAt(o) {
+  if (o && o.roots && o.roots.length && !(o.rids || []).length) S.rootFocus = o.roots[0];
+  const sel = selection();
+  if (S.garden) S.garden.highlight(sel);
+  if (S.table) S.table.select(sel, true);
+}
+
 /* ---------- wiring ---------- */
-document.querySelectorAll('.g-seg button').forEach(b => b.addEventListener('click', () => { S.cal.mode = b.dataset.mode; localStorage.setItem('lemmata.garden.cal', S.cal.mode); if (S.cal.mode === 'week') { const t = new Date(); S.cal.anchor = (t.getMonth() === S.cal.anchor.getMonth() && t.getFullYear() === S.cal.anchor.getFullYear()) ? monday(t) : monday(S.cal.anchor); } renderCal(); }));
+document.querySelectorAll('.g-cal .g-seg button').forEach(b => b.addEventListener('click', () => { S.cal.mode = b.dataset.mode; localStorage.setItem('lemmata.garden.cal', S.cal.mode); if (S.cal.mode === 'week') { const t = new Date(); S.cal.anchor = (t.getMonth() === S.cal.anchor.getMonth() && t.getFullYear() === S.cal.anchor.getFullYear()) ? monday(t) : monday(S.cal.anchor); } renderCal(); }));
 $('g-cal-prev').onclick = () => { S.cal.anchor = S.cal.mode === 'month' ? new Date(S.cal.anchor.getFullYear(), S.cal.anchor.getMonth() - 1, 1) : addDays(S.cal.anchor, -7); renderCal(); };
 $('g-cal-next').onclick = () => { S.cal.anchor = S.cal.mode === 'month' ? new Date(S.cal.anchor.getFullYear(), S.cal.anchor.getMonth() + 1, 1) : addDays(S.cal.anchor, 7); renderCal(); };
 $('g-cal-today').onclick = () => { S.cal.anchor = S.cal.mode === 'month' ? new Date(new Date().getFullYear(), new Date().getMonth(), 1) : monday(new Date()); renderCal(); };
