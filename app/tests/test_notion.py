@@ -32,17 +32,17 @@ SCHEMA = {"Model": "title", "Category": "select", "Venue": "rich_text", "Year": 
 TEX = r"""\documentclass{article}
 \begin{document}
 \section{Methods}
-ARCUS is a generative approach that adapts a pool of models.
-METER detects drift by comparing distributions.
+ALPHADET is a sample detector used only in this test.
+BETADET is another sample detector.
 \end{document}
 """
 
 
-def rows(cat_arcus="Generative", meter_venue="VLDB", extra=False):
-    out = [(R1, {"Model": "ARCUS", "Category": cat_arcus, "Venue": "KDD", "Year": 2022}),
-           (R2, {"Model": "METER", "Category": "Approximative", "Venue": meter_venue, "Year": 2024})]
+def rows(cat_alpha="Type A", beta_venue="VLDB", extra=False):
+    out = [(R1, {"Model": "ALPHADET", "Category": cat_alpha, "Venue": "KDD", "Year": 2022}),
+           (R2, {"Model": "BETADET", "Category": "Type B", "Venue": beta_venue, "Year": 2024})]
     if extra:
-        out.append((R3, {"Model": "NEWM", "Category": "Generative", "Venue": "ICML", "Year": 2025}))
+        out.append((R3, {"Model": "NEWM", "Category": "Type A", "Venue": "ICML", "Year": 2025}))
     return out
 
 
@@ -80,12 +80,12 @@ class Units(unittest.TestCase):
         self.assertEqual(prop_text({"type": "rich_text", "rich_text": [{"plain_text": "a\n  b"}]}), "a b")
 
     def test_rows_and_text_diff(self):
-        a = {"title": "Models", "columns": ["Category"], "rows": {"1": {"title": "ARCUS", "cells": {"Category": "Generative"}}, "2": {"title": "OLD", "cells": {}}}}
-        b = {"title": "Models", "columns": ["Category", "Year"], "rows": {"1": {"title": "ARCUS", "cells": {"Category": "Approximative", "Year": "2022"}}, "3": {"title": "NEW", "cells": {}}}}
+        a = {"title": "Models", "columns": ["Category"], "rows": {"1": {"title": "ALPHADET", "cells": {"Category": "Type A"}}, "2": {"title": "OLD", "cells": {}}}}
+        b = {"title": "Models", "columns": ["Category", "Year"], "rows": {"1": {"title": "ALPHADET", "cells": {"Category": "Type B", "Year": "2022"}}, "3": {"title": "NEW", "cells": {}}}}
         d = N.rows_diff(a, b)
         self.assertEqual([r["title"] for r in d["added"]], ["NEW"])
         self.assertEqual([r["title"] for r in d["removed"]], ["OLD"])
-        self.assertEqual(d["changed"][0]["fields"], [{"col": "Category", "old": "Generative", "new": "Approximative"}])      # Year: a new column, said once
+        self.assertEqual(d["changed"][0]["fields"], [{"col": "Category", "old": "Type A", "new": "Type B"}])      # Year: a new column, said once
         self.assertEqual(d["columns_added"], ["Year"])
         self.assertEqual(N.summary_line([d], []), "Models: 1 added, 1 removed, 1 edited (Category), new column Year")
         self.assertEqual(N.text_diff("# P\n\nline one\nline two\n", "# P\nline one\nline 2\nline three\n"),
@@ -95,7 +95,7 @@ class Units(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             t = Path(d) / "tables"
             t.mkdir()
-            (t / "models-1.md").write_text("# Models\n\n| Model | Category |\n|---|---|\n| ARCUS | Generative |\n")
+            (t / "models-1.md").write_text("# Models\n\n| Model | Category |\n|---|---|\n| ALPHADET | Type A |\n")
             (t / "tasks-2.md").write_text("# Tasks\n\n| Name | Status |\n|---|---|\n| Write | Done |\n")
             self.assertEqual(list(N.list_files(Path(d), lambda p: p.read_text())), ["tables/models-1.md"])
 
@@ -118,9 +118,9 @@ class HubNotion(Base):
         nt.fail = None
         nt.pages.clear(), nt.children.clear(), nt.databases.clear(), nt.sources.clear(), nt.shared.clear()
         nt.add_page(PAGE, "Online Deep Anomaly Detection", blocks())
-        nt.add_page(SUB, "Reading notes", [block("s1", "paragraph", "ARCUS read on Monday.")], share=False)      # shared through its parent
+        nt.add_page(SUB, "Reading notes", [block("s1", "paragraph", "ALPHADET read on Monday.")], share=False)      # shared through its parent
         nt.add_table(DB, "Models", DS, SCHEMA, rows())
-        nt.set_blocks(R1, [block("m1", "heading_3", "Pattern learning"), block("m2", "paragraph", "Generative: a VAE pool, scored by reconstruction error.")])
+        nt.set_blocks(R1, [block("m1", "heading_3", "Pattern learning"), block("m2", "paragraph", "Sample summary: scores each point by reconstruction error.")])
         nt.set_blocks(R2, [block("m3", "paragraph", "Drift: compares feature distributions between windows.")])
         nt.add_table(DB2, "Tasks", DS2, {"Name": "title", "Status": "select"}, [("%08d-1111-1111-1111-111111111111" % 1, {"Name": "Write", "Status": "Doing"})])
         del nt.requests[:]
@@ -179,19 +179,19 @@ class HubNotion(Base):
         self.assertIn("[table] Models", page)
         sub = list((mirror / "pages").iterdir())
         self.assertEqual(len(sub), 1)
-        self.assertIn("ARCUS read on Monday.", sub[0].read_text())
+        self.assertIn("ALPHADET read on Monday.", sub[0].read_text())
         tables = sorted(p.name for p in (mirror / "tables").iterdir())
         self.assertEqual(len(tables), 2)
         models = (mirror / "tables" / next(t for t in tables if t.startswith("models"))).read_text()
         self.assertIn("| Model | Category | Venue | Year |", models)          # last_edited_time is left out
-        self.assertIn("| ARCUS | Generative | KDD | 2022 |", models)
+        self.assertIn("| ALPHADET | Type A | KDD | 2022 |", models)
         self.hub.mgr._notion_thread.join(60)      # the page behind each row is copied just after
         self.assertEqual(self.mirror_log(pid), ["Copied the page behind each row of models, tasks", "Started following Online Deep Anomaly Detection in Notion"])
         self.assertFalse(self.api("GET", "/api/hub/projects/" + pid)[1]["notion"]["copying"])
         # each model's own page is copied in full
         mp = sorted(p for p in (mirror / "rows").rglob("*.md") if p.parent.name.startswith("models"))
-        self.assertEqual([p.name[:5] for p in mp], ["arcus", "meter"])
-        self.assertIn("Generative: a VAE pool, scored by reconstruction error.", mp[0].read_text())
+        self.assertEqual([p.name[:5] for p in mp], ["alpha", "betad"])
+        self.assertIn("Sample summary: scores each point by reconstruction error.", mp[0].read_text())
         self.assertIn("#### Pattern learning", mp[0].read_text())
 
         # a sync with nothing changed in Notion makes no commit, and reads no model page again
@@ -201,21 +201,21 @@ class HubNotion(Base):
         self.assertFalse([p for m, p in self.nt.requests[n:] if R1 in p or R2 in p])
 
         # an edit inside one model's page only: that page is read again, the change is captured
-        self.nt.set_blocks(R1, [block("m1", "heading_3", "Pattern learning"), block("m2", "paragraph", "Approximative: a pool of AEs, scored by reconstruction error.")])
+        self.nt.set_blocks(R1, [block("m1", "heading_3", "Pattern learning"), block("m2", "paragraph", "Sample summary: scores each point by prediction error.")])
         n = len(self.nt.requests)
         self.hub.mgr.sync(pid)
         self.assertTrue([p for m, p in self.nt.requests[n:] if R1 in p])
         self.assertFalse([p for m, p in self.nt.requests[n:] if R2 in p])
-        self.assertEqual(self.mirror_log(pid)[0], "ARCUS: 1 line")
+        self.assertEqual(self.mirror_log(pid)[0], "ALPHADET: 1 line")
         pg = self.hub.mgr.app(pid).engine.notion()["changes"][0]["pages"][0]
-        self.assertEqual((pg["title"], pg["row"]), ("ARCUS", True))
-        self.assertEqual(pg["lines"], [{"old": "Generative: a VAE pool, scored by reconstruction error.", "new": "Approximative: a pool of AEs, scored by reconstruction error."}])
+        self.assertEqual((pg["title"], pg["row"]), ("ALPHADET", True))
+        self.assertEqual(pg["lines"], [{"old": "Sample summary: scores each point by reconstruction error.", "new": "Sample summary: scores each point by prediction error."}])
         self.assertEqual([(m["path"], m["line"]) for m in pg["paper"]], [("main.tex", 4)])
 
         # small edits: a category, a venue, a new row, a ticked to-do
-        self.nt.set_rows(DS, rows(cat_arcus="Approximative", meter_venue="VLDB 2024", extra=True))
+        self.nt.set_rows(DS, rows(cat_alpha="Type B", beta_venue="VLDB 2024", extra=True))
         self.nt.set_blocks(PAGE, blocks("Compress to 30 pages (done)."))
-        self.nt.set_blocks(SUB, [block("s1", "paragraph", "ARCUS read on Monday.")])
+        self.nt.set_blocks(SUB, [block("s1", "paragraph", "ALPHADET read on Monday.")])
         r = self.hub.mgr.sync(pid)
         self.assertTrue(r["notion"]["changed"])
         msg = self.mirror_log(pid)[0]
@@ -227,9 +227,9 @@ class HubNotion(Base):
         self.assertEqual(d["state"], "ok")
         newest = d["changes"][0]
         t = next(x for x in newest["tables"] if x["title"] == "Models")
-        arcus = next(x for x in t["changed"] if x["title"] == "ARCUS")
-        self.assertEqual(arcus["fields"], [{"col": "Category", "old": "Generative", "new": "Approximative"}])
-        self.assertEqual([(m["path"], m["line"]) for m in arcus["paper"]], [("main.tex", 4)])      # where the paper names ARCUS
+        alpha = next(x for x in t["changed"] if x["title"] == "ALPHADET")
+        self.assertEqual(alpha["fields"], [{"col": "Category", "old": "Type A", "new": "Type B"}])
+        self.assertEqual([(m["path"], m["line"]) for m in alpha["paper"]], [("main.tex", 4)])      # where the paper names ALPHADET
         self.assertEqual([x["title"] for x in t["added"]], ["NEWM"])
         self.assertEqual(newest["pages"][0]["lines"], [{"old": "- [ ] Compress to 30 pages.", "new": "- [ ] Compress to 30 pages (done)."}])
 
