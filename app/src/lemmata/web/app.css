@@ -1222,3 +1222,8 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 /* S42: Claude runs a proposal step */
 .ag-run { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* the target venue and its due dates (2026-12-14) */
+.tv-line { display:flex; gap:var(--s-2); align-items:baseline; flex-wrap:wrap; padding:6px 10px; margin:0 0 var(--s-3); border:1px solid var(--border); border-radius:var(--r-sm); font-size:var(--fs-13); }
+.tv-k { font:600 var(--fs-12) var(--font-sans); letter-spacing:.04em; text-transform:uppercase; color:var(--text-secondary); }
+.tv .tv-line { margin-bottom:var(--s-2); } .tv { margin-bottom:var(--s-3); } .tv-f { margin-top:0; }
+.hm-gtag { margin-left:6px; font-size:var(--fs-12); }

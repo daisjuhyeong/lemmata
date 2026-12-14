@@ -1894,9 +1894,12 @@ class Engine:
         for rec in exps.values():
             rec["_paths"] = paths
             rec["_match"] = [sessionsmod.matcher(p_) for p_ in pats.get(rec["id"]) or ([rec["result"]["path"]] if (rec.get("result") or {}).get("path") else [])]
-        return trailmod.build(s["events"], self.timeline()["steps"], self.hub.read_json("stages.json", None) or {}, C, runsmod.load(self.hub),
-                              processmod.load_tasks(self.hub), d, self.checkpoints(), self.plans(), trailmod.load_deadlines(self.hub)["deadlines"],
+        dl = trailmod.load_deadlines(self.hub)
+        out = trailmod.build(s["events"], self.timeline()["steps"], self.hub.read_json("stages.json", None) or {}, C, runsmod.load(self.hub),
+                              processmod.load_tasks(self.hub), d, self.checkpoints(), self.plans(), dl["deadlines"],
                               self._github(), start, end, today or now_iso()[:10], list(exps.values()), s["repos"], sessionsmod.load_notes(self.hub))
+        out["target_venue"] = dl.get("target")
+        return out
 
     @staticmethod
     def _exp_patterns(d):
@@ -1925,6 +1928,27 @@ class Engine:
         self._ensure()
         found = self.venue_lookup(name, year, fetch)
         st = trailmod.add_venue(trailmod.load_deadlines(self.hub), found, kinds)
+        self.hub.write_json("deadlines.json", st)
+        return self.trail()
+
+    def target_venue(self, name=None, year=None, clear=False, fetch=None):
+        """Set (or clear) the venue this research aims at and store its due dates from the open deadline data. A venue the
+        data does not know, or no network, still sets the target by name; the answer says why no dates came."""
+        self._ensure()
+        st = trailmod.load_deadlines(self.hub)
+        if clear:
+            st = trailmod.set_target(st, None, None)
+        else:
+            found, note = None, None
+            try:
+                found = self.venue_lookup(name, year, fetch)
+            except NotFound as e:
+                note = str(e)
+            except BadRequest as e:
+                if not isinstance(name, str) or not name.strip() or len(name) > 60 or not isinstance(year, int):
+                    raise
+                note = str(e)
+            st = trailmod.set_target(st, name, year, found, note)
         self.hub.write_json("deadlines.json", st)
         return self.trail()
 
@@ -1975,7 +1999,8 @@ class Engine:
         """How complete this research is on three axes (paper writing, experiments, design logic and novelty), each item
         from a published checklist, and the branches and leaves of its plant (engine/garden.py)."""
         out = gardenmod.build(self._garden_ctx(), gardenmod.load(self.hub)["marks"])
-        out["deadlines"] = trailmod.load_deadlines(self.hub)["deadlines"]
+        dl = trailmod.load_deadlines(self.hub)
+        out["deadlines"], out["target_venue"] = dl["deadlines"], dl.get("target")
         try:
             out["care"] = gardenmod.care(self._ensure()["events"], self._roles())
         except Exception:      # care is decoration; the garden must not fail for it

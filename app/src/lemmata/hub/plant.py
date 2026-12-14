@@ -39,8 +39,13 @@ def one(mgr, user, owner, data, pid):
     row = {"id": pid, "name": sm.get("name") or pid, "short": pref.get("short"),
            "color": pref.get("color") or gardenhub.PALETTE[i % len(gardenhub.PALETTE)],
            "kind": gd["kind"], "title": gd.get("title"), "stage": gd["stage"], "score": gd["score"], "axes": gd["axes"],
-           "plant": gd["plant"], "care": gd.get("care") or [], "stale": stale, "deadlines": gd.get("deadlines") or []}
+           "plant": gd["plant"], "care": gd.get("care") or [], "stale": stale, "deadlines": gd.get("deadlines") or [],
+           "venue": gd.get("target_venue")}
     gardenhub.lifecycle(row, pref.get("submission"))
-    row["alert"] = gardenhub.due_soon(gardenhub.calendar([row], g), pid, date.today().isoformat())    # the same star as the garden
+    cal = gardenhub.calendar([row], g)
+    row["alert"] = gardenhub.due_soon(cal, pid, date.today().isoformat())    # the same star as the garden
+    # the garden's calendar items for this research (goals, milestones, the submission's next date), so the project's own
+    # calendar shows the same due dates as the garden (founder's ask, 2026-12-14)
+    row["events"] = cal
     return row
 
