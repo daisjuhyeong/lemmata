@@ -52,6 +52,7 @@ _lock = threading.Lock()
 # each one runs on a worker; the page gets what is ready within BUDGET seconds, the last good copy (CACHE, in the project's
 # hub folder) for the rest, and polls again while anything is still "pending".
 BUDGET = 12.0
+QUICK = 0.4
 CACHE = "garden_last.json"
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="garden")
 _inflight = {}
@@ -59,6 +60,8 @@ _flock = threading.Lock()
 # The last read of each research, kept in memory: a calendar or root change does not touch any research, so it answers
 # from here instead of reading every project again (that made dragging a goal slow). Valid while the project's last sync
 # is unchanged; a page load uses it for MEMO_LOAD seconds, a garden change for MEMO_ACT seconds. A checklist mark drops it.
+# S53: past MEMO_LOAD a page load no longer waits for the new read: it gets the last one at once, listed in "refreshing", and
+# the page asks again a moment later (the garden is then updated in place, without growing again).
 MEMO_LOAD, MEMO_ACT = 30.0, 900.0
 _memo = {}
 
@@ -166,25 +169,38 @@ def build(mgr, user, owner, data, today=None, reuse=MEMO_LOAD):
     with _lock:
         g = load(path)
     today = today or date.today().isoformat()
-    rows, errors, pending = [], [], []
+    rows, errors, pending, refreshing = [], [], [], []
     pids = list(mgr.ids(user))
-    memo = {}
+    memo, again = {}, []
     for pid in pids:
         m = _memo.get(pid)
-        if m and time.time() - m["at"] < reuse and m["key"] == _sync_key(mgr, pid):
+        if m and m["key"] == _sync_key(mgr, pid):
             memo[pid] = m
+            if time.time() - m["at"] >= reuse:      # S53: answer from the last read now and read again in the background
+                again.append(pid)
     with _flock:
         futs = {}
         for pid in pids:
-            if pid in memo:
-                continue
             f, started = _inflight.get(pid) or (None, 0)
+            if pid in memo:
+                if pid in again:
+                    if f is None or f.done():
+                        _inflight[pid] = (_pool.submit(_read_one, mgr, pid), time.time())
+                    refreshing.append(pid)
+                continue
             if f is None or (f.done() and time.time() - started > 60):    # a finished read left from long ago: read again
                 f = _pool.submit(_read_one, mgr, pid)
                 _inflight[pid] = (f, time.time())
             futs[pid] = f
     if futs:
-        _wait(list(futs.values()), timeout=BUDGET)
+        # S53: a research with a last good copy (CACHE) waits only QUICK seconds, then the page shows that copy and asks again
+        # shortly; only one never read before waits up to BUDGET seconds.
+        _wait(list(futs.values()), timeout=min(QUICK, BUDGET))
+        slow = [pid for pid, f in futs.items() if not f.done()]
+        cached = {pid: _cached(mgr, pid) for pid in slow}
+        never = [futs[pid] for pid in slow if not cached[pid]]
+        if never and BUDGET > QUICK:
+            _wait(never, timeout=BUDGET - QUICK)
     for i, pid in enumerate(pids):
         f, stale = futs.get(pid), None
         if f is None:
@@ -199,11 +215,12 @@ def build(mgr, user, owner, data, today=None, reuse=MEMO_LOAD):
                 errors.append({"id": pid, "name": _name(mgr, pid), "error": str(e)[:200]})
                 continue
         else:
-            c = _cached(mgr, pid)
+            c = cached.get(pid) or _cached(mgr, pid)
             if not c:
                 pending.append({"id": pid, "name": _name(mgr, pid)})
                 continue
             sm, gd, stale = c["summary"], c["garden"], c.get("at")
+            refreshing.append(pid)
         pref = g["projects"].get(pid) or {}
         rows.append({"id": pid, "name": sm.get("name") or pid, "short": pref.get("short"), "color": pref.get("color") or PALETTE[i % len(PALETTE)],
                      "kind": gd["kind"], "title": gd.get("title"), "core": gd.get("core"), "stage": gd["stage"], "score": gd["score"],
@@ -218,7 +235,7 @@ def build(mgr, user, owner, data, today=None, reuse=MEMO_LOAD):
     for r in rows:
         r["alert"] = due_soon(cal, r["id"], today)
     out = {"schema": SCHEMA, "today": today, "research": rows, "roots": roots, "suggested": suggest_roots(rows, g),
-           "calendar": cal, "ongoing": ongoing(rows, g, today), "goals": g["goals"], "errors": errors, "pending": pending,
+           "calendar": cal, "ongoing": ongoing(rows, g, today), "goals": g["goals"], "errors": errors, "pending": pending, "refreshing": refreshing,
            "folder": str(path), "palette": PALETTE}
     try:
         changed = mirror(path, out, g)
