@@ -11,6 +11,7 @@ DEFAULT_CLIENT_ID = "Ov23lij3uNF6pctpA6yH"  # public OAuth App client id (Device
 DEFAULTS = {
     "port": DEFAULT_PORT,
     "github_client_id": DEFAULT_CLIENT_ID,
+    "github_app_slug": None,     # S56: set with `lemmata hub github-app`; sign-ins then read only the repositories people chose
     "github_api": "https://api.github.com",
     "github_web": "https://github.com",
     "overleaf_git": "https://git.overleaf.com",
@@ -113,6 +114,6 @@ class Config:
 
     def update(self, **kw):
         c = read_json(self.data.config_path, {}) or {}
-        c.update({k: v for k, v in kw.items() if v is not None or k in ("owner", "public_url", "update_webhook", "update_on_failure")})
+        c.update({k: v for k, v in kw.items() if v is not None or k in ("owner", "public_url", "update_webhook", "update_on_failure", "github_app_slug")})
         write_private(self.data.config_path, json.dumps(c, indent=1) + "\n")
         return self.load()

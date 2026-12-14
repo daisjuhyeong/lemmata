@@ -69,3 +69,36 @@ Their Claude Code then reads their Lemmata projects (claims, timeline, experimen
 | "This Lemmata site is invite-only" | their GitHub name is not on the list | `lemmata hub config --invite name`, restart |
 | Hub refuses to start: "Tailscale Funnel exposes port…" | Funnel is on but no `public_url` is set | set it (step 3) or `tailscale funnel reset` |
 | An organisation repository is missing from the list | the organisation restricts OAuth apps | an org owner approves "Lemmata (Juhyeong)", then "Refresh the list from GitHub" |
+
+## 8. Read-only GitHub App and one-click sign-in (S56, ADR-018)
+With this, people press **Sign in with GitHub**, GitHub asks "Authorize Lemmata?", and they are back on the site. Lemmata reads only the repositories each person chooses, read-only. Do this before `--signup open`.
+
+**Register the app (on github.com, signed in as you):** Settings → Developer settings → GitHub Apps → **New GitHub App**.
+
+| Field | Value |
+|---|---|
+| GitHub App name | `Lemmata` (if taken, `Lemmata Research`) |
+| Homepage URL | your public address, e.g. `https://dais-juhyeongs-mac-mini.tail03dc64.ts.net` |
+| Callback URL | the same address + `/api/hub/login/callback` |
+| Expire user authorization tokens | **on** |
+| Request user authorization (OAuth) during installation | off |
+| Enable Device Flow | **on** (keeps "Use a sign-in code instead" working) |
+| Setup URL | your public address (people land back on Lemmata after choosing repositories); tick **Redirect on update** |
+| Webhook → Active | **off** |
+| Repository permissions | **Contents: Read-only**. Metadata: Read-only is added by GitHub. Everything else: No access |
+| Organization and account permissions | No access |
+| Where can this GitHub App be installed? | **Any account** |
+
+Press **Create GitHub App**. On the next page note the **Client ID** (starts with `Iv`) and the app's short name in the address bar (`github.com/settings/apps/<slug>`), then press **Generate a new client secret** and copy it.
+
+**Tell the hub (Mac mini):**
+```
+cd ~/work/lemmata/app
+uv run lemmata hub github-app --client-id Iv23li... --slug lemmata      # paste the client secret when asked; it is not shown
+uv run lemmata hub uninstall && uv run lemmata hub install
+```
+The secret is kept in `~/Lemmata/hub/github_client_secret` (only your user can read it). To go back: `uv run lemmata hub github-app --off`.
+
+**What people see:** Sign in with GitHub → Authorize Lemmata → back on the site. On **New project**, the list shows the repositories they let Lemmata read; **Let Lemmata read more repositories ↗** opens GitHub to add more. If they have chosen none yet, the list says so with the same link.
+
+**If you move the site** (for example from the Funnel address to your own domain): change Homepage, Callback and Setup URL in the app settings, and run `lemmata hub config --public-url` with the new address.

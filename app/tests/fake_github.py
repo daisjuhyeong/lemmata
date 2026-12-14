@@ -57,6 +57,10 @@ class FakeGitHub:
         self.api_calls = 0
         self.repos = []  # /user/repos entries
         self.state = "pending"  # pending | approved | denied | expired
+        self.secret = "fake_client_secret_0123456789abcdef"   # S56 web flow: the app's client secret
+        self.codes = {}          # one-time code -> {"token", "challenge", "redirect"}
+        self.app_repos = None    # S56: set of full names the GitHub App is installed on (None = no app)
+        self.web_refresh = {}    # refresh token -> login (web-flow tokens need the client secret to renew)
         self.device_requests = []
         self.git_requests = []  # (path, auth ok)
         self.unauth_git = 0
@@ -112,6 +116,15 @@ class FakeGitHub:
 
     def approve(self):
         self.state = "approved"
+
+    def authorize(self, location, token=None):
+        """S56: what github.com does when the person presses Authorize: a one-time code back to the redirect address."""
+        from urllib.parse import parse_qs as _pq, urlsplit as _us, urlencode
+        q = {k: v[-1] for k, v in _pq(_us(location).query).items()}
+        assert q.get("client_id") == CLIENT_ID and q.get("code_challenge_method") == "S256", q
+        code = "code_%d" % (len(self.codes) + 1)
+        self.codes[code] = {"token": token or self.token, "challenge": q["code_challenge"], "redirect": q["redirect_uri"]}
+        return q["redirect_uri"] + "?" + urlencode({"code": code, "state": q["state"]})
 
     # --- http
     def _handler(self):
@@ -170,6 +183,22 @@ class FakeGitHub:
                                              "verification_uri": fake.url + "/login/device", "expires_in": 900, "interval": 1})
                 if u.path == "/login/oauth/access_token":
                     f = self._form()
+                    if f.get("code"):      # S56 web flow: code + client secret + PKCE verifier
+                        import hashlib as _h
+                        c = fake.codes.pop(f["code"], None)
+                        ok = c and f.get("client_id") == CLIENT_ID and f.get("client_secret") == fake.secret and f.get("redirect_uri") == c["redirect"] and \
+                            base64.urlsafe_b64encode(_h.sha256((f.get("code_verifier") or "").encode()).digest()).decode().rstrip("=") == c["challenge"]
+                        if not ok:
+                            return self._reply(200, {"error": "bad_verification_code", "error_description": "The code passed is incorrect or expired."})
+                        fake.web_refresh["ghr_web_" + c["token"][-6:]] = c["token"]
+                        return self._reply(200, {"access_token": c["token"], "expires_in": 28800, "refresh_token": "ghr_web_" + c["token"][-6:],
+                                                 "refresh_token_expires_in": 15897600, "token_type": "bearer", "scope": ""})
+                    if f.get("grant_type") == "refresh_token" and f.get("refresh_token") in fake.web_refresh:
+                        if f.get("client_secret") != fake.secret:
+                            return self._reply(200, {"error": "incorrect_client_credentials"})
+                        fake.refreshes += 1
+                        return self._reply(200, {"access_token": fake.web_refresh[f["refresh_token"]], "expires_in": 28800,
+                                                 "refresh_token": f["refresh_token"], "token_type": "bearer"})
                     if f.get("grant_type") == "refresh_token":      # S31: a refresh token works once and brings a new pair
                         if not fake.refresh or f.get("refresh_token") != fake.refresh or f.get("client_id") != CLIENT_ID:
                             return self._reply(200, {"error": "bad_refresh_token", "error_description": "The refresh token passed is incorrect or expired."})
@@ -199,6 +228,17 @@ class FakeGitHub:
                     return
                 if u.path == "/user":
                     return self._reply(200, self._who()) if self._bearer_ok() else self._reply(401, {"message": "Bad credentials"})
+                if u.path == "/user/installations":      # S56: the GitHub App's installations this person can see
+                    if not self._bearer_ok():
+                        return self._reply(401, {"message": "Bad credentials"})
+                    inst = [{"id": 1, "account": {"login": self._who()["login"]}}] if fake.app_repos is not None else []
+                    return self._reply(200, {"total_count": len(inst), "installations": inst})
+                if u.path == "/user/installations/1/repositories":
+                    if not self._bearer_ok():
+                        return self._reply(401, {"message": "Bad credentials"})
+                    who = self._who()["login"]
+                    mine = [r for r in fake.repos if r["full_name"] in (fake.app_repos or set()) and (r["full_name"].split("/")[0] == who or not r["private"])]
+                    return self._reply(200, {"total_count": len(mine), "repositories": mine})
                 if u.path == "/user/repos":
                     if not self._bearer_ok():
                         return self._reply(401, {"message": "Bad credentials"})

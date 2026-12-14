@@ -62,6 +62,7 @@ last_reviewed: 2026-11-02
   - S52 Garden and table side by side, details over the table column: [handoff S52-01](sprints/S52/S52-01-handoff.md)
   - S53 Target venue per research; its due dates and the garden goals on the project calendar: [handoff S53-01](sprints/S53/S53-01-handoff.md)
   - S53 Faster first load of the research garden: [handoff S53-02](sprints/S53/S53-02-handoff.md)
+  - S56 SaaS step 1+2: second-user isolation tests, read-only GitHub App with one-click sign-in (ADR-018 proposed): [handoff S56-01](sprints/S56/S56-01-handoff.md), [ADR-018](decisions/ADR-018-saas-github-app-sign-in.md)
   - S55 Related works (experimented / used / referenced, why each is there, extracted from LaTeX and code): [handoff S55-01](sprints/S55/S55-01-handoff.md)
   - S54 Follow a Notion page read-only (local copy, Trail, Changed in Notion, list check; ADR-017 proposed): [handoff S54-01](sprints/S54/S54-01-handoff.md)
   - S48 One checklist, the garden's: Ready to submit? lists and marks its venue items inside it; ADR-016 "Use AI, not depend on it": [handoff S48-01](sprints/S48/S48-01-handoff.md), [ADR-016](decisions/ADR-016-use-ai-not-depend-on-it.md)

@@ -259,6 +259,37 @@ def cmd_config(args):
     return 0
 
 
+def cmd_github_app(args):
+    """S56: switch sign-in to a GitHub App (read-only, chosen repositories) and turn on one-click "Sign in with GitHub".
+    The client secret is read from standard input, never from the command line (it would land in the shell history)."""
+    import getpass
+    import re as _re
+    from .github import GitHub
+    d = _data(args)
+    cfg = Config(d)
+    gh = GitHub(d, cfg)
+    if args.off:
+        gh.set_client_secret(None)
+        from .config import DEFAULT_CLIENT_ID
+        cfg.update(github_app_slug=None, github_client_id=DEFAULT_CLIENT_ID)
+        print("GitHub App sign-in is off; the hub uses the old OAuth app with the sign-in code. Restart the hub.")
+        return 0
+    if not args.client_id or not args.slug:
+        raise SystemExit("lemmata: give --client-id and --slug from the GitHub App's settings page.")
+    if not _re.match(r"^[a-z0-9][a-z0-9-]{0,62}$", args.slug):
+        raise SystemExit("lemmata: --slug is the app's short name in its URL, e.g. lemmata for github.com/apps/lemmata.")
+    if not _re.match(r"^[A-Za-z0-9.]{8,40}$", args.client_id):
+        raise SystemExit("lemmata: --client-id looks wrong (it starts with Iv and is about 20 characters).")
+    secret = sys.stdin.readline().strip() if not sys.stdin.isatty() else getpass.getpass("Client secret (input hidden): ").strip()
+    if not _re.match(r"^[A-Za-z0-9_]{20,100}$", secret):
+        raise SystemExit("lemmata: that does not look like a GitHub client secret. Generate one under the app's settings and paste it.")
+    gh.set_client_secret(secret)
+    cfg.update(github_client_id=args.client_id, github_app_slug=args.slug)
+    print("GitHub App %s set. People who signed in before keep working until they reconnect." % args.slug)
+    print("Restart the hub for this to take effect (`lemmata hub uninstall && lemmata hub install`).", file=sys.stderr)
+    return 0
+
+
 def cmd_users(args):
     from .github import GitHub
     from .projects import Manager
@@ -382,6 +413,12 @@ def add_parser(sub):
     p.add_argument("--uninvite", action="append", help="remove a GitHub login from the invite list")
     p.add_argument("--max-users", type=int)
     p.set_defaults(fn=cmd_config)
+    p = hs.add_parser("github-app", help="sign in through a GitHub App: read-only, chosen repositories, one-click sign-in (secret from stdin)")
+    data(p)
+    p.add_argument("--client-id")
+    p.add_argument("--slug", help="the app's name in its URL: github.com/apps/<slug>")
+    p.add_argument("--off", action="store_true", help="go back to the old OAuth app and the sign-in code")
+    p.set_defaults(fn=cmd_github_app)
     p = hs.add_parser("users", help="accounts on this hub")
     data(p)
     p.set_defaults(fn=cmd_users)

@@ -293,7 +293,8 @@ class Handler(BaseHTTPRequestHandler):
         if "Content-Security-Policy" not in (extra or {}):
             self.send_header("Content-Security-Policy", CSP)
         for k, v in (extra or {}).items():
-            self.send_header(k, v)
+            for one in (v if isinstance(v, (list, tuple)) else [v]):      # several Set-Cookie lines
+                self.send_header(k, one)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)

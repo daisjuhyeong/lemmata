@@ -458,7 +458,8 @@ function tabSettings(d, r) {
       render(); toast('Saved');
     } catch (e) { toast(e.message); }
   });
-  d.append(f, h('p', { class: 'g-note', style: 'margin-top:14px' }, 'Saved on your Lemmata hub in ', h('code', null, S.data.folder + '/garden.json'), ', with a markdown copy of every research beside it.'));
+  d.append(f, S.data.folder ? h('p', { class: 'g-note', style: 'margin-top:14px' }, 'Saved on your Lemmata hub in ', h('code', null, S.data.folder + '/garden.json'), ', with a markdown copy of every research beside it.')
+    : h('p', { class: 'g-note', style: 'margin-top:14px' }, 'Saved in your Lemmata account, with a markdown copy of every research.'));
 }
 
 /* ---------- roots ---------- */
