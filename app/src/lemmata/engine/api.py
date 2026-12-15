@@ -48,6 +48,7 @@ from . import triage as triagemod
 from . import understand as undmod
 from . import hypo as hypomod
 from . import garden as gardenmod
+from . import wiki as wikimod
 from .errors import BadRequest, NotFound
 
 VERSION = "0.1.0"
@@ -2342,3 +2343,69 @@ class Engine:
         s = self._ensure()
         return {"exported_at": now_iso(), "project": self.project(), "graph": self._graph_doc(), "events": self.events(),
                 "findings": s["findings"], "alarms": s["alarms"], "checkpoints": self.checkpoints(), "triage": self.triage()}
+
+    # ------------------------------------------------------------------ S59: the research wiki (engine/wiki.py; rules only here)
+    def _wiki_sources(self):
+        s = self._ensure()
+
+        def stamp(name):
+            p = self.hub.path(name)
+            return p.stat().st_mtime_ns if p.is_file() else 0
+        key = (id(s["G"]), s["scanned_at"], stamp("runs.json"), stamp("claims.json"), stamp(wikimod.LOCATIONS))
+        c = getattr(self, "_wiki_cache", None)
+        if c and c[0] == key and time.time() - c[1] < 120:
+            return c[2], c[3]
+        src, warns = wikimod.build_sources(s["G"], s["repos"], runsmod.load(self.hub), self.claims(), self.hub)
+        self._wiki_cache = (key, time.time(), src, warns)
+        return src, warns
+
+    def wiki(self):
+        src, warns = self._wiki_sources()
+        return wikimod.view(self.hub, src, warns)
+
+    def wiki_page(self, path):
+        src, _w = self._wiki_sources()
+        return wikimod.page(self.hub, path, src)
+
+    def _wiki_overview(self):
+        try:
+            b = self.brief()
+        except Exception:      # a project with no paper or no code still gets a wiki
+            return {}
+        p = b.get("paper") or {}
+        return {"title": p.get("title"), "abstract": p.get("abstract"), "sections": [x.get("name") for x in p.get("sections") or []][:40],
+                "stated": [{"claim": x.get("claim"), "text": x.get("text")} for x in p.get("stated") or []][:40], "repos": b.get("repos"),
+                "project_map": (lambda d: d.get("confirmed") or d.get("proposed"))(undmod.load(self.hub)),
+                "map_format": undmod.GUIDE[:6000]}
+
+    def wiki_brief(self, page=1):
+        src, _w = self._wiki_sources()
+        return wikimod.brief(self.hub, src, self.project()["name"], self._wiki_overview() if page == 1 else None, page)
+
+    def propose_wiki(self, pages, by=None, remove=None):
+        src, _w = self._wiki_sources()
+        out = wikimod.propose(self.hub, pages, src, by or "agent", remove)
+        return dict(self.wiki(), result=out)
+
+    def wiki_act(self, action, path=None, body=None, by=None):
+        wikimod.act(self.hub, action, path, body, by or "you")
+        return self.wiki()
+
+    def wiki_lint(self):
+        src, _w = self._wiki_sources()
+        return {"problems": wikimod.lint(self.hub, src)}
+
+    def wiki_dirs(self):
+        """Folders the researcher's Claude may read during a wiki run besides the project: the source locations."""
+        return [str(wikimod.location_root(self.hub, l)) for l in wikimod.load_locations(self.hub)["locations"]]
+
+    def wiki_locations(self):
+        return wikimod.load_locations(self.hub)
+
+    def set_wiki_location(self, loc):
+        self._wiki_cache = None
+        return wikimod.set_location(self.hub, loc)
+
+    def remove_wiki_location(self, lid):
+        self._wiki_cache = None
+        return wikimod.remove_location(self.hub, lid)

@@ -286,6 +286,7 @@ class Manager:
         MASKS.append(str(Path(data.root).resolve()))
         MASKS.append(str(data.root))
         self.write_lock = threading.RLock()
+        self.port = None      # S59: set by start_background; the nightly wiki run reaches this hub's MCP on 127.0.0.1:<port>
 
     # --- lookup
     def root(self, pid):
@@ -826,6 +827,7 @@ class Manager:
                 changed = head != before
             pp = self._sync_paper(pid, m, paper, a, token)
             nn = self._sync_notion(pid, m)
+            self._sync_locations(pid)
             with a.lock:
                 if changed or pp["changed"] or nn.get("changed"):
                     a.engine.scan()
@@ -1063,8 +1065,68 @@ class Manager:
                     continue   # the owner signed out or was removed: leave the project as it is
                 self.sync(pid)
                 self.maybe_send_digest(pid)
+                self.maybe_nightly_wiki(pid)
             except Exception as e:
                 print("lemmata hub: sync %s failed: %s" % (pid, scrub(str(e), self.gh.token(), self.ol.token(), self.notion.token())), flush=True)
+
+    # --- S59: source locations copied over ssh, and the nightly research wiki run
+    def _sync_locations(self, pid, runner=subprocess.run):
+        """Pull each ssh location into <project>/.lemmata/mirrors/<id> with rsync, read-only on the remote side. Errors are
+        printed and never stop the sync; path locations need nothing (the hub reads the mounted folder directly)."""
+        from lemmata.engine import store, wiki
+        hub = store.Hub(self.root(pid))
+        out = {}
+        for loc in wiki.load_locations(hub)["locations"]:
+            if loc.get("kind") != "ssh":
+                continue
+            dest = wiki.location_root(hub, loc)
+            dest.mkdir(parents=True, exist_ok=True)
+            cmd = ["rsync", "-a", "--delete", "--max-size=%d" % wiki.MAX_TEXT_BYTES, "--exclude=.*", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15"]
+            cmd += ["--include=*/"] + ["--include=%s" % x for x in loc.get("include") or []] + (["--exclude=*"] if loc.get("include") else [])
+            cmd += ["--exclude=%s" % x for x in loc.get("exclude") or []]
+            cmd += ["--", loc["remote"].rstrip("/") + "/", str(dest) + "/"]
+            try:
+                r = runner(cmd, capture_output=True, text=True, timeout=600)
+                out[loc["id"]] = "ok" if r.returncode == 0 else (r.stderr or "")[-200:]
+            except (OSError, subprocess.TimeoutExpired) as e:
+                out[loc["id"]] = str(e)[:200]
+            if out[loc["id"]] != "ok":
+                print("lemmata hub: location %s/%s: %s" % (pid, loc["id"], out[loc["id"]]), flush=True)
+        return out
+
+    def maybe_nightly_wiki(self, pid, now=None, start=None):
+        """Once a night (from wiki_nightly_hour, default 3, local time), the hub owner's Claude Code updates a wiki that has been
+        built, if anything is stale or uncited. Only the owner's projects: no one else's work runs on the owner's plan (ADR-015)."""
+        from lemmata import research
+        cfg = self.cfg.load()
+        hour = cfg.get("wiki_nightly_hour", 3)
+        if hour is None or not self.port and start is None:
+            return False
+        now = now or datetime.now().astimezone()
+        m = self.meta(pid)
+        today = now.date().isoformat()
+        if now.hour < int(hour) or m.get("wiki_nightly_last") == today:
+            return False
+        owner = (cfg.get("owner") or "").lower()
+        if not owner or (self.owner_of(pid) or "").lower() != owner:
+            return False
+        a = self.app(pid)
+        with a.lock:
+            w = a.engine.wiki()
+        ran = False
+        if w["built"] and w["counts"]["queue"]:
+            p = research.find_claude(cfg.get("claude_bin"))
+            if p:
+                try:
+                    (start or research.start_task)(a, research.ClaudeCode(p), "wiki", {}, "http://127.0.0.1:%d/p/%s/api/agent/mcp" % (self.port or 0, pid), pid)
+                    ran = True
+                except research.ResearchError as e:
+                    print("lemmata hub: nightly wiki %s: %s" % (pid, e), flush=True)
+        with self.oplock(pid):
+            m = self.meta(pid)
+            m["wiki_nightly_last"] = today
+            self._save_meta(pid, m)
+        return ran
 
     # --- tracked branch (S27): research often lives on a branch other than the default one
     def branch_info(self, pid):
