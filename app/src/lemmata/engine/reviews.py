@@ -144,7 +144,7 @@ def _default_kind(part, text):
     return "weakness" if part in ("weakness", "limitation") else None
 
 
-def add_review(store, reviewer, text, nodes, edges, claims_doc, now, P=None):
+def add_review(store, reviewer, text, nodes, edges, claims_doc, now, P=None, source=None):
     if not isinstance(text, str) or not text.strip() or len(text) > 40000:
         raise BadRequest("the review must be 1 to 40000 characters")
     if reviewer is not None and (not isinstance(reviewer, str) or len(reviewer) > 80):
@@ -154,7 +154,9 @@ def add_review(store, reviewer, text, nodes, edges, claims_doc, now, P=None):
         raise BadRequest("no points found in the review")
     rid = "r%d" % (1 + max([int(r["id"][1:]) for r in store["reviews"]] or [0]))
     name = _clean(reviewer, 80) or "Reviewer %d" % (1 + len(store["reviews"]))
-    store["reviews"].append({"id": rid, "reviewer": name, "created": now, "text": text.strip(), "meta": meta})
+    if source is not None and source not in ("professor", "lab", "coauthor", "reviewer", "self"):
+        raise BadRequest("source must be professor, lab, coauthor, reviewer or self")
+    store["reviews"].append({"id": rid, "reviewer": name, "created": now, "text": text.strip(), "meta": meta, "source": source or "reviewer"})
     n0 = 1 + max([int(p["id"][1:]) for p in store["points"]] or [0])
     per = {}
     for i, (part, t) in enumerate(parts):
@@ -332,7 +334,8 @@ def view(store, tasks, nodes):
              "replies": sum(p["reply_ok"] for p in pts if p["state"] == "accepted"),
              "to_reply": sum(p["state"] == "accepted" and p.get("action") in ("clarify", "disagree", "experiment", "revise") for p in pts),
              "done": sum(p["done"] for p in pts)}
-        reviews.append({"id": r["id"], "reviewer": r["reviewer"], "created": r["created"], "meta": r.get("meta") or {}, "points": pts, "counts": c})
+        reviews.append({"id": r["id"], "reviewer": r["reviewer"], "created": r["created"], "meta": r.get("meta") or {}, "points": pts, "counts": c,
+                        "source": r.get("source") or "reviewer"})
     allp = [p for r in reviews for p in r["points"]]
     return {"schema": SCHEMA, "reviews": reviews,
             "counts": {"reviews": len(reviews), "points": len(allp), "open": sum(p["state"] == "open" for p in allp),

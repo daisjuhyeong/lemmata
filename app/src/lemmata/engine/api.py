@@ -29,6 +29,7 @@ from . import track as trackmod
 from . import tree as treemod
 from . import review as reviewmod
 from . import reviews as reviewsmod
+from . import trace as tracemod
 from . import plans as plansmod
 from . import runs as runsmod
 from . import sessions as sessionsmod
@@ -2161,16 +2162,72 @@ class Engine:
     def reviews(self):
         s = self._ensure()
         st = reviewsmod.load(self.hub)
-        d = reviewsmod.view(st, processmod.load_tasks(self.hub), s["G"].nodes)
+        tasks = processmod.load_tasks(self.hub)
+        d = reviewsmod.view(st, tasks, s["G"].nodes)
         d["soundness"] = self.soundness(st)
+        # S58: every open or accepted point, traced: where it lands, the researcher's plan, the check, and progress
+        c = self._trace_ctx()
+        tstate = {t["id"]: t["state"] for t in tasks["tasks"]}
+        raw = {p["id"]: p for p in st["points"]}
+        for r in d["reviews"]:
+            for p in r["points"]:
+                if p["part"] in ("summary", "strength"):
+                    continue
+                try:
+                    p["trace"] = tracemod.view_point(c, raw[p["id"]], tstate)
+                except Exception as e:      # one point that cannot be traced must not take the page down
+                    p["trace"] = {"error": "%s: %s" % (type(e).__name__, e)}
+        d["lanes"], d["step_lanes"], d["sources"] = dict(tracemod.LANES), tracemod.STEP_WORD, dict(tracemod.SOURCES)
+        d["note_kinds"] = tracemod.NOTE_WORD
         return d
 
-    def add_review(self, text, reviewer=None):
+    def _trace_ctx(self):
+        s = self._ensure()
+        try:
+            nums = self.numbers()
+        except Exception:
+            nums = None
+        return tracemod.Ctx(s["G"], s["trees"], s["repos"], self.claims(), s.get("events"), nums)
+
+    def add_review(self, text, reviewer=None, source=None):
         s = self._ensure()
         st = reviewsmod.load(self.hub)
-        reviewsmod.add_review(st, reviewer, text, s["G"].nodes, s["G"].edge_list(), self.claims(), now_iso(), s["G"].paper)
+        reviewsmod.add_review(st, reviewer, text, s["G"].nodes, s["G"].edge_list(), self.claims(), now_iso(), s["G"].paper, source)
         self.hub.write_json(reviewsmod.STORE, st)
         return self.reviews()
+
+    def set_feedback_plan(self, point_id, steps):
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        tracemod.set_plan(st, point_id, steps, now_iso())
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
+    def leave_feedback_place(self, point_id, place, note=None, undo=False):
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        tracemod.leave(st, point_id, place, note, now_iso(), undo)
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
+    def accept_feedback_plan(self, point_id):
+        self._ensure()
+        st, tasks = reviewsmod.load(self.hub), processmod.load_tasks(self.hub)
+        tracemod.accept_plan(st, tasks, self._trace_ctx(), point_id, now_iso())
+        self.hub.write_json("tasks.json", tasks)
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
+    def trace_brief(self, page=1):
+        self._ensure()
+        return tracemod.brief(reviewsmod.load(self.hub), self._trace_ctx(), page)
+
+    def propose_trace(self, points, by="agent"):
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        notes = tracemod.propose(st, self._trace_ctx(), points, by, now_iso())
+        self.hub.write_json(reviewsmod.STORE, st)
+        return {"notes": notes}
 
     def remove_review(self, review_id):
         st = reviewsmod.load(self.hub)

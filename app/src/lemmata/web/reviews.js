@@ -1,4 +1,4 @@
-/* S49: Reviews. Paste a reviewer's review and work out how each point folds into the paper; and the soundness checklist on
+/* S49: Reviews, S58: Feedback. Paste any feedback (S58: from a professor, a lab meeting, a co-author, a reviewer) or a reviewer's review and work out how each point folds into the paper; and the soundness checklist on
    the paper's core claims and formulas (contradictions, notation, flow). Loaded after research.js and uses its helpers.
    ADR-016: rules split and match; Claude (your own, ADR-015) only proposes; you accept, change or dismiss each point, and a
    reply draft counts only after you confirm it. Everything here comes from /api/reviews. No inline scripts, no innerHTML. */
@@ -7,10 +7,10 @@ const RV_PART_SHORT = { weakness: 'W', question: 'Q', limitation: 'L', strength:
 const RV_ACT_CLS = { revise: 'look', experiment: 'look', clarify: 'plain', disagree: 'fix', none: 'ign' };
 const RV_ITEM_GLYPH = { done: ['ok', 'checked'], open: ['err', 'to look at'], unread: ['warn', 'not read yet'] };
 async function rvLoad(force) {
-  if (READONLY) { RX.reviews = { error: 'Reviews are not in snapshots.' }; return; }
+  if (READONLY) { RX.reviews = { error: 'Feedback is not in snapshots.' }; return; }
   if (RX.reviews && !force) return;
   try { RX.reviews = await apiGet('/api/reviews'); }
-  catch (e) { RX.reviews = { error: e.status === 404 || e.status === 501 ? 'This hub does not have the Reviews page yet.' : e.message }; }
+  catch (e) { RX.reviews = { error: e.status === 404 || e.status === 501 ? 'This hub does not have the Feedback page yet.' : e.message }; }
 }
 async function rvPost(path, body, okMsg) {
   const r = await rxPost(path, body, okMsg);
@@ -25,28 +25,125 @@ function rvTouches(p) {
   if (!t.length && !c.length) return h('div', { class: 'rv2-touch muted small' }, 'Lemmata could not tell what this point is about.');
   return h('div', { class: 'rv2-touch small' }, h('span', { class: 'muted' }, 'Touches '), [].concat(t, c).map((b, i) => [i ? ', ' : '', b]));
 }
-function rvPoint(D, p) {
-  const P = p.proposal, open = p.state === 'open', acc = p.state === 'accepted';
+/* S58: Feedback, traced. For each point: where it lands (five lanes, rules + your Claude's checked places), your plan (your own
+   steps: Lemmata never writes them), Lemmata's check of the plan against the research so far, and progress once accepted. */
+const FB_LANE_GLYPH = { writing: '¶', tables: '▦', experiments: '⚗', code: '{ }', claims: '◆' };
+const FB_STATE_CHIP = { changed: ['✓', 'Changed since the plan', 'fine'], 'not yet': ['', 'Not yet', 'look'], done: ['✓', 'Done', 'fine'], reply: ['', 'Answer in words', 'plain'] };
+const FB_CLASH = { shared: 'Shared setting', decision: 'Earlier decision', claim: 'Re-check', number: 'Key number', 'claude:gap': 'Claude: gap', 'claude:already_there': 'Claude: already there', 'claude:risk': 'Claude: risk' };
+function fbSteps(p) { return ((p.plan || {}).steps || []).map(s => ({ id: s.id, lane: s.lane, text: s.text, places: (s.places || []).slice(), files: (s.files || []).slice() })); }
+function fbSave(p, steps, msg) { return rvPost('/api/reviews/plan', { id: p.id, steps }, msg); }
+function fbPlaceName(D, p, pid) {
+  const all = ((p.trace && p.trace.lanes) || []).flatMap(l => l.places);
+  const x = all.find(y => y.id === pid);
+  return x ? x.name : pid.replace(/^[nlc]:/, '');
+}
+function fbOpen(x) {
+  if (x.kind === 'claim') return rxOpenTarget({ view: 'claims', sel: x.claim_id });
+  if (x.path) return rxShowLines(x.repo || 'paper', { path: x.path, line: x.line || 1, end_line: x.end_line });
+  if (x.node_id) return openNode(x.node_id);
+}
+function fbAddTo(D, p, x) {
+  const steps = fbSteps(p);
+  if (READONLY || !steps.length || (p.plan || {}).accepted) return null;
+  const s = h('select', { class: 'rv2-sel fb-to', 'aria-label': 'Add ' + x.name + ' to a step of your plan' }, h('option', { value: '' }, '+ step'),
+    steps.map((st, i) => h('option', { value: st.id, disabled: st.places.includes(x.id) ? '' : null }, (i + 1) + '. ' + trunc(st.text, 30))));
+  s.addEventListener('change', () => { const st = steps.find(y => y.id === s.value); if (st) { st.places.push(x.id); fbSave(p, steps); } });
+  return s;
+}
+function fbPlace(D, p, x, inPlan) {
+  return h('div', { class: 'fb-pl' + (inPlan ? ' in' : '') + (x.source === 'Claude' ? ' claude' : '') },
+    h('div', { class: 'fb-plh' }, h('button', { class: 'linkbtn fb-pln', title: 'Show it', onclick: () => fbOpen(x) }, x.name),
+      x.source === 'Claude' ? h('span', { class: 'tag' }, 'Claude') : null, inPlan ? h('span', { class: 'fb-inplan', title: 'A step of your plan changes it' }, '✓ in plan') : null,
+      h('span', { class: 'grow' })),
+    x.quote ? h('div', { class: 'fb-plq' }, rxMathText(trunc(x.quote, 110))) : null,
+    h('div', { class: 'fb-plw muted' }, x.why), inPlan ? null : h('div', { class: 'fb-plt' }, fbAddTo(D, p, x)));
+}
+function fbMap(D, p, T, planned) {
+  return h('div', { class: 'fb-map' }, T.lanes.map(L => h('div', { class: 'fb-lane' + (L.places.length ? '' : ' empty') },
+    h('div', { class: 'fb-lh' }, h('span', { class: 'fb-lg', 'aria-hidden': 'true' }, FB_LANE_GLYPH[L.id] || ''), h('b', null, L.label), h('span', { class: 'hm-n' }, String(L.places.length))),
+    L.places.length ? L.places.map(x => fbPlace(D, p, x, planned.has(x.id))) : h('div', { class: 'muted small fb-none' }, 'Nothing found'))));
+}
+function fbPlan(D, p) {
+  const steps = fbSteps(p), acc = !!(p.plan || {}).accepted, prog = (p.trace && p.trace.progress) || [];
+  const rows = steps.map((st, i) => {
+    const pr = prog.find(y => y.step === st.id), chip = pr ? FB_STATE_CHIP[pr.state] : null;
+    const lane = h('select', { class: 'rv2-sel', 'aria-label': 'Kind of step ' + (i + 1), disabled: READONLY || acc ? '' : null }, Object.keys(D.step_lanes).map(k => h('option', { value: k, selected: st.lane === k ? '' : null }, D.step_lanes[k])));
+    lane.addEventListener('change', () => { st.lane = lane.value; fbSave(p, steps); });
+    const txt = h('input', { type: 'text', class: 'fb-stt', value: st.text, 'aria-label': 'Step ' + (i + 1), disabled: READONLY || acc ? '' : null });
+    txt.addEventListener('change', () => { if (txt.value.trim()) { st.text = txt.value.trim(); fbSave(p, steps); } });
+    return h('div', { class: 'fb-step' }, h('span', { class: 'fb-sn' }, String(i + 1)), h('div', { class: 'fb-sb' },
+      h('div', { class: 'btnrow' }, lane, txt, chip ? plainChip(chip[0], chip[1], chip[2]) : null,
+        READONLY || acc ? null : h('button', { class: 'linkbtn small', title: 'Remove this step', onclick: () => fbSave(p, steps.filter(y => y !== st)) }, 'Remove')),
+      h('div', { class: 'fb-chips small' }, st.places.length ? st.places.map(pid => h('span', { class: 'fb-chip' }, fbPlaceName(D, p, pid),
+        READONLY || acc ? null : h('button', { class: 'linkbtn', 'aria-label': 'Take it out of this step', onclick: () => { st.places = st.places.filter(y => y !== pid); fbSave(p, steps); } }, '×'))) :
+        h('span', { class: 'muted' }, st.lane === 'reply' ? 'Changes nothing in the files.' : 'Pick the places this step changes from the map above (+ step).'),
+      pr && pr.changed.length ? h('span', { class: 'muted' }, ' · changed: ' + pr.changed.join(', ')) : null)));
+  });
+  const nl = h('select', { class: 'rv2-sel', 'aria-label': 'Kind of new step' }, Object.keys(D.step_lanes).map(k => h('option', { value: k }, D.step_lanes[k])));
+  const nt = h('input', { type: 'text', class: 'fb-stt', placeholder: 'What you will do, in your words', 'aria-label': 'New step' });
+  const add = () => { if (!nt.value.trim()) return; steps.push({ lane: nl.value, text: nt.value.trim(), places: [], files: [] }); fbSave(p, steps); };
+  nt.addEventListener('keydown', ev => { if (ev.key === 'Enter') add(); });
+  return h('div', { class: 'fb-plan' }, h('div', { class: 'fb-h' }, h('b', null, '2 · Your plan'), h('span', { class: 'muted small' }, acc ? ' accepted ' + dmon(p.plan.accepted) + '; each step is a task' : ' you decide what to do; Lemmata only checks it')),
+    rows.length ? rows : h('p', { class: 'muted small' }, 'No plan yet. Write what you will do, one step at a time: change code, re-run, change a table, rewrite a paragraph, or answer in words.'),
+    READONLY || acc ? null : h('div', { class: 'btnrow fb-new' }, nl, nt, h('button', { class: 'btn sm', onclick: add }, 'Add step')));
+}
+function fbCheck(D, p, T) {
+  const C = T.check; if (!C) return null;
+  const steps = fbSteps(p), idx = Object.fromEntries(steps.map((s, i) => [s.id, i + 1]));
+  const missed = C.missed.map(x => h('div', { class: 'fb-row' }, h('span', { class: 'hm-sd err', 'aria-hidden': 'true' }), h('span', { class: 'fb-lg small', title: D.lanes[x.lane] }, FB_LANE_GLYPH[x.lane]),
+    h('button', { class: 'linkbtn', onclick: () => fbOpen(x) }, x.name), h('span', { class: 'muted small grow' }, x.why),
+    fbAddTo(D, p, x), READONLY || (p.plan || {}).accepted ? null : h('button', { class: 'btn sm', title: 'It needs no change; say why if you like', onclick: () => rvPost('/api/reviews/leave', { id: p.id, place: x.id }, 'Left as is.') }, 'Leave as is')));
+  const left = Object.keys(C.left || {}).map(k => h('div', { class: 'fb-row done' }, h('span', { class: 'hm-sd ok', 'aria-hidden': 'true' }), h('span', null, fbPlaceName(D, p, k)), h('span', { class: 'muted small grow' }, 'left as is'),
+    READONLY ? null : h('button', { class: 'linkbtn small', onclick: () => rvPost('/api/reviews/leave', { id: p.id, place: k, undo: true }) }, 'Undo')));
+  const moves = C.moves.filter(m => m.rows.length).map(m => h('div', { class: 'fb-mv' }, h('div', { class: 'small' }, h('b', null, 'Step ' + idx[m.step]), ' · ', trunc((steps.find(s => s.id === m.step) || {}).text || '', 70)),
+    h('div', { class: 'fb-chain' }, m.rows.map((r, i) => [i ? h('span', { class: 'fb-arr', 'aria-hidden': 'true' }, '→') : null,
+      h('span', { class: 'fb-ln ' + (r.covered ? 'ok' : 'todo'), title: (r.covered ? 'In your plan. ' : 'Not in your plan. ') + 'Moves because of ' + r.because + (r.quote ? ': ' + r.quote : '') }, r.covered ? '✓ ' : '! ', r.name)]))));
+  const clashes = C.clashes.map(x => h('div', { class: 'fb-row' }, h('span', { class: 'hm-sd ' + (x.kind.startsWith('claude') ? 'warn' : x.kind === 'claim' ? 'warn' : 'err'), 'aria-hidden': 'true' }),
+    h('span', { class: 'tag' }, FB_CLASH[x.kind] || x.kind), x.step ? h('span', { class: 'muted small' }, 'step ' + idx[x.step]) : null,
+    h('span', { class: 'small grow' }, x.text, x.stale ? h('span', { class: 'muted' }, ' (written before your last change to the plan)') : null),
+    (x.where || []).filter(w => w.path && w.line).map(w => rxWhere(w, w.repo))));
+  return h('div', { class: 'fb-check' }, h('div', { class: 'fb-h' }, h('b', null, '3 · Lemmata checks your plan against the research so far')),
+    h('div', { class: 'fb-ck' }, h('div', { class: 'fb-ckh' }, 'Not in your plan', h('span', { class: 'hm-n' }, String(C.missed.length))),
+      missed.length ? missed : h('div', { class: 'muted small' }, 'Every place on the map is in a step, or left as is.'), left),
+    h('div', { class: 'fb-ck' }, h('div', { class: 'fb-ckh' }, 'What else moves, in the order you would redo it'),
+      moves.length ? moves : h('div', { class: 'muted small' }, 'Nothing downstream of these steps.')),
+    h('div', { class: 'fb-ck' }, h('div', { class: 'fb-ckh' }, 'Clashes with the research so far', h('span', { class: 'hm-n' }, String(C.clashes.length))),
+      clashes.length ? clashes : h('div', { class: 'muted small' }, 'None found.')),
+    READONLY || (p.plan || {}).accepted ? null : h('div', { class: 'btnrow' }, h('button', { class: 'btn primary', onclick: ev => { ev.currentTarget.disabled = true; rvPost('/api/reviews/accept', { id: p.id }, 'Plan accepted: each step is a task now.'); } }, 'Accept plan: make each step a task'),
+      h('span', { class: 'muted small' }, C.missed.length ? C.missed.length + ' place' + (C.missed.length === 1 ? ' is' : 's are') + ' still outside the plan.' : 'The plan covers the map.')));
+}
+function fbTrace(D, p) {
+  const T = p.trace; if (!T) return null;
+  if (T.error) return h('div', { class: 'muted small' }, 'Lemmata could not trace this point: ' + T.error);
+  RX.fbOpen = RX.fbOpen || {};
+  const planned = new Set(fbSteps(p).flatMap(s => s.places));
+  const open = RX.fbOpen[p.id] !== undefined ? RX.fbOpen[p.id] : p.state !== 'dismissed';
+  return h('details', { class: 'fb-trace', open: open ? '' : null, ontoggle: ev => { RX.fbOpen[p.id] = ev.target.open; } },
+    h('summary', null, h('b', null, '1 · Where it lands'), h('span', { class: 'muted small' }, ' ' + T.count + ' place' + (T.count === 1 ? '' : 's') + ' in the writing, tables, experiments, code and claims' + (T.claude_at ? ' · Claude added places ' + absTime(T.claude_at) : ''))),
+    fbMap(D, p, T, planned), fbPlan(D, p), fbCheck(D, p, T));
+}
+function rvPoint(D, p, src) {
+  const P = p.proposal, open = p.state === 'open', acc = p.state === 'accepted', isRev = (src || 'reviewer') === 'reviewer';
   const label = (RV_PART_SHORT[p.part] || '') + p.n;
   const head = h('div', { class: 'rv2-ph' }, h('span', { class: 'rv2-n' }, label),
     p.kind ? plainChip('', D.kinds[p.kind] || p.kind, 'plain') : null,
     acc && p.action ? plainChip('', D.actions[p.action] || p.action, RV_ACT_CLS[p.action] || 'plain') : null,
     h('span', { class: 'grow' }),
     p.done ? plainChip('✓', p.state === 'dismissed' ? 'Dismissed' : 'Done', 'fine') : acc ? plainChip('', p.task_state === 'open' ? 'Task open' : 'Accepted', 'look') : null);
-  const kids = [head, h('p', { class: 'rv2-text' }, p.text), rvTouches(p),
-    (p.lines || []).length && !(P && open) ? h('div', { class: 'rv2-wh rv2-near' }, h('span', { class: 'muted small' }, 'Closest lines in the paper (shared words, not a reading)'), rvWhere(p.lines)) : null];
-  if (P && open) {
+  const kids = [head, h('p', { class: 'rv2-text' }, p.text), p.trace ? fbTrace(D, p) : rvTouches(p)];
+  if (P && open && isRev) {
     kids.push(h('div', { class: 'rv2-prop' }, h('div', { class: 'rv2-ph' }, h('span', { class: 'tag' }, 'Claude suggests'), h('b', null, D.actions[P.action] || P.action), h('span', { class: 'muted small' }, ' · ' + (D.kinds[P.kind] || P.kind))),
       P.why ? h('p', { class: 'small' }, P.why) : null, P.where && P.where.length ? h('div', { class: 'rv2-wh' }, rvWhere(P.where)) : null,
       P.reply ? h('div', { class: 'rv2-draft' }, h('span', { class: 'muted small' }, 'Reply draft (yours to rewrite)'), h('p', null, P.reply)) : null));
   }
-  if (!READONLY && open) {
+  if (!READONLY && open && isRev) {
     kids.push(h('div', { class: 'btnrow' },
       P ? h('button', { class: 'btn sm primary', onclick: ev => { ev.currentTarget.disabled = true; rvPost('/api/reviews/point', { id: p.id, use_proposal: true }, 'Accepted. It is a task now.'); } }, 'Accept as suggested') : null,
       rvActionSelect(D, p, 'Accept as…'),
       h('button', { class: 'btn sm', onclick: () => rvPost('/api/reviews/point', { id: p.id, state: 'dismissed' }) }, 'Nothing to do')));
   }
-  if (!READONLY && acc) {
+  if (!READONLY && open && !isRev) kids.push(h('div', { class: 'btnrow' }, h('span', { class: 'grow' }), h('button', { class: 'btn sm', onclick: () => rvPost('/api/reviews/point', { id: p.id, state: 'dismissed' }) }, 'Nothing to do')));
+  if (!READONLY && acc && isRev) {
     const ta = h('textarea', { class: 'rx-ta rv2-reply', rows: '3', 'aria-label': 'Your reply to ' + label, placeholder: 'Your reply to the reviewer for ' + label + '. Only a reply you confirm goes into the rebuttal draft.' }, p.reply || '');
     kids.push(h('div', { class: 'rv2-acc' }, h('div', { class: 'btnrow' }, h('span', { class: 'muted small' }, 'What to do'), rvActionSelect(D, p), h('span', { class: 'grow' }),
       p.task ? h('button', { class: 'linkbtn small', onclick: () => openTab('tasks') }, 'Task ' + p.task + (p.task_state ? ' (' + p.task_state + ')' : '')) : null,
@@ -68,23 +165,24 @@ function rvActionSelect(D, p, first) {
 function rvReview(D, r) {
   const c = r.counts, meta = Object.keys(r.meta || {}).map(k => h('span', { class: 'tag', title: k }, k + ': ' + r.meta[k]));
   const hideDone = RX.rvHideDone !== false, pts = r.points.filter(p => !(hideDone && p.done)), hidden = r.points.length - pts.length;
-  return h('section', { class: 'dsec rv2-rev' }, h('h3', null, r.reviewer, h('span', { class: 'hm-n' }, c.open + ' open'), meta,
+  return h('section', { class: 'dsec rv2-rev' }, h('h3', null, r.reviewer, h('span', { class: 'tag' }, (D.sources || {})[r.source] || 'Reviewer'), h('span', { class: 'hm-n' }, c.open + ' open'), meta,
     h('span', { class: 'grow' }), READONLY ? null : h('button', { class: 'linkbtn small', title: 'Remove this review and its points (their tasks stay)', onclick: () => rvPost('/api/reviews/remove', { id: r.id }, 'Removed.') }, 'Remove')),
-  h('p', { class: 'muted small' }, c.points + ' points · ' + c.accepted + ' accepted · ' + c.replies + ' of ' + c.to_reply + ' replies confirmed · pasted ' + dmon(r.created)),
-  pts.map(p => rvPoint(D, p)),
+  h('p', { class: 'muted small' }, c.points + ' point' + (c.points === 1 ? '' : 's') + ' · ' + c.accepted + ' accepted' + ((r.source || 'reviewer') === 'reviewer' ? ' · ' + c.replies + ' of ' + c.to_reply + ' replies confirmed' : '') + ' · pasted ' + dmon(r.created)),
+  pts.map(p => rvPoint(D, p, r.source)),
   hidden ? h('button', { class: 'linkbtn small', onclick: () => { RX.rvHideDone = false; renderPage(true); } }, 'Show ' + hidden + ' done or dismissed') : null);
 }
 function rvPaste() {
-  const ta = h('textarea', { rows: '8', class: 'rx-ta', id: 'rv-text', 'aria-label': 'The review', placeholder: 'Paste a review as the reviewer wrote it, headings included, e.g.\nWeaknesses:\n1. Eq. (3) uses x for two things.\n2. Section 4 claims more than Table 2 shows.\nQuestions:\n- How is the threshold chosen?\nRating: 4' });
+  const ta = h('textarea', { rows: '8', class: 'rx-ta', id: 'rv-text', 'aria-label': 'The review', placeholder: 'Paste the feedback as it was given: a professor\'s comment, lab-meeting notes, or a review with its headings, e.g.\nWeaknesses:\n1. Eq. (3) uses x for two things.\n2. Section 4 claims more than Table 2 shows.\nQuestions:\n- How is the threshold chosen?\nRating: 4' });
   const who = h('input', { type: 'text', id: 'rv-who', 'aria-label': 'Who wrote it', placeholder: 'Who wrote it, e.g. Reviewer 2 (or Advisor)' });
-  return h('div', { class: 'card rv2-paste' }, ta, h('div', { class: 'btnrow' }, who, h('button', { class: 'btn primary', id: 'rv-add', onclick: async ev => {
+  const src = h('select', { id: 'rv-src', class: 'rv2-sel', 'aria-label': 'Where it comes from' }, [['professor', 'Professor or advisor'], ['lab', 'Lab meeting'], ['coauthor', 'Co-author'], ['reviewer', 'Reviewer'], ['self', 'Myself']].map(([k, w]) => h('option', { value: k }, w)));
+  return h('div', { class: 'card rv2-paste' }, ta, h('div', { class: 'btnrow' }, src, who, h('button', { class: 'btn primary', id: 'rv-add', onclick: async ev => {
     if (!ta.value.trim()) return;
     ev.currentTarget.disabled = true;
     const btn = ev.currentTarget;
     RX.rvPasteOpen = false;
-    const r = await rvPost('/api/reviews', { text: ta.value, reviewer: who.value.trim() || null }, 'Split into points.');
+    const r = await rvPost('/api/reviews', { text: ta.value, reviewer: who.value.trim() || null, source: src.value }, 'Split into points.');
     if (!r) btn.disabled = false;
-  } }, 'Split into points')), h('p', { class: 'muted small' }, 'Lemmata splits it by heading and bullet and finds the sections, equations, tables and claims each point names. Nothing becomes a task until you accept it.'));
+  } }, 'Split into points')), h('p', { class: 'muted small' }, 'Lemmata splits it into points and, for each, finds where it lands: the writing, tables and figures, experiments, code and settings, and claims. You write the plan; Lemmata checks it. Nothing becomes a task until you accept it.'));
 }
 function rvIssue(it) {
   const st = it.state;
@@ -115,23 +213,24 @@ function rvSound(S) {
   }));
 }
 function pageReviews() {
-  const nr = rxNotReady('Reviews'); if (nr) return nr;
+  const nr = rxNotReady('Feedback'); if (nr) return nr;
   S.outline = [];
-  if (RX.reviews === undefined || RX.reviews === null) { rvLoad().then(() => { const t = S.tabs[S.active]; if (t && t.k === 'reviews') { renderPage(true); renderLeft(); } }); return doc(h('h1', { class: 'ptitle' }, 'Reviews'), h('p', { class: 'muted' }, 'Reading your reviews…')); }
+  if (RX.reviews === undefined || RX.reviews === null) { rvLoad().then(() => { const t = S.tabs[S.active]; if (t && t.k === 'reviews') { renderPage(true); renderLeft(); } }); return doc(h('h1', { class: 'ptitle' }, 'Feedback'), h('p', { class: 'muted' }, 'Reading your feedback…')); }
   const D = RX.reviews;
-  if (D.error) return doc(h('h1', { class: 'ptitle' }, 'Reviews'), emptyState('!', 'Not available', D.error, [h('button', { class: 'btn', onclick: async () => { RX.reviews = null; await rvLoad(true); renderPage(true); } }, 'Try again')]));
+  if (D.error) return doc(h('h1', { class: 'ptitle' }, 'Feedback'), emptyState('!', 'Not available', D.error, [h('button', { class: 'btn', onclick: async () => { RX.reviews = null; await rvLoad(true); renderPage(true); } }, 'Try again')]));
   const c = D.counts, S2 = D.soundness;
-  const ans = [c.points ? [rxB(c.open), c.open === 1 ? ' point waits for you, ' : ' points wait for you, ', rxB(c.accepted), ' accepted, ', rxB(c.replies), ' of ', rxB(c.to_reply), ' replies confirmed. '] : 'No review yet. ',
+  const ans = [c.points ? [rxB(c.open), c.open === 1 ? ' point waits for your plan, ' : ' points wait for your plan, ', rxB(c.accepted), ' accepted. ', c.to_reply ? [rxB(c.replies), ' of ', rxB(c.to_reply), ' reviewer replies confirmed. '] : ''] : 'No feedback yet. ',
     S2.counts.open ? [rxB(S2.counts.open), S2.counts.open === 1 ? ' soundness issue is open.' : ' soundness issues are open.'] : 'No soundness issue is open.'];
-  const root = doc(rxPageHead('How do the reviews fold into the paper?', ans), rxBehindNote());
+  const root = doc(rxPageHead('Where does the feedback land, and does your plan cover it?', ans), rxBehindNote());
   root.classList.add('wide');
   if (!READONLY) {
     if (!c.points || RX.rvPasteOpen) root.append(rvPaste());
-    else root.append(h('div', { class: 'btnrow' }, h('button', { class: 'btn sm', onclick: () => { RX.rvPasteOpen = true; renderPage(true); } }, '+ Paste another review')));
+    else root.append(h('div', { class: 'btnrow' }, h('button', { class: 'btn sm', onclick: () => { RX.rvPasteOpen = true; renderPage(true); } }, '+ Paste more feedback')));
   }
   if (c.points && !READONLY) {
-    const run = agRun('reviews', {}, c.proposed ? 'Ask Claude again for the open points' : 'Ask Claude for a plan');
-    root.append(h('div', { class: 'btnrow rv2-claude' }, run, h('span', { class: 'muted small' }, c.proposed ? c.proposed + ' open point' + (c.proposed === 1 ? ' has' : 's have') + ' a suggestion from Claude. ' : '', 'Claude suggests what to do, where in the paper, and a reply draft; you decide.')));
+    const run = D.reviews.some(r => (r.source || 'reviewer') === 'reviewer') ? agRun('reviews', {}, c.proposed ? 'Ask Claude again for reviewer replies' : 'Ask Claude for reviewer replies') : null;
+    const tr = agRun('trace', {}, 'Ask Claude to read the code and check your plans');
+    root.append(h('div', { class: 'btnrow rv2-claude' }, tr, run, h('span', { class: 'muted small' }, c.proposed ? c.proposed + ' open point' + (c.proposed === 1 ? ' has' : 's have') + ' a suggestion from Claude. ' : '', 'Claude adds places the rules missed and says where a plan falls short, with quotes Lemmata checks. It never writes your plan.')));
   }
   D.reviews.slice().reverse().forEach(r => root.append(rvReview(D, r)));
   root.append(rvSound(S2));
@@ -139,9 +238,9 @@ function pageReviews() {
   return root;
 }
 RX_PAGES.reviews = pageReviews;
-RX_TABS.reviews = ['↩', 'Reviews'];
-RX_Q.reviews = 'How do the reviews fold into the paper?';
-RX_SHORT.reviews = 'Reviews';
+RX_TABS.reviews = ['↩', 'Feedback'];
+RX_Q.reviews = 'Where does the feedback land, and does your plan cover it?';
+RX_SHORT.reviews = 'Feedback';
 // the sidebar's count needs the data before the page is opened: load it with the other research views
 const rvBaseLoad = rxLoad;
 rxLoad = async function () { await rvBaseLoad(); if (!READONLY && RX.loaded && !RX.error) await rvLoad(true); };      // eslint-disable-line no-func-assign

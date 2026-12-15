@@ -863,6 +863,27 @@ def t_propose_review_plan(ctx, args):
     return "\n".join(d["notes"]) + "\nStored as proposals. The researcher accepts, changes or dismisses each point on the Reviews page.", d, "Nothing to narrow."
 
 
+# ------------------------------------------------------------------ S58: feedback traced to the places it touches
+def t_feedback_trace(ctx, args):
+    pid, eng = _project(ctx, args)
+    b = eng.trace_brief(_page(args))
+    head = [b["guide"], "Points (%d):" % len(b["points"]) if b["page"] == 1 else "",
+            json.dumps(b["points"], ensure_ascii=False, indent=1) if b["page"] == 1 else "",
+            ("Code and settings files: " + ", ".join(b["code_files"])) if b["code_files"] else "",
+            "Paper, page %d.%s" % (b["page"], (" Call feedback_trace with page=%d next." % b["next_page"]) if b["next_page"] else " This is the last page.")]
+    return "\n".join(x for x in head if x) + "\n\n" + b["paper"], {k: v for k, v in b.items() if k != "paper"}, \
+        ("Read page %d next." % b["next_page"]) if b["next_page"] else "Now call propose_trace."
+
+
+def t_propose_trace(ctx, args):
+    pid, eng = _project(ctx, args)
+    if not isinstance(args.get("points"), list):
+        raise _Fail("Argument 'points' must be a list. Call feedback_trace for the format.")
+    with getattr(ctx, "write_lock", None) or threading.RLock():
+        d = eng.propose_trace(args["points"])
+    return "\n".join(d["notes"]) + "\nStored. The researcher sees these places and notes on the Feedback page; nothing changes in the plan until they edit it.", d, "Nothing to narrow."
+
+
 def t_soundness_brief(ctx, args):
     pid, eng = _project(ctx, args)
     b = eng.sound_brief(_page(args))
@@ -1547,6 +1568,18 @@ TOOLS = [
                     "and a short reply draft. Lemmata drops places whose quote is not in the paper; nothing becomes a task or a reply "
                     "until the researcher confirms it. Only call it when the user asked for a plan for their reviews.",
      "inputSchema": _schema({"project": _PROJECT_PROP, "points": {"type": "array", "items": {"type": "object"}, "description": "One entry per point; see review_points."}}, ["project", "points"]),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
+    {"name": "feedback_trace", "fn": t_feedback_trace, "title": "Feedback and the places it touches", "max_text": 60000,
+     "description": "For the Feedback page: each open feedback point, the places Lemmata's rules found it touches (writing, tables and "
+                    "figures, experiments, code and settings, claims), the researcher's plan if there is one, the code files, and the "
+                    "paper as numbered LaTeX lines, one page at a time. Read every page and the code you need, then call propose_trace.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "page": {"type": "integer", "description": "Page of the paper text, from 1."}}, ["project"]),
+     "annotations": dict(_RO)},
+    {"name": "propose_trace", "fn": t_propose_trace, "title": "Add places a feedback point touches, and notes on the plan",
+     "description": "Per feedback point: places the rules missed (exact quotes from the paper or a code file) and notes on the researcher's "
+                    "plan (gap, already_there, risk). Never a plan or a fix. Lemmata drops places whose quote it cannot find. Only call it "
+                    "when the user asked for this.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "points": {"type": "array", "items": {"type": "object"}, "description": "One entry per point; see feedback_trace."}}, ["project", "points"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
     {"name": "soundness_brief", "fn": t_soundness_brief, "title": "Brief for checking contradictions and flow", "max_text": 60000,
      "description": "For the Reviews page's soundness checklist: how to report statements that contradict each other and places where the "

@@ -549,7 +549,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method_not_allowed", "use POST")
             raise ApiError(404, "not_found", "unknown route")
         # POST
-        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench")
+        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/reviews/plan", "/reviews/leave", "/reviews/accept", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench")
         if r not in ("/scan", "/checkpoints", "/triage", "/links/decide", "/ask", "/runs") + RESEARCH:
             if r in gets or r in ("/events", "/analyze", "/export", "/file", "/raw"):
                 raise ApiError(405, "method_not_allowed", "use GET")
@@ -732,7 +732,15 @@ class Handler(BaseHTTPRequestHandler):
                 if r == "/feedback":
                     return self._json(need("add_feedback")(txt("text", True), txt("source")), 201)
                 if r == "/reviews":
-                    return self._json(need("add_review")(txt("text", True), txt("reviewer")), 201)
+                    return self._json(need("add_review")(txt("text", True), txt("reviewer"), txt("source")), 201)
+                if r == "/reviews/plan":      # S58: the researcher's plan for one point
+                    if not isinstance(body.get("steps"), list):
+                        raise ApiError(400, "bad_request", "steps must be a list")
+                    return self._json(need("set_feedback_plan")(txt("id", True), body["steps"]))
+                if r == "/reviews/leave":
+                    return self._json(need("leave_feedback_place")(txt("id", True), txt("place", True), txt("note"), body.get("undo") is True))
+                if r == "/reviews/accept":
+                    return self._json(need("accept_feedback_plan")(txt("id", True)))
                 if r == "/reviews/remove":
                     return self._json(need("remove_review")(txt("id", True)))
                 if r == "/reviews/sound":
