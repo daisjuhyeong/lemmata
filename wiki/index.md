@@ -76,3 +76,4 @@ last_reviewed: 2026-11-02
 - [Compliance](compliance/README.md)
 - Setup: [Lemmata on two Macs (hub + app + Claude Code)](../docs/SETUP-two-macs.md)
 - VS Code extension: [vscode/README.md](../vscode/README.md)
+- [S60-01 handoff: wiki as ground](sprints/S60/S60-01-handoff.md)

@@ -731,3 +731,107 @@ def lint(hub, sources):
             out.append({"path": rel, "problem": "same title as %s" % titles[k]})
         titles[k] = rel
     return out
+
+
+# ================================================================== S60: the wiki as Lemmata's ground (claims and the project map)
+def map_doc(pages):
+    """The project map as the wiki's overview, claim and experiment pages state it (their `fields`). -> (doc or None, {id: page})."""
+    ov = next((p for p in pages.values() if p["meta"].get("type") == "overview"), None)
+    f = ((ov or {}).get("meta") or {}).get("fields") or {}
+    doc = {k: f[k] for k in ("method", "base", "goal", "study", "roles", "ignore") if f.get(k) is not None}
+    qs, xs, where = [], [], {}
+    for rel, p in sorted(pages.items()):
+        m, ff = p["meta"], p["meta"].get("fields") or {}
+        stem = rel.rsplit("/", 1)[-1][:-3]
+        if m.get("type") == "claim" and ff.get("text"):
+            q = dict(ff)
+            q["id"] = str(q.get("id") or stem)[:40]
+            q.setdefault("kind", "question")
+            q.setdefault("label", (m.get("title") or q["id"])[:24])
+            q.setdefault("evidence", [])
+            qs.append(q)
+            where[q["id"]] = rel
+        elif m.get("type") == "experiment" and ff.get("files"):
+            x = dict(ff)
+            x["id"] = str(x.get("id") or stem)[:40]
+            x.setdefault("name", m.get("title") or x["id"])
+            x.setdefault("tests", [])
+            x.setdefault("paper", [])
+            xs.append(x)
+            where["exp:" + x["id"]] = rel
+    if not qs and not xs:
+        return None, {}
+    doc["questions"], doc["experiments"] = qs, xs
+    return doc, where
+
+
+def ground_key(doc, pages, where):
+    body = json.dumps(doc, sort_keys=True, ensure_ascii=False) + "|" + "|".join("%s=%s" % (w, pages[w]["meta"].get("status")) for w in sorted(set(where.values())) if w in pages)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:20]
+
+
+def _src_near(sources, path, line):
+    """The source id that holds path:line: the innermost paper unit around that line, else the file itself."""
+    best, size = None, None
+    for sid, s in sources.items():
+        p = s.get("path") or ""
+        if not path or not (p == path or p.endswith("/" + path.lstrip("/"))):
+            continue
+        a, b = s.get("line"), s.get("end_line")
+        if a and b and line and a <= line <= b:
+            if size is None or b - a < size:
+                best, size = sid, b - a
+        elif best is None and not a:
+            best = sid
+    return best
+
+
+def migrate_pages(m, sources, project_name, result_ids):
+    """Pages from a confirmed project map, so the wiki starts from what the researcher already confirmed. The text is a plain
+    listing of the map's own fields (no interpretation is written); Claude can rewrite it later. -> list of raw pages."""
+    out = []
+    meth = m.get("method") or {}
+    ev_src = lambda evs: [x for x in (_src_near(sources, e.get("path"), e.get("line")) for e in evs or []) if x]
+    ov_src = ev_src(meth.get("evidence"))
+    body = ["## Method", "**%s**%s %s" % (meth.get("name") or "Not named", (" (also: %s)" % ", ".join(meth.get("aliases") or [])) if meth.get("aliases") else "", " ".join("[src:%s]" % s for s in ov_src))]
+    if m.get("base"):
+        body += ["", "Extends **%s**. Goal: %s" % ((m["base"] or {}).get("name"), m.get("goal") or "not stated")]
+    body += ["", "## Questions"] + ["- %s %s ([page](claims/%s.md))" % (q.get("label") or q["id"], q.get("text"), slug(q["id"])) for q in m.get("questions") or []]
+    body += ["", "## Experiments"] + ["- %s ([page](experiments/%s.md))" % (x.get("name") or x["id"], slug(x["id"])) for x in m.get("experiments") or []]
+    out.append({"type": "overview", "name": "overview", "title": project_name, "summary": "From your confirmed project map", "body": "\n".join(body),
+                "sources": ov_src or sorted(s for s in sources if s.startswith("tex:"))[:1] or sorted(sources)[:1],
+                "fields": {k: m.get(k) for k in ("method", "base", "goal", "study", "roles", "ignore") if m.get(k) is not None}})
+    for q in m.get("questions") or []:
+        srcs = ev_src(q.get("evidence")) or ([q["claim_id"]] if q.get("claim_id") in sources else [])
+        lines = ["## Claim", q.get("text") or "", ""] + ["> %s [src:%s]" % (e.get("quote") or "", s) for e, s in zip(q.get("evidence") or [], srcs)]
+        tests = [x for x in m.get("experiments") or [] if q["id"] in (x.get("tests") or [])]
+        lines += ["", "## Tested by"] + (["- [%s](../experiments/%s.md)" % (x.get("name") or x["id"], slug(x["id"])) for x in tests] or ["- No experiment yet."])
+        out.append({"type": "claim", "name": slug(q["id"]), "title": "%s: %s" % (q.get("label") or q["id"], (q.get("text") or "")[:80]), "summary": (q.get("text") or "")[:200],
+                    "body": "\n".join(lines), "sources": srcs or ov_src or sorted(sources)[:1],
+                    "fields": {k: q[k] for k in ("id", "kind", "label", "text", "claim", "scope", "evidence") if q.get(k) is not None}})
+    for x in m.get("experiments") or []:
+        srcs = [("tex:" + p) if ("tex:" + p) in sources else p for p in x.get("paper") or []]
+        srcs = [s for s in srcs if s in sources] + result_ids.get(x["id"], [])[:30]
+        lines = ["## Setup", x.get("note") or "No note.", "", "- Type: %s" % (x.get("type") or "other"), "- Main number: %s (%s is better)" % (x.get("metric") or "?", "lower" if x.get("lower") else "higher"),
+                 "- Result files: %s" % ", ".join("`%s`" % f for f in x.get("files") or []), "- In the paper: %s" % (" ".join("[src:%s]" % s for s in srcs if s.startswith("tex:")) or "not linked"),
+                 "", "## Tests"] + ["- [%s](../claims/%s.md)" % (t, slug(t)) for t in x.get("tests") or []]
+        out.append({"type": "experiment", "name": slug(x["id"]), "title": x.get("name") or x["id"], "summary": (x.get("note") or "")[:200], "body": "\n".join(lines),
+                    "sources": srcs or ov_src or sorted(sources)[:1], "fields": {k: v for k, v in x.items() if k not in ("matched", "files_found", "status")}})
+    return out
+
+
+def apply_confirmed(hub, raw_pages, sources, actor):
+    """Write migrated pages as already confirmed (they restate what the researcher confirmed in the map)."""
+    done, refused = [], []
+    for raw in raw_pages:
+        pg, problems, dropped = check_page(raw, sources)
+        if pg is None:
+            refused += dropped
+            continue
+        pg["by"] = "migration"
+        _apply(hub, pg, "migration", confirmed_by=actor)
+        done.append(pg["path"])
+    if done:
+        _log(hub, "migrate", "%d pages" % len(done), "from the confirmed project map, by %s" % actor)
+        _commit(hub, "migrate: %d page(s) from the confirmed project map" % len(done))
+    return {"applied": done, "refused": refused}
