@@ -1281,3 +1281,5 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 .wk-src { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: .85em; }
 .wk-edit { width: 100%; font-family: var(--font-mono); font-size: 13px; }
 .wk-pend .btnrow { display: inline-flex; margin-left: 8px; }
+.wk-ground { margin: 8px 0 12px; }
+.wk-from { padding: 6px 12px 10px; }

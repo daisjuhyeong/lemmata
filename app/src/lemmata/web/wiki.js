@@ -166,3 +166,40 @@ RX_Q.wiki = 'What does Lemmata know about my research?';
 RX_SHORT.wiki = 'Wiki';
 const wkBaseLoad = rxLoad;
 rxLoad = async function () { await wkBaseLoad(); if (!READONLY && RX.loaded && !RX.error) await wkLoad(true); };      // eslint-disable-line no-func-assign
+
+/* ---- S60: the wiki is the ground. Home, Thesis and Setup read the claims and the project map from wiki pages; this adds
+   where each comes from, and the way to bring a confirmed map into the wiki. The page list above stays as the wiki's browser. */
+function wkGround() { return RX.wiki && !RX.wiki.error ? RX.wiki.ground || null : null; }
+function wkGroundBanner() {
+  const G = wkGround(); if (!G || READONLY) return null;
+  if (G.map_from_wiki) return h('div', { class: 'flag wk-ground', role: 'note' }, h('b', null, 'From your research wiki. '),
+    G.claim_pages + ' claim page' + (G.claim_pages === 1 ? '' : 's') + ' and ' + G.experiment_pages + ' experiment page' + (G.experiment_pages === 1 ? '' : 's') + ' make this page. Change a claim or an experiment in its wiki page; this page follows. ',
+    h('button', { class: 'linkbtn', onclick: () => { RX.wkPage = null; openTab('wiki'); } }, 'Open the wiki'));
+  if (G.can_migrate) return h('div', { class: 'flag wk-ground', role: 'note' }, h('b', null, 'Not in the wiki yet. '), 'Your confirmed project map can become the wiki’s overview, claim and experiment pages; from then on this page reads them. ',
+    h('button', { class: 'btn sm', onclick: () => wkPost({ action: 'migrate' }, 'Your confirmed map is now in the wiki.').then(() => rxRefresh()) }, 'Bring the map into the wiki'));
+  if (G.active) return h('div', { class: 'flag wk-ground', role: 'note' }, h('b', null, 'Wiki pages wait. '), 'The wiki has experiment pages; confirm its claim pages and this page will read them. ',
+    h('button', { class: 'linkbtn', onclick: () => openTab('wiki') }, 'Open the wiki'));
+  return null;
+}
+function wkKnowsCard() {
+  const D = RX.wiki; if (!D || D.error || READONLY) return null;
+  const c = D.counts, ov = D.pages.find(p => p.type === 'overview');
+  return h('section', { class: 'dsec wk-knows' }, h('h3', null, 'What Lemmata knows about this research', h('span', { class: 'hm-n' }, String(c.pages))),
+    ov ? h('p', null, h('button', { class: 'linkbtn', onclick: () => wkOpen(ov.path).then(() => openTab('wiki')) }, ov.title), ov.summary ? ' · ' + ov.summary : '') : h('p', { class: 'muted small' }, D.built ? 'No overview page yet.' : 'Not built yet: your own Claude writes it from the code, paper, runs and folders.'),
+    h('p', { class: 'small' }, rxB(c.pending), ' waiting for you · ', rxB(c.stale), ' stale · ', rxB(c.unseen), ' changed, not checked · ',
+      h('button', { class: 'linkbtn', onclick: () => { RX.wkPage = null; openTab('wiki'); } }, 'All wiki pages')),
+    h('div', { class: 'btnrow' }, agRun('wiki', {}, D.built ? 'Update wiki' : 'Build the wiki')), wkGroundBanner());
+}
+(function () {
+  const after = (el, node) => { if (el && node) { const head = el.querySelector('.pghead') || el.firstChild; if (head && head.nextSibling) el.insertBefore(node, head.nextSibling); else el.append(node); } return el; };
+  const home = RX_PAGES.digest, thesis = RX_PAGES.experiments, setup = RX_PAGES.setup;
+  RX_PAGES.digest = () => after(home(), wkKnowsCard());
+  RX_PAGES.experiments = () => after(thesis(), wkGroundBanner());
+  RX_PAGES.setup = () => after(setup(), wkGroundBanner());
+  const card = rxClaimCard;
+  rxClaimCard = function (c) {      // eslint-disable-line no-func-assign
+    const el = card(c);
+    if (c && c.wiki) el.append(h('div', { class: 'wk-from small' }, h('button', { class: 'linkbtn', onclick: () => wkOpen(c.wiki).then(() => openTab('wiki')) }, 'Wiki page ↗'), h('span', { class: 'muted' }, ' ' + c.wiki)));
+    return el;
+  };
+})();

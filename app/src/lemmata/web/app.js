@@ -2114,9 +2114,9 @@ const SIDE = [
   ['roots', 'Roots', [['baselines', 'Related works']], 'prior work'],      // S55 (founder, 2026-12-14: related works are "one of the most important parts in research"): Baselines became Related works, the plant's roots, with the baseline cards inside it
   ['stem', 'Stem & branches', [['experiments', 'Thesis'], ['setup', 'Setup']], 'experiments'],
   ['leaves', 'Leaves & flowers', [['review', 'Review'], ['latex', 'LaTeX']], 'writing'],
-  ['records', 'Growth record', [['history', 'Trail'], ['wiki', 'Research wiki']], 'what changed'],      // S59 (founder, 2026-12-15): the research wiki, what Lemmata knows about the research
+  ['records', 'Growth record', [['history', 'Trail']], 'what changed'],
 ];
-const SIDE_MORE = [['graph', 'Graph'], ['numbers', 'Key numbers'], ['checks', 'Checks'], ['notation', 'Notation'], ['changes', 'Changes'], ['timeline', 'Growth'], ['tasks', 'Tasks'], ['ask', 'Ask']];
+const SIDE_MORE = [['wiki', 'Wiki pages'], ['graph', 'Graph'], ['numbers', 'Key numbers'], ['checks', 'Checks'], ['notation', 'Notation'], ['changes', 'Changes'], ['timeline', 'Growth'], ['tasks', 'Tasks'], ['ask', 'Ask']];
 const MERGED_INTO = { numbers: 'review', checks: 'review', notation: 'review', tasks: 'digest', ask: 'digest', graph: 'experiments', timeline: 'history', changes: 'history', survey: 'review' };
 /* Where each page is on the plant: the pot on the right turns there and marks it (founder: "show where I am on each page, for fun"). */
 const SPOTS = {
