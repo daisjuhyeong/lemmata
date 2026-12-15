@@ -101,7 +101,7 @@ class McpTest(unittest.TestCase):
         self.assertEqual({t["name"] for t in tools}, {"list_projects", "project_status", "alarms", "explain", "findings", "node", "search",
                                                        "set_triage", "sync", "claims", "timeline", "experiments", "setup", "todo", "trail", "sessions", "session_summary", "runs", "log_run", "tasks", "add_feedback", "notation", "project_brief", "project_map", "propose_map", "confound_brief", "report_confounds", "experiment_brief", "propose_experiments", "hypotheses", "hypothesis_job", "submit_hypothesis_job",
                                                        "study", "survey_brief", "propose_survey_map", "venue_brief", "propose_venue", "key_numbers", "propose_numbers", "baselines", "propose_baselines", "latex", "submit_latex", "agent_kit",
-                                                   "review_points", "propose_review_plan", "soundness_brief", "propose_soundness", "feedback_trace", "propose_trace", "wiki_brief", "wiki_page", "propose_wiki_pages"})
+                                                   "review_points", "propose_review_plan", "soundness_brief", "propose_soundness", "feedback_trace", "propose_trace", "claim_check_brief", "propose_claim_check", "wiki_brief", "wiki_page", "propose_wiki_pages"})
         for t in tools:
             self.assertGreater(len(t["description"]), 60)
             s = t["inputSchema"]

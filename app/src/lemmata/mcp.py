@@ -884,6 +884,26 @@ def t_propose_trace(ctx, args):
     return "\n".join(d["notes"]) + "\nStored. The researcher sees these places and notes on the Feedback page; nothing changes in the plan until they edit it.", d, "Nothing to narrow."
 
 
+# ------------------------------------------------------------------ S67: the claims checked against the cited works and the paper itself
+def t_claim_check_brief(ctx, args):
+    pid, eng = _project(ctx, args)
+    b = eng.claim_check_brief(_page(args))
+    head = [b["guide"], ("Claims (%d):\n" % len(b["claims"]) + json.dumps(b["claims"], ensure_ascii=False, indent=1)) if b["page"] == 1 else "",
+            ("Works the paper cites (%d):\n" % len(b["works"]) + json.dumps(b["works"], ensure_ascii=False, indent=1)) if b["page"] == 1 else "",
+            "Paper, page %d.%s" % (b["page"], (" Call claim_check_brief with page=%d next." % b["next_page"]) if b["next_page"] else " This is the last page.")]
+    return "\n".join(x for x in head if x) + "\n\n" + b["paper"], {k: v for k, v in b.items() if k != "paper"}, \
+        ("Read page %d next." % b["next_page"]) if b["next_page"] else "Now call propose_claim_check."
+
+
+def t_propose_claim_check(ctx, args):
+    pid, eng = _project(ctx, args)
+    if not isinstance(args.get("items"), list):
+        raise _Fail("Argument 'items' must be a list (empty when you found nothing). Call claim_check_brief for the format.")
+    with getattr(ctx, "write_lock", None) or threading.RLock():
+        d = eng.propose_claim_check(args["items"])
+    return "\n".join(d["notes"]) + "\nStored. The researcher confirms or dismisses each item on the Thesis page.", d, "Nothing to narrow."
+
+
 def t_soundness_brief(ctx, args):
     pid, eng = _project(ctx, args)
     b = eng.sound_brief(_page(args))
@@ -1632,6 +1652,18 @@ TOOLS = [
                     "plan (gap, already_there, risk). Never a plan or a fix. Lemmata drops places whose quote it cannot find. Only call it "
                     "when the user asked for this.",
      "inputSchema": _schema({"project": _PROJECT_PROP, "points": {"type": "array", "items": {"type": "object"}, "description": "One entry per point; see feedback_trace."}}, ["project", "points"]),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
+    {"name": "claim_check_brief", "fn": t_claim_check_brief, "title": "Brief for checking the claims against cited works and the paper", "max_text": 60000,
+     "description": "For the Thesis page: the claims the researcher confirmed (with what their results show), the works the paper cites "
+                    "(cite key, title, year, role, where cited) and the paper as numbered LaTeX lines, one page at a time. Read every page, "
+                    "then call propose_claim_check.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "page": {"type": "integer", "description": "Page of the paper text, from 1."}}, ["project"]),
+     "annotations": dict(_RO)},
+    {"name": "propose_claim_check", "fn": t_propose_claim_check, "title": "Report cited works that oppose a claim, and mismatches in the paper",
+     "description": "Per claim: a cited work that reports the opposite or the same result (with a quote from it), or two places in the paper "
+                    "that disagree (exact quotes). Lemmata drops places whose quote it cannot find; a related item counts only after the "
+                    "researcher confirms it. Only call it when the user asked for this check.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "items": {"type": "array", "items": {"type": "object"}, "description": "One entry per problem; see claim_check_brief."}}, ["project", "items"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
     {"name": "soundness_brief", "fn": t_soundness_brief, "title": "Brief for checking contradictions and flow", "max_text": 60000,
      "description": "For the Reviews page's soundness checklist: how to report statements that contradict each other and places where the "

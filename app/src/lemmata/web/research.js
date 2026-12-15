@@ -103,6 +103,7 @@ async function rxLoad() {
     let baselines = null; try { baselines = await apiGet('/api/baselines'); } catch (e) { /* S30: older hubs and snapshots have no Baselines page */ }
     let latex = null; try { latex = await apiGet('/api/latex'); } catch (e) { /* S31: same for the LaTeX page */ }
     let related = null; try { related = await apiGet('/api/related'); } catch (e) { /* S55: older hubs and snapshots have no related works */ }
+    let thesis = null; try { thesis = await apiGet('/api/thesis'); } catch (e) { /* S67: older hubs and snapshots have no verdicts: the earlier page shows */ }
     let survey = null, svmap = null, taxo = null, venue = null, notion = null;
     try { venue = await apiGet('/api/readiness'); } catch (e) { /* S40: older hubs have no readiness page */ }
     if (!READONLY) { try { RX.agent = await apiGet('/api/agent'); } catch (e) { RX.agent = null; } }
@@ -113,7 +114,7 @@ async function rxLoad() {
       try { notion = await apiGet('/api/notion'); } catch (e) { /* S54: older hubs do not follow Notion */ }
     }
     if (!READONLY) { try { RX.plans = await apiGet('/api/plans'); } catch (e) { RX.plans = null; } }
-    Object.assign(RX, { claims, timeline, ledger, tasks, tree, notation, experiments, map, setup, todo, trail, hf, study, numbers, baselines, related, latex, survey, svmap, taxo, venue, notion, loaded: true, error: null });
+    Object.assign(RX, { claims, timeline, ledger, tasks, tree, notation, experiments, map, setup, todo, trail, hf, study, numbers, baselines, related, thesis, latex, survey, svmap, taxo, venue, notion, loaded: true, error: null });
   } catch (e) { RX.loaded = true; RX.error = e.status === 501 ? 'Not available on sample data.' : e.message; }
 }
 async function rxRefresh(render) { await rxLoad(); if (render !== false) { renderLeft(); renderPage(true); renderStatus(); } }
@@ -3201,7 +3202,7 @@ function pageReady() {
     h('div', { class: 'muted small' }, 'Items that say “not a written rule” are common reviewer practice. Lemmata checks the LaTeX by rules; it does not compile the paper or judge the writing.')));
   return root;
 }
-const RX_PAGES = { ready: pageReady, survey: pageSurvey, svmap: pageSvMap, latex: pageLatex, settings: pageSettings, baselines: pageBaselines, numbers: pageNumbers, digest: pageDigest, review: pageReview, notation: pageNotation, claims: pageClaims, timeline: pageTimeline, experiments: () => (rxSurvey() ? pageSvMap() : pageExperiments()), setup: pageSetup, history: pageTrail, trail: pageTrail, tasks: pageTasks, ask: pageAsk, faq: pageFaq };
+const RX_PAGES = { ready: pageReady, survey: pageSurvey, svmap: pageSvMap, latex: pageLatex, settings: pageSettings, baselines: pageBaselines, numbers: pageNumbers, digest: pageDigest, review: pageReview, notation: pageNotation, claims: pageClaims, timeline: pageTimeline, experiments: pageThesis, setup: pageSetup, history: pageTrail, trail: pageTrail, tasks: pageTasks, ask: pageAsk, faq: pageFaq };
 /* First visit to a project: open on the start view chosen on the Projects page (or assigned for the comparison). */
 async function rxStartView() {
   if (!HUB_ON || READONLY) return;
@@ -3225,4 +3226,107 @@ function rxUsefulBar() {   // one question, once per project: was the view you o
       h('button', { class: 'xbtn', 'aria-label': 'Dismiss', onclick: () => { lsSet('lemmata.useful.' + PID, 'dismissed'); bar.remove(); } }, '×'));
     document.body.append(bar);
   }, 90000);
+}
+
+/* S67: Is the thesis backed? One verdict per confirmed claim and the one reason behind it, from three checks: the results,
+   the related works (your own Claude proposes, you confirm) and the paper itself (engine/verdict.py). What waits for you sits
+   on top as suggestions to confirm, edit or drop. The earlier page (tree, experiment tables, map, result files) is behind
+   "Show everything". The VS Code tab keeps the earlier page: it is the experiment bench. */
+const TH_MARK = { ok: ['✓', 'g'], bad: ['!', 'w'], look: ['?', 'q'], wait: ['…', 'n'], none: ['–', 'n'] };
+const TH_LINK = { supports: 'supports', contradicts: 'against', inconclusive: 'no verdict', not_run: 'not run' };
+const TH_CLAIM_PROMPT = name => 'Use Lemmata to check the confirmed claims of the project "' + name + '": call claim_check_brief and read every page, open the cited works that could oppose a claim or already report the same result, look for places in the paper that disagree, then call propose_claim_check.';
+async function thAct(path, body, msg) { const r = await rxPost(path, body, msg); if (r) await rxRefresh(); return r; }
+function thAsk(title, label, value, cb) {
+  const ta = h('textarea', { rows: 3, class: 'th-ta', 'aria-label': label }); ta.value = value || '';
+  modal(title, h('div', null, h('p', { class: 'muted small' }, label), ta), [{ label: 'Cancel' }, { label: 'Save', primary: true, fn: () => { const v = ta.value.trim(); if (v) cb(v); } }]);
+}
+function thSentence(T) {
+  const c = T.counts, bits = [];
+  if (c.total) bits.push([rxB(c.backed), ' of ' + c.total + (c.total === 1 ? ' claim is' : ' claims are') + ' backed.']);
+  else bits.push('No confirmed claim yet.');
+  if (c.weak) bits.push([' ', rxB(c.weak), c.weak === 1 ? ' is weak' : ' are weak', ' (one line each says why).']);
+  if (c.testing) bits.push([' ', rxB(c.testing), ' being tested.']);
+  if (c.untested) bits.push([' ', rxB(c.untested), ' not tested.']);
+  if (c.suggested) bits.push([' ', rxB(c.suggested), c.suggested === 1 ? ' suggestion waits' : ' suggestions wait', ' for you.']);
+  return bits;
+}
+function thSuggested(T) {
+  if (!T.suggested.length) return null;
+  const btns = s => READONLY ? null : s.src === 'wiki' ? [h('button', { class: 'btn sm', onclick: () => wkOpen(s.path) }, 'Read'), h('button', { class: 'btn sm primary', onclick: () => thAct('/api/wiki', { action: 'confirm', path: s.path }, 'Claim confirmed') }, 'Confirm'), h('button', { class: 'btn sm', onclick: () => thAct('/api/wiki', { action: 'reject', path: s.path }, 'Dropped') }, 'Drop')]
+    : s.src === 'survey' ? [h('button', { class: 'btn sm primary', onclick: () => { RX.thAll = true; renderPage(true); } }, 'Review the survey map')]
+    : [h('button', { class: 'btn sm primary', onclick: () => thAct('/api/claims', { id: s.id, state: 'confirmed' }, 'Confirmed') }, 'Confirm'),
+      h('button', { class: 'btn sm', onclick: () => thAsk('Edit ' + (s.id === 'core' ? 'the thesis' : s.label), s.id === 'core' ? 'The one sentence your paper argues. Saving confirms it.' : 'The claim in your words. Saving confirms it.', s.text, v => thAct('/api/claims', { id: s.id, state: 'confirmed', text: v }, 'Saved and confirmed')) }, 'Edit'),
+      h('button', { class: 'btn sm', onclick: () => thAct('/api/claims', { id: s.id, state: 'rejected' }, 'Dropped') }, 'Drop')];
+  return h('section', { class: 'th-sug' }, h('h3', null, 'Lemmata suggests: confirm, edit or drop'),
+    T.suggested.map(s => h('div', { class: 'th-sg' }, h('div', null, h('div', { class: 'th-ct serif' }, s.id === 'core' ? h('b', null, 'Thesis') : s.src === 'claims' ? h('b', null, s.label) : null, rxMath(s.text)),
+      h('div', { class: 'muted small' }, s.why, s.loc ? [' ', rxWhere(s.loc)] : null)), h('div', { class: 'th-acts' }, btns(s)))));
+}
+function thCheckBar(T) {
+  const ck = T.check, name = S.project ? S.project.name : 'this project';
+  return h('div', { class: 'th-check' }, h('span', { class: 'muted small' }, ck.read_at ? 'Related works and the paper checked by ' + (ck.by || 'Claude') + ' on ' + dmon(ck.read_at) + '.' : 'Related works not checked yet: your own Claude reads the cited works and the paper, and you confirm what it finds.'),
+    h('span', { class: 'grow' }), READONLY ? null : [agRun('claimcheck', {}, ck.read_at ? 'Check again with Claude' : 'Check with Claude'), ' ', h('button', { class: 'btn sm', title: TH_CLAIM_PROMPT(name), onclick: () => copyText(TH_CLAIM_PROMPT(name)) }, 'Copy prompt for Claude Code')]);
+}
+function thMark(l) { const m = TH_MARK[l.state] || TH_MARK.none; return h('span', { class: 'th-l ' + m[1] }, m[0] + ' ' + l.word); }
+function thRelated(r) {
+  const act = (state, note) => thAct('/api/thesis', { id: r.id, state, note }, 'Saved');
+  const btns = READONLY ? null : r.state === 'proposed' ? [h('button', { class: 'btn sm primary', onclick: () => act('confirmed') }, r.relation === 'opposes' ? 'Yes, it opposes' : 'Yes, same result'), h('button', { class: 'btn sm', onclick: () => act('dismissed') }, 'No')]
+    : r.state === 'confirmed' ? [h('button', { class: 'btn sm primary', onclick: () => thAsk('How does your work differ from ' + r.work_name + '?', 'One or two sentences. They are kept with the claim; write the same in the paper.', '', v => act('answered', v)) }, 'Say how yours differs'), h('button', { class: 'btn sm', onclick: () => act('dismissed') }, 'It does not oppose')]
+    : [h('button', { class: 'linkbtn small', onclick: () => act('open') }, 'Reopen')];
+  return h('div', { class: 'th-it' }, h('div', null, h('b', null, r.work_name), r.work_year && String(r.work_name).indexOf(String(r.work_year)) < 0 ? ' (' + r.work_year + ')' : '', r.work_role ? h('span', { class: 'tag' }, r.work_role) : null, ' ' + r.relation_word + '.'),
+    h('div', { class: 'small' }, r.text), h('div', { class: 'th-q serif' }, '“' + r.quote + '”'), h('div', { class: 'muted small' }, 'Quoted by Claude from the cited work; Lemmata cannot open it.', r.where.map(w => [' ', rxWhere(w)])),
+    r.state === 'answered' ? h('div', { class: 'small th-ans' }, 'You answered: ' + r.note) : r.state === 'dismissed' ? h('div', { class: 'muted small' }, 'You said it does not oppose this claim.') : null,
+    btns ? h('div', { class: 'th-acts' }, btns) : null);
+}
+function thPaper(p) {
+  if (p.source === 'rules') return h('div', { class: 'th-it' }, h('div', { class: 'small' }, p.text), p.target ? h('button', { class: 'linkbtn small', onclick: () => { if (p.target.view === 'experiments') { RX.thAll = true; } rxGoto(p.target.view, p.target.sel); renderPage(true); } }, 'Open') : null, h('span', { class: 'muted small' }, ' · found by rules'));
+  const act = state => thAct('/api/thesis', { id: p.id, state }, 'Saved');
+  return h('div', { class: 'th-it' }, h('div', { class: 'small' }, p.text), h('div', { class: 'muted small' }, 'Found by Claude, both quotes checked in the paper:', p.where.map(w => [' ', rxWhere(w)])),
+    p.state !== 'open' ? h('div', { class: 'muted small' }, p.state === 'fixed' ? 'You marked it fixed.' : 'You said it is fine.', ' ', READONLY ? null : h('button', { class: 'linkbtn small', onclick: () => act('open') }, 'Reopen'))
+      : READONLY ? null : h('div', { class: 'th-acts' }, h('button', { class: 'btn sm', onclick: () => act('fixed') }, 'Fixed'), h('button', { class: 'btn sm', onclick: () => act('fine') }, 'It is fine')));
+}
+function thRow(c, T) {
+  const open = RX.thOpen === c.id, L = c.lenses, W = T.lens_words;
+  const row = h('div', { class: 'th-row' + (open ? ' open' : '') },
+    h('button', { class: 'th-main', 'aria-expanded': String(open), onclick: () => { RX.thOpen = open ? null : c.id; renderPage(true); } },
+      h('span', { class: 'th-v v-' + c.verdict, title: c.rule_why + ' (rule ' + c.rule + ')' }, c.verdict_word),
+      h('span', { class: 'th-cl' }, h('span', { class: 'th-ct serif' }, h('b', null, c.label), rxMath(c.text)), h('span', { class: 'th-why' }, c.reason)),
+      thMark(L.results), thMark(L.related), thMark(L.paper)));
+  if (!open) return row;
+  const box = (k, kids) => h('div', { class: 'th-lens' + (L[k].state === 'bad' ? ' bad' : L[k].state === 'look' ? ' look' : '') }, h('h4', null, (TH_MARK[L[k].state] || TH_MARK.none)[0] + ' ' + W[k]), kids);
+  const res = L.results.items.length ? L.results.items.map(i => h('div', { class: 'th-it small' }, h('b', null, i.name || i.key), i.status ? ' · ' + (TH_LINK[i.status] || i.status) : '', i.why ? h('div', { class: 'muted' }, i.why) : null))
+    : h('div', { class: 'small' }, c.lenses.results.state === 'none' ? 'Nothing tests it yet.' : c.reason);
+  row.append(h('div', { class: 'th-det' },
+    box('results', [res, c.loc ? h('div', { class: 'muted small' }, 'In the paper: ', rxWhere(c.loc)) : null, T.study === 'survey' ? null : h('button', { class: 'linkbtn small', onclick: () => { RX.thAll = true; RX.sel = c.id; renderPage(true); } }, 'See the experiments')]),
+    box('related', L.related.items.length ? L.related.items.map(thRelated) : h('div', { class: 'small muted' }, L.related.state === 'none' ? 'Not checked yet. Use “Check with Claude” above.' : 'No cited work found against it.')),
+    box('paper', L.paper.items.length ? L.paper.items.map(thPaper) : h('div', { class: 'small muted' }, 'No place in the paper disagrees about it.'))));
+  return row;
+}
+function pageThesis() {
+  if (EMBED || !RX.thesis || RX.thAll) {
+    const old = rxSurvey() ? pageSvMap() : pageExperiments();
+    if (!EMBED && RX.thesis) old.prepend(h('div', { class: 'th-back' }, h('button', { class: 'linkbtn', onclick: () => { RX.thAll = false; renderPage(true); } }, '← Back to the verdicts')));
+    return old;
+  }
+  const nr = rxNotReady('Thesis'); if (nr) return nr;
+  S.outline = [];
+  const T = RX.thesis, W = T.lens_words;
+  const root = doc(rxPageHead('Is the thesis backed?', thSentence(T)));
+  root.classList.add('wide');
+  root.append(rxStudyLine(), rxBehindNote());
+  if (T.thesis) {
+    const tp = T.thesis.paper || [];
+    root.append(h('div', { class: 'th-thesis' }, h('small', null, T.thesis.state === 'proposed' ? 'Thesis (drafted, waits for you below)' : 'Thesis', T.thesis.loc ? [' · ', rxWhere(T.thesis.loc)] : null),
+      h('div', { class: 'serif' }, rxMath(T.thesis.text)),
+      tp.length ? h('details', { class: 'th-tp' }, h('summary', null, h('span', { class: 'th-l w' }, '! ' + plural(tp.length, 'mismatch', 'mismatches')), ' in the paper as a whole (main text, appendix, key numbers)'), tp.map(thPaper)) : null));
+  }
+  root.append(thSuggested(T));
+  if (T.claims.length) {
+    root.append(thCheckBar(T),
+      h('div', { class: 'th-head' }, h('span', null, 'Verdict'), h('span', null, 'Claim and the one reason'), h('span', null, W.results), h('span', null, W.related), h('span', null, W.paper)),
+      T.claims.map(c => thRow(c, T)));
+  } else if (!T.suggested.length) root.append(emptyState('◆', 'No claim yet', 'Lemmata drafts claims from the paper, and your Claude writes claim pages in the research wiki. Confirm them here, then each one gets a verdict.'));
+  root.append(h('div', { class: 'th-more' }, h('button', { class: 'linkbtn', onclick: () => { RX.thAll = true; renderPage(true); } }, '▸ Show everything'),
+    h('span', { class: 'muted small' }, ' the claims tree, every experiment with its numbers, experiments with no claim, the project map and all result files'),
+    rxHelp('thverdict', 'Backed: the results back it and no check found a problem. Weak: a result is against it, a cited work you confirmed opposes it and the paper does not say how yours differs, or two places in the paper disagree. Being tested: results exist but do not decide it yet. Not tested: nothing tests it. The reason shown is the most serious problem, in the order results, paper, related works.')));
+  return root;
 }
