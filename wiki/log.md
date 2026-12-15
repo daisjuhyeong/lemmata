@@ -169,3 +169,4 @@ date | agent | operation | files touched | note
 2026-12-15 | claude | build | engine/api.py, engine/experiments.py, engine/track.py | S63: garden read reuses commit reads and one Experiments document
 2026-12-15 | claude | build | research.py, tests/test_research.py | S64: a Claude job cut off by a hub restart shows as interrupted, not running
 2026-12-15 | claude | build | engine/related.py, engine/baselines.py, engine/api.py, server.py, web/research.js, web/app.css, tests/test_related.py | S65: related works = cited works by role, researcher tags and notes, links to wiki claims and experiments; code tables no longer add noise
+2026-12-15 | claude | build | engine/related.py, engine/api.py, server.py, engine/garden.py, web/research.js, web/app.css, tests/test_related.py | S66: compared/run/data -> one role Experiment ingredients with a how-used side-tag

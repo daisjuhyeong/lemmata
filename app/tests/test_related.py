@@ -109,16 +109,19 @@ class RelatedTest(unittest.TestCase):
         return next(r for r in d["rows"] if r["id"] == wid)
 
     def roles(self, d):
-        return {r["id"]: (r["role"], r["rule"]) for r in d["rows"]}
+        """S66: an experiment ingredient reads as how it is used (baseline / model / dataset / metric)."""
+        for r in d["rows"]:
+            self.assertEqual(r["use"] is not None, r["role"] == "experiment", r["id"])
+        return {r["id"]: (r["use"] or r["role"], r["rule"]) for r in d["rows"]}
 
     def test_method_paper_roles(self):
         d = self.e.related()
         self.assertEqual(d["study"], "method")
         role = self.roles(d)
-        self.assertEqual(role["bib:su2019robust"], ("compared", "P4"))               # compared with, in the experiments section
-        self.assertEqual(role["bib:tuli2022tranad"], ("compared", "C1"))             # run from your code
-        self.assertEqual(role["bib:wu2021current"], ("data", "K3"))                  # a dataset
-        self.assertEqual(role["bib:ghorbani2024pate"][0], "data")                    # a method paper scores with a metric
+        self.assertEqual(role["bib:su2019robust"], ("baseline", "P4"))               # compared with, in the experiments section
+        self.assertEqual(role["bib:tuli2022tranad"], ("baseline", "C1"))             # run from your code
+        self.assertEqual(role["bib:wu2021current"], ("dataset", "K3"))                  # a dataset
+        self.assertEqual(role["bib:ghorbani2024pate"][0], "metric")                    # a method paper scores with a metric
         self.assertEqual(role["bib:chandola2009survey"], ("background", "P6"))
         r = self.row(d, "bib:su2019robust")
         self.assertEqual(r["name"], "OmniAnomaly")                                     # the name written before the citation
@@ -140,14 +143,14 @@ class RelatedTest(unittest.TestCase):
         G = t["G"]
         d = rw.build(G.paper, G.bib_entries, t["repos"], t["trees"], None, {"marks": {}}, "benchmark")
         role = self.roles(d)
-        self.assertEqual(role["bib:ghorbani2024pate"], ("compared", "K1"))
-        self.assertEqual(role["bib:tatbul2018range"], ("compared", "K1"))
-        self.assertEqual(role["bib:su2019robust"], ("run", "K2"))
-        self.assertEqual(role["bib:tuli2022tranad"], ("run", "K2"))
-        self.assertEqual(role["bib:wu2021current"][0], "data")
+        self.assertEqual(role["bib:ghorbani2024pate"], ("baseline", "K1"))
+        self.assertEqual(role["bib:tatbul2018range"], ("baseline", "K1"))
+        self.assertEqual(role["bib:su2019robust"], ("model", "K2"))
+        self.assertEqual(role["bib:tuli2022tranad"], ("model", "K2"))
+        self.assertEqual(role["bib:wu2021current"][0], "dataset")
         self.assertEqual(role["bib:chandola2009survey"][0], "background")
         s = rw.build(G.paper, G.bib_entries, t["repos"], t["trees"], None, {"marks": {}}, "survey")
-        self.assertEqual(self.roles(s)["bib:chandola2009survey"][0], "compared")     # an earlier survey
+        self.assertEqual(self.roles(s)["bib:chandola2009survey"][0], "baseline")     # an earlier survey
         self.assertEqual(self.roles(s)["bib:su2019robust"][0], "surveyed")
 
     def test_only_cited_works_are_related_works(self):
@@ -198,13 +201,13 @@ class RelatedTest(unittest.TestCase):
         d = self.e.mark_related("bib:wu2021current", "built_on", "  We follow   their flawed-benchmark argument. ", tags=["closest", " reviewer asked ", "closest"])
         r = self.row(d, "bib:wu2021current")
         self.assertEqual((r["role"], r["proposed"], r["confirmed"], r["corrected"], r["note"], r["tags"]),
-                         ("built_on", "data", True, True, "We follow their flawed-benchmark argument.", ["closest", "reviewer asked"]))
+                         ("built_on", "experiment", True, True, "We follow their flawed-benchmark argument.", ["closest", "reviewer asked"]))
         self.assertEqual(d["tags"], ["closest", "reviewer asked"])
         d = self.e.mark_related("bib:wu2021current", note="")                         # an empty note clears it; the role stays
         r = self.row(d, "bib:wu2021current")
         self.assertEqual((r["role"], r["note"]), ("built_on", None))
         d = self.e.mark_related("bib:wu2021current", clear=True)
-        self.assertEqual(self.row(d, "bib:wu2021current")["role"], "data")
+        self.assertEqual(self.row(d, "bib:wu2021current")["role"], "experiment")
         with self.assertRaises(BadRequest):
             self.e.mark_related("bib:wu2021current", "maybe")
         with self.assertRaises(BadRequest):
@@ -214,12 +217,39 @@ class RelatedTest(unittest.TestCase):
         self.assertEqual(d["counts"]["corrected"], 0)
         self.assertEqual(Engine(self.tmp).related()["counts"]["confirmed"], d["counts"]["total"])     # kept in the hub
 
+    def test_experiment_ingredient_side_tag(self):
+        """S66: compared / run / data are one role, experiment, with a side-tag for how the ingredient is used."""
+        d = self.e.related()
+        self.assertEqual(d["roles"], ["experiment", "built_on", "background", "surveyed"])
+        self.assertEqual(d["uses"], ["baseline", "model", "dataset", "metric"])
+        exp = [r for r in d["rows"] if r["role"] == "experiment"]
+        self.assertEqual(d["counts"]["experiment"], len(exp))
+        self.assertEqual(sum(d["counts"]["use_" + u] for u in d["uses"]), len(exp))
+        self.assertEqual([r["use"] for r in exp], sorted([r["use"] for r in exp], key=rw.USES.index))   # grouped by use
+        d = self.e.mark_related("bib:su2019robust", use="model")                       # change only the side-tag
+        r = self.row(d, "bib:su2019robust")
+        self.assertEqual((r["role"], r["use"], r["proposed_use"], r["confirmed"], r["corrected"]), ("experiment", "model", "baseline", True, True))
+        d = self.e.mark_related("bib:chandola2009survey", use="dataset")                # a side-tag makes it an ingredient
+        self.assertEqual((self.row(d, "bib:chandola2009survey")["role"], self.row(d, "bib:chandola2009survey")["use"]), ("experiment", "dataset"))
+        d = self.e.mark_related("bib:chandola2009survey", "background")                 # another role drops the side-tag
+        self.assertEqual((self.row(d, "bib:chandola2009survey")["role"], self.row(d, "bib:chandola2009survey")["use"]), ("background", None))
+        with self.assertRaises(BadRequest):
+            self.e.mark_related("bib:su2019robust", use="sauce")
+        st = {"marks": {"bib:su2019robust": {"role": "run", "by": "you", "at": "x"}, "bib:wu2021current": {"role": "data", "by": "you", "at": "x"}}}
+        t = self.e._ensure()
+        d = rw.build(t["G"].paper, t["G"].bib_entries, t["repos"], t["trees"], None, st, "method")       # an S65 mark reads on
+        self.assertEqual((self.row(d, "bib:su2019robust")["role"], self.row(d, "bib:su2019robust")["use"]), ("experiment", "model"))
+        self.assertEqual((self.row(d, "bib:wu2021current")["use"], self.row(d, "bib:wu2021current")["corrected"]), ("dataset", False))
+        st = rw.mark({"marks": {}}, "bib:su2019robust", role="run")
+        self.assertEqual(st["marks"]["bib:su2019robust"]["role"], "experiment")
+        self.assertEqual(st["marks"]["bib:su2019robust"]["use"], "model")
+
     def test_s55_marks_read_on(self):
         st = {"marks": {"bib:wu2021current": {"category": "experimented", "why": "We re-run it.", "by": "you", "at": "x"}}}
         t = self.e._ensure()
         d = rw.build(t["G"].paper, t["G"].bib_entries, t["repos"], t["trees"], None, st, "method")
         r = self.row(d, "bib:wu2021current")
-        self.assertEqual((r["role"], r["confirmed"], r["note"]), ("data", False, "We re-run it."))   # the old category meant something else
+        self.assertEqual((r["role"], r["confirmed"], r["note"]), ("experiment", False, "We re-run it."))   # the old category meant something else
 
     def test_roots_link_to_claims_and_experiments(self):
         t = self.e._ensure()

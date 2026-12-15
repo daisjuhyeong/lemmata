@@ -746,9 +746,10 @@ class Engine:
             pages = []
         return relatedmod.build(G.paper, G.bib_entries, s["repos"], s["trees"], setup, relatedmod.load(self.hub), study, pages)
 
-    def mark_related(self, wid, role=None, note=None, clear=False, tags=None, ignored=None):
-        """The researcher's role, tags and note for a work, or ignoring a work the paper does not cite. It counts at once."""
-        st = relatedmod.mark(relatedmod.load(self.hub), wid, role, note, tags, ignored, "you", clear)
+    def mark_related(self, wid, role=None, note=None, clear=False, tags=None, ignored=None, use=None):
+        """The researcher's role (and for an experiment ingredient, how it was used), tags and note for a work, or ignoring a
+        work the paper does not cite. It counts at once."""
+        st = relatedmod.mark(relatedmod.load(self.hub), wid, role, note, tags, ignored, "you", clear, use)
         self.hub.write_json("related.json", st)
         return self.related()
 
