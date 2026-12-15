@@ -1,4 +1,23 @@
-"""Related works (S55): every work the project builds on, sorted into experimented / used / referenced, with why it is there.
+"""Related works (S55, reworked S65): the works the paper cites, each with the role it plays in this study, the researcher's
+own tags and note, and the claims and experiments (branches and leaves) it feeds.
+
+Founder (2026-12-15, after using it on alarm-analyzer): 139 works was "not true": synthetic datasets, scenarios and table
+words came in from the code and result files. "The related work should be straightforward and clear ... organise the
+necessary related works which is probably cited." "What is the line between used and experimented? From the benchmark
+perspective this is vague." "The user should be able to ... add a tag or note ... how or why this related work is
+mentioned in the study." For alarm-analyzer: existing metrics are the baselines, TSAD models are run to make results,
+datasets get a short description, and fundamental time-series papers are background. "The related work should be
+connected with the stem & branches." So (S65):
+  * a related work is a work the paper cites. What the code or result files name but the paper does not cite is not a
+    related work: it is listed once under "In your code, not cited" (cite it or ignore it). Without a paper source the
+    code's works are shown instead, marked not cited.
+  * C2 (markdown tables) reads only model / metric / dataset registries (a table in a models/, metrics/, datasets/ ...
+    folder, or a row naming its upstream repository), and only names that look like names. Results, docs and synthetic
+    data tables are no longer read for works.
+  * experimented / used / referenced became roles that say how the work enters the study (ROLES); the role proposed
+    depends on the study kind (method paper, benchmark or metric paper, survey).
+  * the researcher sets the role, tags and a note; Lemmata never overwrites them.
+  * each work links to the wiki's claim and experiment pages that name it.
 
 Founder (2026-12-14): "the baselines (existing works or related works) are one of the most important parts of research. I want
 to check the related works from Lemmata in a table or database style, categorise them as experimented or just referenced, and
@@ -39,26 +58,45 @@ from .errors import BadRequest
 from .experiments import norm
 from .latex import CITE_RE, SEC_RE
 
-SCHEMA = "lemmata.related/1"
-CATS = ("experimented", "used", "referenced")
+SCHEMA = "lemmata.related/2"
+ROLES = ("compared", "run", "data", "built_on", "background", "surveyed")
+ROLE_WORD = {"compared": "Compared against", "run": "Run for results", "data": "Data", "built_on": "Built on", "background": "Background", "surveyed": "Surveyed"}
+ROLE_TEST = {"compared": "The paper argues it beats, replaces or improves on this work (the baselines).",
+             "run": "Run only to produce the results you study, not something you compete with (e.g. detectors in a metric paper).",
+             "data": "Datasets and benchmarks you evaluate on, and for a method paper the metrics you score with.",
+             "built_on": "A definition, theory, protocol, library or code you adopt and build on.",
+             "background": "Cited to set the problem, the motivation or the field.",
+             "surveyed": "A work your survey places in its taxonomy."}
+CATS = ROLES                                   # older callers
+KINDS = ("method", "metric", "dataset", "library", "survey")
+MAX_TAGS, MAX_TAG, MAX_LINKS = 8, 30, 8
 MAX_WORKS, MAX_CITES, MAX_CODE, MAX_MD_BYTES, MAX_WHY = 600, 6, 6, 200 * 1024, 600
 
 PROCEDURE = [
-    ["Paper", "P1", "Every \\cite in the main text and appendix, joined to its .bib entry."],
-    ["Paper", "P2", "For each citation, the section it sits in and the sentence around it."],
-    ["Paper", "P3", "Cited inside a results table (or labelling one of its rows): experimented."],
-    ["Paper", "P4", "Cited in an experiments, evaluation or baselines section, in a sentence that compares with it or runs it: experimented."],
-    ["Paper", "P5", "Cited in a sentence about a dataset, benchmark, library or protocol: used."],
-    ["Paper", "P6", "Every other citation (related work, introduction, background): referenced."],
-    ["Code", "C1", "Folders named \"Name (Venue Year)\" or \"Name (library)\", the usual way to vendor upstream code: experimented."],
-    ["Code", "C2", "README tables whose first column names detectors, models, methods, baselines or metric families, with the upstream repository and commit when a cell says \"owner/repo @ commit\": experimented."],
-    ["Results", "R1", "Methods your result files compare (the baselines on Setup): experimented."],
-    ["Joining", "J1", "A name from the code or the results joins a .bib entry when it equals the entry's short name (the title before the colon), is part of its key (tuli2022tranad is TranAD) or labels the table row where the entry is cited. A name that joins nothing stays as its own row, marked not cited."],
+    ["What counts", "W1", "A related work is a work your paper cites (\\cite joined to its .bib entry). A work your code or result files name but the paper does not cite is listed once under In your code, not cited: cite it or ignore it."],
+    ["Paper", "P1", "Every \\cite in the main text and appendix, joined to its .bib entry; for each, the section it sits in and the sentence around it."],
+    ["Paper", "P3", "Cited inside a results table, or labelling one of its rows: it was run."],
+    ["Paper", "P4", "Cited in an experiments, evaluation or baselines section, in a sentence that compares with it or runs it: it was run."],
+    ["Paper", "P5", "Cited in a sentence about a dataset or benchmark (Data), or a library, protocol or definition you follow (Built on)."],
+    ["Paper", "P6", "Every other citation (introduction, related work, background): Background."],
+    ["Kind", "K1-K4", "What the work is (method, metric, dataset, library, survey), from the code folder it sits in or its title. With the study kind it sets the role: in a metric or benchmark paper the existing metrics are Compared against (K1) and the detectors are Run for results (K2); in a method paper the methods you run are Compared against and the metrics are Data (K3); libraries are Built on (K4); in a survey, earlier surveys are Compared against and the rest Surveyed."],
+    ["Code", "C1", "Folders named \"Name (Venue Year)\" or \"Name (library)\", the usual way to vendor upstream code: it was run."],
+    ["Code", "C2", "Rows of a model, metric or dataset list (a table in a models/, metrics/, datasets/ ... folder, or a row naming its upstream repository). Result tables, notes and synthetic data are not read, and a cell must look like a name (no numbers, no lowercase words)."],
+    ["Results", "R1", "Methods your result files compare (the baselines on Setup): it was run."],
+    ["Joining", "J1", "A name from the code or the results joins a .bib entry when it equals the entry's short name (the title before the colon), is part of its key (tuli2022tranad is TranAD) or labels the table row where it is cited."],
+    ["Branches", "B1", "A work links to the research wiki's claim and experiment pages that name it, so you see which branches and leaves each root feeds."],
 ]
 
 EXP_SEC = re.compile(r"experiment|evaluat|baseline|setup|set-up|result|benchmark|compar|implementation|empirical|study design", re.I)
 REL_SEC = re.compile(r"related|background|prior|literature|preliminar", re.I)
 COMPARE = re.compile(r"\bcompar\w*|\bbaselines?\b|\bcompetitors?\b|\bagainst\b|\boutperform\w*|\bstate[- ]of[- ]the[- ]art\b|\bwe (?:run|ran|evaluate|evaluated|re-?implement\w*|re-?train\w*|test|tested|benchmark\w*|fit|fitted|include|included)\b|\bdetectors?\b", re.I)
+DATA_RE = re.compile(r"\bdatasets?\b|\bcorpus\b|\bcorpora\b|\barchive\b|\bbenchmark suite\b|\bsplits?\b|\bcollection\b", re.I)
+BUILT_RE = re.compile(r"\blibrary\b|\btoolkit\b|\bimplementation(?:s)? (?:of|from)\b|\bfollowing\b|\bwe (?:adopt|adopted|follow|followed|borrow|build on|extend)\b|\bprotocol\b|\bdefinition\b|\bdefined (?:in|by)\b", re.I)
+METRIC_RE = re.compile(r"\bmetrics?\b|\bmeasures?\b|\bscor(?:e|es|ing)\b|\bF1\b|\bAUC\b|\bprecision\b|\brecall\b|\bevaluation\b", re.I)
+DATA_SEC = re.compile(r"dataset|\bdata\b|benchmark", re.I)
+T_DATASET = re.compile(r"\bdatasets?\b|\bbenchmark(?:s|ing)?\b|\barchive\b|\bcorpus\b|\brepository\b|\bflawed\b", re.I)
+T_METRIC = re.compile(r"\bmetrics?\b|\bmeasures?\b|\bevaluat\w*|\bprecision and recall\b|\bscor(?:e|ing)\b|\bF1\b|\bAUC\b|\baffiliation\b|\bvolume under\b", re.I)
+T_SURVEY = re.compile(r"\bsurvey\b|\breview\b|\boverview\b|\btaxonomy\b", re.I)
 USED = re.compile(r"\bdatasets?\b|\bcorpus\b|\bcorpora\b|\barchive\b|\bbenchmark suite\b|\blibrary\b|\btoolkit\b|\bimplementation(?:s)? (?:of|from)\b|\bfollowing\b|\bwe (?:use|used|adopt|adopted|follow|followed|borrow)\b|\bprotocol\b|\bsplits?\b", re.I)
 RESULT_CAP = re.compile(r"result|performance|comparison|compared|score|accuracy|\bf1\b|auc|precision|recall|error|rank|\bbest\b|\bmean\b|average|\bvs\.?\b", re.I)
 NUMCELL = re.compile(r"(?<![\w.])\d+\.\d+")
@@ -71,6 +109,7 @@ FAMILY_COLS = ("family",)
 KIND_DIRS = {"models": "method", "model": "method", "baselines": "method", "baseline": "method", "methods": "method", "detectors": "method",
              "algorithms": "method", "competitors": "method", "metrics": "metric", "measures": "metric", "datasets": "dataset", "data": "dataset"}
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".lemmata", "venv", ".venv", "site-packages", "dist", "build"}
+LEAD_WORDS = {"we", "the", "this", "these", "that", "our", "in", "and", "or", "see", "e.g", "i.e", "following", "both", "also", "as", "by", "from", "with", "et", "al", "work", "works", "methods", "models", "detectors", "metrics", "datasets"}
 NOT_A_NAME = {"", "-", "—", "none", "n/a", "this study", "ours", "total", "all", "average", "mean"}
 
 
@@ -108,6 +147,9 @@ def named_before(code, start):
     """The name written just before a citation: 'USAD~\\cite{..}', 'the TSB-AD benchmark suite~\\cite{..}' -> USAD, TSB-AD."""
     pre = detex(code[:start])[-80:]
     words = re.findall(r"[A-Za-z][\w\-\.%*]*", pre)[-4:]
+    last = words[-1].rstrip(".") if words and re.search(r"[A-Za-z][\w\-]*\s*~?\s*$", pre) else None
+    if last and re.match(r"^[A-Z][A-Za-z0-9\-]{2,}$", last) and last.lower() not in NOT_A_NAME and last.lower() not in LEAD_WORDS:
+        return last                              # S65: 'Affiliation~\cite{..}' names it, even with no capital inside
     for w in reversed(words):
         w = w.rstrip(".")
         if len(w) >= 2 and (re.search(r"[A-Z]", w[1:]) or (re.search(r"\d|-", w) and re.search(r"[A-Z]", w))) and w.lower() not in NOT_A_NAME:
@@ -249,6 +291,12 @@ def paper_cites(P, bib):
             sig.add("compare_in_experiments")
         if USED.search(sent):
             sig.add("used_sentence")
+        if DATA_RE.search(sent) or DATA_SEC.search((sec or {}).get("title") or ""):
+            sig.add("data_sentence")
+        if BUILT_RE.search(sent):
+            sig.add("built_sentence")
+        if METRIC_RE.search(sent):
+            sig.add("metric_sentence")
         if REL_SEC.search(titles):
             sig.add("related_section")
         if EXP_SEC.search(titles):
@@ -265,6 +313,30 @@ def paper_cites(P, bib):
 
 
 # ------------------------------------------------------------------ the code
+def looks_like_name(name):
+    """A work's name from a table cell: 'IForest', 'TaPR', 'Range-based PR', 'AutoEncoder'. Not 'end', 'yes', '0.453',
+    '24 + 10', 'realMEMTO' (a variant of ours), or a phrase (S65)."""
+    s = (name or "").strip()
+    if not s or len(s) > 40 or len(s.split()) > 4 or not re.match(r"[A-Za-z]", s):
+        return False
+    if re.search(r"[\u2026=+]|\.\.\.|\d+\.\d+", s):
+        return False
+    if not re.search(r"[A-Z]", s):            # every-lowercase cells are words ('end', 'random'), not names
+        return False
+    if re.match(r"^(?:real|synth|fake|my|our)[A-Z]", s) or "_" in s or re.fullmatch(r"[A-Z]\d{1,2}", s):
+        return False                          # variants of a run ('real_TranAD', 'alarm_d0.10'), config ids ('R1')
+    return True
+
+
+VARIANT = re.compile(r"^(?:real|synth|synthetic|fake)[_\- ]?(?=[A-Z])")
+
+
+def result_name(name):
+    """A method name from the result files, as a work: 'real_TranAD' -> 'TranAD'; None for scenario ids and config names."""
+    n = VARIANT.sub("", (name or "").strip())
+    return n if looks_like_name(n) else None
+
+
 def _tag(tag):
     m = VENUE_YEAR.match(tag.strip())
     if m:
@@ -290,6 +362,8 @@ def code_works(repos, trees):
     def add(name, repo, path, kind=None, venue=None, year=None, url=None, commit=None, note=None, rule=None, aliases=()):
         n = norm(name)
         if not n or name.strip().lower() in NOT_A_NAME or len(n) < 2:
+            return
+        if rule == "C2" and not looks_like_name(name):
             return
         w = found.get(n)
         if w is None and len(n) >= 5:                 # "Range-based" and the folder "Range-based PR" are one work
@@ -346,6 +420,7 @@ def code_works(repos, trees):
             except Exception:
                 continue
             parent = posixpath.basename(posixpath.dirname(f)).lower()
+            registry = parent in KIND_DIRS          # S65: a models/ metrics/ datasets/ ... list, not a result table or a note
             header = None
             for no, line in enumerate(text.splitlines(), 1):
                 cells = _md_cells(line)
@@ -371,6 +446,8 @@ def code_works(repos, trees):
                     g = GH_URL.search(" ".join(cells))
                     if g:
                         url = "https://github.com/" + g.group(1)
+                if not registry and not url:       # S65: tables in results/, docs/, experiments/, synthetic data ... hold scores and scenarios, not works
+                    continue
                 folder = next((folder_url[x] for c in low for x in folder_url if x in c), None)
                 kind = KIND_DIRS.get(parent) or ("metric" if fi is not None and ni is None else "method")
                 where = "%s:%d" % (f, no)
@@ -418,6 +495,13 @@ def _join(name, aliases, works, index):
         hits = [k for k in works if n in norm(k)]
         if len(hits) == 1:
             return hits[0]
+    for c in cands:                              # 'Range-based PR' (a folder) and 'Range-based' (named in the paper)
+        n = norm(c)
+        if len(n) < 6:
+            continue
+        hits = {k for a, k in index.items() if len(a) >= 6 and (n.startswith(a) or a.startswith(n)) and not k.startswith("code:")}
+        if len(hits) == 1:
+            return hits.pop()
     for c in cands:
         if len(norm(c)) < 4 or not re.search(r"[A-Z]", c):
             continue
@@ -428,19 +512,59 @@ def _join(name, aliases, works, index):
     return None
 
 
-def propose(sig, measured, code):
-    """A work's proposed category and the rules that put it there."""
-    if measured:
-        return "experimented", "R1"
-    if "results_table" in sig:
-        return "experimented", "P3"
-    if code:
-        return "experimented", code
-    if "compare_in_experiments" in sig:
-        return "experimented", "P4"
+def guess_kind(w):
+    """method / metric / dataset / library / survey, from the code folder it sits in, else from its title. None when unclear."""
+    t = w.get("title") or ""
+    if w.get("kind") == "method" and re.search(r"\bbenchmark\b|\bdatasets?\b", t, re.I):
+        return "dataset"                      # a benchmark paper vendored under models/ (TSB-AD) is data, not a detector
+    if w.get("kind"):
+        return w["kind"]
+    if T_SURVEY.search(t):
+        return "survey"
+    if T_DATASET.search(t):
+        return "dataset"
+    if T_METRIC.search(t):
+        return "metric"
+    if w.get("measured"):
+        return "method"
+    return None
+
+
+def propose(w, study="method"):
+    """The role Lemmata proposes for one work, and the rule behind it. study: method / benchmark / survey (S65)."""
+    sig, kind, code = w["sig"], w.get("kind"), (w["code"][0]["rule"] if w.get("code") else None)
+    ran = bool(w.get("measured") or code or "results_table" in sig or "compare_in_experiments" in sig)
+    if study == "survey":
+        if kind == "survey":
+            return "compared", "K1"
+        if kind == "dataset" or "data_sentence" in sig and "experiments_section" in sig:
+            return "data", "K3"
+        if sig and sig <= {"related_section"} or not w.get("cited"):
+            return ("background", "P6") if w.get("cited") else ("surveyed", "K0")
+        return "surveyed", "K0"
+    if kind == "dataset" or ("data_sentence" in sig and kind not in ("method", "metric")):
+        return "data", "K3" if kind == "dataset" else "P5"
+    if kind == "library" or ("built_sentence" in sig and not ran):
+        return "built_on", "K4" if kind == "library" else "P5"
+    if study == "benchmark":
+        if kind == "metric" or ("metric_sentence" in sig and not code and kind != "method"):
+            return "compared", "K1"               # a metric paper's baselines are the metrics it argues about
+        if ran or kind == "method":
+            return "run", "K2"                    # detectors a metric or benchmark paper runs to have something to score
+        return "background", "P6"
+    if w.get("measured"):
+        return "compared", "R1"
+    if "results_table" in sig and kind != "metric":
+        return "compared", "P3"
+    if code and kind != "metric":
+        return "compared", code
+    if "compare_in_experiments" in sig and kind != "metric":
+        return "compared", "P4"
+    if kind == "metric":
+        return "data", "K3"                       # a method paper scores with it
     if "used_sentence" in sig:
-        return "used", "P5"
-    return "referenced", "P6"
+        return "built_on", "P5"
+    return "background", "P6"
 
 
 def _reasons(w):
@@ -469,7 +593,7 @@ def _reasons(w):
     return out
 
 
-def build(P, bib, repos, trees, setup, store, study=None):
+def build(P, bib, repos, trees, setup, store, study=None, pages=None):
     """The Related works page. P: the parsed paper or None; bib: its .bib entries; setup: the Setup document (R1)."""
     pc = paper_cites(P, bib) if P is not None else {}
     works = {}
@@ -489,6 +613,8 @@ def build(P, bib, repos, trees, setup, store, study=None):
         k = _join(name, aliases, works, index)
         if k is None:
             n = norm(name)
+            if len(n) >= 5:                    # 'Sub-Adjacent' from the results and the folder 'Sub-Adjacent Transformer' are one work
+                n = next((x[5:] for x in extra if len(x) >= 10 and (x[5:].startswith(n) or n.startswith(x[5:]))), n)
             k = "code:" + n
             if k not in extra:
                 extra[k] = {"id": k, "key": None, "name": name, "title": None, "authors": None, "year": None, "venue": None, "link": None, "missing_bib": False,
@@ -526,6 +652,9 @@ def build(P, bib, repos, trees, setup, store, study=None):
     for it in (setup or {}).get("items") or []:
         if it.get("kind") != "method" or it.get("role") not in ("base", "baseline", "compared"):
             continue
+        rname = result_name(it.get("name"))
+        if rname is None:                      # S65: 'alarm_d0.10', 'early', 'R1' are scenarios and configs, not works
+            continue
         xs = list(dict.fromkeys(u["x"] for u in it.get("uses") or []))
         cites = [c["key"] for c in ((it.get("paper") or {}).get("cites") or [])]
 
@@ -541,34 +670,78 @@ def build(P, bib, repos, trees, setup, store, study=None):
         if k:
             fill(works[k])
         else:
-            attach(it["name"], it.get("aliases") or [], fill)
+            attach(rname, [a for a in (it.get("aliases") or []) if result_name(a)], fill)
 
-    rows = []
+    rows, uncited = [], []
     marks = store.get("marks") or {}
+    sk = study if study in ("method", "benchmark", "survey") else "method"
     for w in list(works.values()) + list(extra.values()):
-        code_rule = w["code"][0]["rule"] if w["code"] else None
-        cat, rule = propose(w["sig"], w["measured"], code_rule)
+        w["kind"] = guess_kind(w)
+        role, rule = propose(w, sk)
         m = marks.get(w["id"]) or {}
+        if P is not None and not w["cited"]:        # S65: not cited -> not a related work; one check line instead
+            uncited.append({"id": w["id"], "name": w["name"], "kind": w["kind"], "aka": w.get("aka") or [], "code": w["code"][:2], "measured": w["measured"][:3],
+                            "link": w.get("link") or w.get("repo_url"), "ignored": bool(m.get("ignored")), "note": m.get("note")})
+            continue
         reasons = _reasons(w)
-        w.update(sig=sorted(w["sig"]), proposed=cat, rule=rule, category=m.get("category") or cat, confirmed=bool(m.get("category")), why=m.get("why"),
-                 corrected=bool(m.get("category")) and m.get("category") != cat, reasons=reasons, why_auto=reasons[0]["text"] if reasons else None,
-                 mark_by=m.get("by"), mark_at=m.get("at"), aka=w.get("aka") or [], repo_url=w.get("repo_url"))
+        mrole = m.get("role") if m.get("role") in ROLES else None
+        note = m.get("note") or m.get("why")       # S55 kept a "why"; it reads on as the note
+        w.update(sig=sorted(w["sig"]), proposed=role, rule=rule, role=mrole or role, confirmed=bool(mrole), corrected=bool(mrole) and mrole != role,
+                 note=note, tags=list(m.get("tags") or []), reasons=reasons, why_auto=reasons[0]["text"] if reasons else None,
+                 mark_by=m.get("by"), mark_at=m.get("at"), aka=w.get("aka") or [], repo_url=w.get("repo_url"), links=[])
+        w["category"], w["why"] = w["role"], note     # older readers (garden, snapshots)
         rows.append(w)
-    order = {c: i for i, c in enumerate(CATS)}
-    rows.sort(key=lambda r: (order[r["category"]], r["first"], r["name"].lower()))
+    link_pages(rows, pages or [])
+    order = {c: i for i, c in enumerate(ROLES)}
+    rows.sort(key=lambda r: (order[r["role"]], r["first"], r["name"].lower()))
     rows = rows[:MAX_WORKS]
-    counts = {c: sum(1 for r in rows if r["category"] == c) for c in CATS}
+    uncited.sort(key=lambda u: (u["ignored"], u["name"].lower()))
+    counts = {c: sum(1 for r in rows if r["role"] == c) for c in ROLES}
+    ran = [r for r in rows if r["role"] in ("compared", "run")]
     counts.update(total=len(rows), confirmed=sum(1 for r in rows if r["confirmed"]), corrected=sum(1 for r in rows if r["corrected"]),
-                  not_cited=sum(1 for r in rows if not r["cited"]), with_why=sum(1 for r in rows if r["why"]), missing_bib=sum(1 for r in rows if r["missing_bib"]),
-                  experimented_unconfirmed=sum(1 for r in rows if r["category"] == "experimented" and not r["confirmed"]))
+                  not_cited=sum(1 for r in rows if not r["cited"]), uncited=sum(1 for u in uncited if not u["ignored"]), uncited_ignored=sum(1 for u in uncited if u["ignored"]),
+                  with_note=sum(1 for r in rows if r["note"]), with_why=sum(1 for r in rows if r["note"]), missing_bib=sum(1 for r in rows if r["missing_bib"]),
+                  linked=sum(1 for r in rows if r["links"]), experimented=len(ran), experimented_unconfirmed=sum(1 for r in ran if not r["confirmed"]))
+    tags = sorted({t for r in rows for t in r["tags"]}, key=str.lower)
     sources = {"paper": P is not None, "bib": len(bib or []), "cited_keys": len(pc), "code_repos": sum(1 for r in repos or [] if r.get("role") != "paper" and r["id"] in (trees or {})),
-               "results": bool((setup or {}).get("items"))}
-    return {"schema": SCHEMA, "study": study, "rows": rows, "counts": counts, "sources": sources, "procedure": PROCEDURE, "categories": list(CATS)}
+               "results": bool((setup or {}).get("items")), "wiki_pages": len(pages or [])}
+    return {"schema": SCHEMA, "study": study, "rows": rows, "uncited": uncited[:MAX_WORKS], "counts": counts, "sources": sources, "procedure": PROCEDURE,
+            "roles": list(ROLES), "role_word": ROLE_WORD, "role_test": ROLE_TEST, "categories": list(ROLES), "tags": tags}
+
+
+# ------------------------------------------------------------------ roots -> stem and branches (S65)
+def link_pages(rows, pages):
+    """Each work's links to the wiki's claim and experiment pages that name it (its key, its name or another name of it)."""
+    if not pages:
+        return
+    texts = []
+    for pg in pages:
+        t = (pg.get("type") or "")
+        if t not in ("claim", "experiment", "overview"):
+            continue
+        texts.append((pg, (pg.get("title") or "") + "\n" + (pg.get("body") or "")))
+    for r in rows:
+        names = {r["name"]} | set(r.get("aka") or []) | set(r.get("labels") or [])
+        pats = []
+        for n in names:
+            n = (n or "").strip()
+            if len(n) < 3 or not re.search(r"[A-Z0-9]", n) or re.search(r" et al\.", n):
+                continue
+            pats.append(re.compile(r"(?<![A-Za-z0-9])" + re.escape(n) + r"(?![A-Za-z0-9])"))
+        if r.get("key"):
+            pats.append(re.compile(r"(?<![A-Za-z0-9])" + re.escape(r["key"]) + r"(?![A-Za-z0-9])"))
+        meas = {norm(x) for x in r.get("measured") or []}
+        for pg, text in texts:
+            hit = any(p.search(text) for p in pats) or (pg["type"] == "experiment" and norm(pg.get("title") or "") in meas)
+            if hit and len(r["links"]) < MAX_LINKS:
+                r["links"].append({"path": pg["path"], "type": pg["type"], "title": pg.get("title") or pg["path"]})
+        r["links"].sort(key=lambda x: ({"overview": 0, "claim": 1, "experiment": 2}.get(x["type"], 3), x["title"].lower()))
 
 
 # ------------------------------------------------------------------ the researcher's marks
-def mark(store, wid, category=None, why=None, by="you", clear=False):
-    """Confirm or correct one work's category and say why it is there. clear=True forgets the mark (Lemmata's proposal shows again)."""
+def mark(store, wid, role=None, note=None, tags=None, ignored=None, by="you", clear=False):
+    """The researcher's role, tags and note for one work (or ignored=True for a work in the code the paper does not cite).
+    clear=True forgets everything (Lemmata's proposal shows again). Lemmata never writes these itself."""
     if not isinstance(wid, str) or not re.match(r"^(bib|code):", wid) or len(wid) > 200:
         raise BadRequest("id must name a work")
     marks = store.setdefault("marks", {})
@@ -576,19 +749,41 @@ def mark(store, wid, category=None, why=None, by="you", clear=False):
         marks.pop(wid, None)
         return store
     m = dict(marks.get(wid) or {})
-    if category is not None:
-        if category not in CATS:
-            raise BadRequest("category must be one of " + ", ".join(CATS))
-        m["category"] = category
-    if why is not None:
-        if not isinstance(why, str):
-            raise BadRequest("why must be text")
-        why = " ".join(why.split())[:MAX_WHY]
-        if why:
-            m["why"] = why
+    if "category" in m and "role" not in m:        # an S55 mark: its category meant something else; keep only its reason
+        m.pop("category", None)
+    if role is not None:
+        if role not in ROLES:
+            raise BadRequest("role must be one of " + ", ".join(ROLES))
+        m["role"] = role
+    if note is not None:
+        if not isinstance(note, str):
+            raise BadRequest("note must be text")
+        note = " ".join(note.split())[:MAX_WHY]
+        m.pop("why", None)
+        if note:
+            m["note"] = note
         else:
-            m.pop("why", None)
-    if not m:
+            m.pop("note", None)
+    if tags is not None:
+        if isinstance(tags, str):
+            tags = tags.split(",")
+        if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+            raise BadRequest("tags must be a list of words")
+        out = []
+        for t in tags:
+            t = " ".join(t.split()).strip("#")[:MAX_TAG]
+            if t and t.lower() not in [x.lower() for x in out]:
+                out.append(t)
+        if out:
+            m["tags"] = out[:MAX_TAGS]
+        else:
+            m.pop("tags", None)
+    if ignored is not None:
+        if ignored:
+            m["ignored"] = True
+        else:
+            m.pop("ignored", None)
+    if not any(k in m for k in ("role", "note", "why", "tags", "ignored")):
         marks.pop(wid, None)
         return store
     m.update(by=by, at=now_iso())
@@ -597,11 +792,12 @@ def mark(store, wid, category=None, why=None, by="you", clear=False):
 
 
 def confirm_all(store, view, by="you"):
-    """Accept Lemmata's proposed category for every work not marked yet."""
+    """Accept Lemmata's proposed role for every work not marked yet."""
     marks = store.setdefault("marks", {})
     for r in view["rows"]:
-        if r["id"] not in marks or not marks[r["id"]].get("category"):
-            m = dict(marks.get(r["id"]) or {})
-            m.update(category=r["proposed"], by=by, at=now_iso())
+        m = dict(marks.get(r["id"]) or {})
+        if not m.get("role"):
+            m.pop("category", None)
+            m.update(role=r["proposed"], by=by, at=now_iso())
             marks[r["id"]] = m
     return store

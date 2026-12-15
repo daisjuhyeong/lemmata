@@ -2536,16 +2536,17 @@ function blDetail(r, B, act, name) {
     r.has_entry && !READONLY ? h('button', { class: 'linkbtn small', title: r.in_results ? 'Empty this card. The baseline stays, because it is in your result files.' : 'Stop tracking this baseline', onclick: () => act({ action: 'remove', name: r.name }, r.in_results ? 'Card emptied.' : 'Removed.') }, r.in_results ? 'Empty the card' : 'Remove') : null));
   return h('div', { class: 'bl-det' }, kids);
 }
-/* ---------- Related works (S55): every work the paper cites or the code runs, as experimented / used / referenced ----------
-   Founder (2026-12-14): "check the related works from Lemmata in a table or database style, categorise them as experimented or
-   just referenced, and have a clear understanding of why each paper was selected. Check the GitHub and LaTeX code of the
-   baselines used and make a procedure that extracts them automatically." The feature review (2026-12-11) merges Baselines
-   into Setup's group: this page keeps the key 'baselines' (links still work), sits under Setup in the sidebar, and holds the
-   S30 baseline cards below the table. Lemmata proposes each category from rules (engine/related.py); the researcher confirms. */
-const RW_CAT = { experimented: 'Experimented', used: 'Used', referenced: 'Referenced' };
-const RW_CAT_HELP = { experimented: 'Run or compared in your experiments', used: 'A dataset, library or protocol you rely on', referenced: 'Cited only' };
-const RW_FILTERS = [['all', 'All'], ['experimented', 'Experimented'], ['used', 'Used'], ['referenced', 'Referenced'], ['open', 'To confirm'], ['uncited', 'Not cited']];
+/* ---------- Related works (S55, reworked S65): the roots of the plant ----------
+   Founder (2026-12-15, after alarm-analyzer showed 139 works): "the related work should be straightforward and clear ...
+   organise the necessary related works which is probably cited"; "what is the line between used and experimented?";
+   "the user should be able to ... add a tag or note ... how or why this related work is mentioned in the study"; and
+   "the related work should be connected with the stem & branches". So: only cited works are rows, grouped by the role they
+   play (engine/related.py ROLES); each row carries your tags and note and the wiki claim / experiment pages it feeds;
+   works your code names but the paper does not cite sit in one folded check below. */
+const RW_FILTERS = [['all', 'All'], ['open', 'To confirm'], ['noted', 'With your note'], ['unlinked', 'Not linked to a claim']];
+const RW_KIND = { method: 'method', metric: 'metric', dataset: 'dataset', library: 'library', survey: 'survey' };
 function rwWorkLine(r) { return [r.authors, r.venue, r.year].filter(Boolean).join(' · '); }
+function rwRoleWord(R, k) { return (R.role_word && R.role_word[k]) || k; }
 function rwWhere(r) {
   const top = r.reasons.find(x => x.cite != null), c = r.cites[top ? top.cite : 0];      // where the strongest reason points, not just the first citation
   if (c) return [h('span', null, c.table || c.where), r.n_cites > 1 ? h('span', { class: 'bl-sub' }, plural(r.n_cites, 'citation')) : null];
@@ -2553,9 +2554,19 @@ function rwWhere(r) {
   if (r.measured.length) return h('span', { class: 'bl-sub' }, 'in your result files, not cited');
   return h('span', { class: 'muted' }, '—');
 }
-function rwDetail(r, act, B) {
-  const why = h('textarea', { rows: '2', class: 'rx-ta', placeholder: 'Why this work is in your paper, in your words (it replaces what Lemmata found)', 'aria-label': 'Why it is here' });
-  why.value = r.why || '';
+function rwLinks(r, short) {
+  if (!r.links || !r.links.length) return short ? h('span', { class: 'muted small' }, '—') : h('p', { class: 'muted small' }, 'No claim or experiment page in the research wiki names this work yet.');
+  const one = x => h('button', { class: 'linkbtn small rw-link', title: 'Open the wiki page ' + x.path, onclick: ev => { ev.stopPropagation(); if (typeof wkOpen === 'function') wkOpen(x.path); } },
+    (x.type === 'claim' ? '◆ ' : x.type === 'experiment' ? '▦ ' : '● ') + trunc(x.title, short ? 34 : 90));
+  const xs = short ? r.links.slice(0, 2) : r.links;
+  return h('div', { class: 'rw-links' }, xs.map(one), short && r.links.length > 2 ? h('span', { class: 'muted small' }, ' +' + (r.links.length - 2)) : null);
+}
+function rwTags(r) { return r.tags && r.tags.length ? h('span', { class: 'rw-tags' }, r.tags.map(t => h('span', { class: 'hf-tag rw-tag' }, '#' + t))) : null; }
+function rwDetail(R, r, act, B) {
+  const note = h('textarea', { rows: '2', class: 'rx-ta', placeholder: 'How or why this work is mentioned in your study, in your words (Lemmata never rewrites it)', 'aria-label': 'Your note' });
+  note.value = r.note || '';
+  const tags = h('input', { type: 'text', class: 'rw-tagin', placeholder: 'Tags, separated by commas (e.g. closest, reviewer asked, cite in intro)', 'aria-label': 'Your tags', value: (r.tags || []).join(', ') });
+  const role = h('select', { 'aria-label': 'Role of ' + r.name, class: 'rw-sel' }, R.roles.map(k => h('option', { value: k, selected: r.role === k ? '' : null, title: R.role_test[k] }, rwRoleWord(R, k))));
   const card = B && B.rows.find(x => x.name.toLowerCase() === r.name.toLowerCase() || (x.aliases || []).some(a => a.toLowerCase() === r.name.toLowerCase()));
   const makeCard = async () => {
     const paper = { title: r.title || '', year: r.year ? String(r.year) : '', venue: r.venue || '', authors: r.authors || '' };
@@ -2565,19 +2576,34 @@ function rwDetail(r, act, B) {
     if (d) { RX.baselines = d; const b = d.rows.find(x => x.name.toLowerCase() === r.name.toLowerCase()); if (b) { RX.blOpen = b.key; RX.blSel = b.key; } renderPage(true); }
   };
   return h('div', { class: 'bl-det rw-det' },
-    h('div', { class: 'bl-ph' }, 'Why Lemmata thinks it is ' + (r.proposed === 'referenced' ? 'only referenced' : r.proposed)),
+    READONLY ? [r.note ? h('p', null, h('b', null, 'Your note: '), r.note) : null, rwTags(r)] : [h('div', { class: 'bl-ph' }, 'Your role, tags and note'),
+      h('div', { class: 'rw-edit' }, role, tags), note,
+      h('div', { class: 'bl-acts' }, h('button', { class: 'btn sm primary', onclick: () => act({ action: 'mark', id: r.id, role: role.value, note: note.value, tags: tags.value.split(',') }, 'Saved.') }, 'Save'),
+        r.role === 'compared' || r.role === 'run' ? (card ? h('button', { class: 'btn sm', onclick: () => { RX.blOpen = card.key; RX.blSel = card.key; renderPage(true); } }, 'Open its baseline card') : h('button', { class: 'btn sm', title: 'A card for its paper, PDF, code, idea and published numbers', onclick: makeCard }, 'Make a baseline card')) : null,
+        h('span', { class: 'grow' }), r.mark_at ? h('span', { class: 'muted small' }, 'set by ' + (r.mark_by || 'you') + ', ' + dmon(r.mark_at)) : null,
+        r.confirmed || r.note || (r.tags && r.tags.length) ? h('button', { class: 'linkbtn small', title: 'Forget your role, tags and note; show what Lemmata proposed again', onclick: () => act({ action: 'clear', id: r.id }, 'Removed.') }, 'Forget mine') : null)],
+    h('div', { class: 'bl-ph' }, 'Branches and leaves it feeds (research wiki)'), rwLinks(r, false),
+    h('div', { class: 'bl-ph' }, 'Why Lemmata proposed ' + rwRoleWord(R, r.proposed) + ' (rule ' + r.rule + ')'),
     r.reasons.length ? h('ul', { class: 'rw-why' }, r.reasons.map(x => h('li', null, h('span', { class: 'hf-tag', title: 'Rule ' + x.rule + ' (see How Lemmata finds these)' }, '[' + x.rule + ']'), ' ', x.text))) : h('p', { class: 'muted small' }, 'No evidence beyond the citation itself.'),
     r.cites.length ? [h('div', { class: 'bl-ph' }, 'Where the paper cites it' + (r.n_cites > r.cites.length ? ' (first ' + r.cites.length + ' of ' + r.n_cites + ')' : '')),
       h('ul', { class: 'rw-cites' }, r.cites.map(c => h('li', null, h('b', null, c.table ? c.table + (c.row ? ', row “' + c.row + '”' : '') : c.where), c.table && c.section ? h('span', { class: 'muted' }, ' in ' + c.section) : null, c.appendix ? h('span', { class: 'hf-tag' }, ' [appendix]') : null,
         h('span', { class: 'muted small mono' }, '  ' + c.path + ':' + c.line), h('div', { class: 'small' }, c.text))))] : null,
-    r.code.length ? [h('div', { class: 'bl-ph' }, 'Where your code has it'), h('ul', { class: 'rw-cites' }, r.code.map(x => h('li', null, h('span', { class: 'mono small' }, x.path), x.url ? [' ', blExt(x.url, x.url.replace('https://github.com/', '') + (x.commit ? ' @ ' + x.commit : ''))] : null, x.note ? h('div', { class: 'muted small' }, x.note) : null)))] : null,
+    r.code.length ? [h('div', { class: 'bl-ph' }, 'Where your code has it'), h('ul', { class: 'rw-cites' }, r.code.map(x => h('li', null, h('span', { class: 'mono small' }, x.path), x.url ? [' ', blExt(x.url, x.url.replace('https://github.com/', '') + (x.commit ? ' @ ' + x.commit : ''))] : null)))] : null,
     r.measured.length ? [h('div', { class: 'bl-ph' }, 'In your result files'), h('p', { class: 'small' }, r.measured.join(', '))] : null,
-    r.key ? h('p', { class: 'muted small' }, 'Bibliography: ', h('span', { class: 'mono' }, r.key), r.bib_path ? ' (' + r.bib_path + (r.bib_line ? ':' + r.bib_line : '') + ')' : '', r.missing_bib ? h('span', { class: 'rx-warn' }, ' not in your .bib') : null) : null,
-    READONLY ? (r.why ? h('p', null, h('b', null, 'Your reason: '), r.why) : null) : [h('div', { class: 'bl-ph' }, 'Your reason'), why,
-      h('div', { class: 'bl-acts' }, h('button', { class: 'btn sm', onclick: () => act({ action: 'mark', id: r.id, why: why.value, category: r.category }, 'Saved.') }, 'Save and confirm'),
-        r.category === 'experimented' ? (card ? h('button', { class: 'btn sm', onclick: () => { RX.blOpen = card.key; RX.blSel = card.key; renderPage(true); } }, 'Open its baseline card') : h('button', { class: 'btn sm', title: 'A card for its paper, PDF, code, idea and published numbers', onclick: makeCard }, 'Make a baseline card')) : null,
-        h('span', { class: 'grow' }), r.mark_at ? h('span', { class: 'muted small' }, 'marked by ' + (r.mark_by || 'you') + ', ' + dmon(r.mark_at)) : null,
-        r.confirmed || r.why ? h('button', { class: 'linkbtn small', title: 'Show what Lemmata proposed again', onclick: () => act({ action: 'clear', id: r.id }, 'Mark removed.') }, 'Forget my mark') : null)]);
+    r.key ? h('p', { class: 'muted small' }, 'Bibliography: ', h('span', { class: 'mono' }, r.key), r.bib_path ? ' (' + r.bib_path + (r.bib_line ? ':' + r.bib_line : '') + ')' : '', r.missing_bib ? h('span', { class: 'rx-warn' }, ' not in your .bib') : null) : null);
+}
+function rwUncited(R, act) {
+  const U = R.uncited || [];
+  if (!U.length) return null;
+  const open = U.filter(u => !u.ignored), gone = U.filter(u => u.ignored);
+  const line = u => h('li', null, h('b', null, u.name), u.kind ? h('span', { class: 'muted small' }, ' · ' + (RW_KIND[u.kind] || u.kind)) : null,
+    u.code.length ? h('span', { class: 'muted small mono' }, '  ' + trunc(u.code[0].path, 48)) : u.measured.length ? h('span', { class: 'muted small' }, '  in your result files') : null,
+    u.link ? [' ', blExt(u.link, /github\.com/.test(u.link) ? 'GitHub' : 'Link')] : null,
+    READONLY ? null : [' ', h('button', { class: 'linkbtn small', onclick: () => act({ action: 'mark', id: u.id, ignored: !u.ignored }, u.ignored ? 'Shown again.' : 'Ignored.') }, u.ignored ? 'Show again' : 'Ignore')]);
+  return h('details', { class: 'details rw-unc', open: RX.rwUncOpen ? '' : null, ontoggle: ev => { RX.rwUncOpen = ev.target.open; } },
+    h('summary', null, 'In your code, not cited in the paper (' + open.length + (gone.length ? ', ' + gone.length + ' ignored' : '') + ')'),
+    h('p', { class: 'small muted' }, 'Your code or result files run these, but the paper cites none of them, so they are not related works. Cite the ones the paper relies on, or ignore the rest.'),
+    h('ul', { class: 'rw-unc-l' }, open.map(line)), gone.length ? [h('div', { class: 'bl-ph' }, 'Ignored'), h('ul', { class: 'rw-unc-l muted' }, gone.map(line))] : null);
 }
 function rwSection(root) {
   const R = RX.related;
@@ -2585,41 +2611,48 @@ function rwSection(root) {
   const c = R.counts, B = RX.baselines;
   const act = async (body, msg) => { const r = await rxPost('/api/related', body, msg); if (r) { RX.related = r; renderAll(); } return r; };
   const src = R.sources;
-  root.append(h('p', { class: 'lede muted' }, 'Every work your paper cites or your code runs, sorted by how you use it, and why it is there. Lemmata proposes each category from your LaTeX and your code; you confirm or correct it.'));
-  if (!c.total) { root.append(emptyState('≡', 'No related work found yet', !src.paper ? 'Lemmata has no paper source for this project and found no upstream code folders or model tables in the code. Connect the LaTeX (Overleaf or a paper folder) and the list fills in from its citations.' : 'The paper cites nothing Lemmata could join to a .bib entry, and the code has no upstream folders or model tables.', [])); return; }
-  root.append(h('div', { class: 'rx-x-sum' }, h('span', null, h('b', null, c.total), ' works'), h('span', null, h('b', null, c.experimented), ' experimented'), h('span', null, h('b', null, c.used), ' used'), h('span', null, h('b', null, c.referenced), ' referenced'),
-    h('span', null, h('b', null, c.confirmed), ' confirmed by you'), c.not_cited ? h('span', { class: 'warn', title: 'Run in your code or result files, but no citation joins it' }, h('b', null, c.not_cited), ' not cited') : null));
-  if (!src.paper) root.append(h('div', { class: 'flag' }, 'No paper source is connected, so this list comes from your code only. With the LaTeX, Lemmata adds every citation, its section and its sentence.'));
+  if (!R.roles) { root.append(h('p', { class: 'muted' }, 'This hub shows the older Related works page. It changes after the hub updates.')); return; }
+  root.append(h('p', { class: 'lede muted' }, 'The roots of your plant: every work your paper cites, grouped by the role it plays in your study, with your own tags and note, and the claims and experiments (branches and leaves) it feeds. Lemmata proposes each role; you set it.'));
+  if (!c.total) { root.append(emptyState('≡', 'No related work found yet', !src.paper ? 'Lemmata has no paper source for this project and found no upstream code folders or model lists in the code. Connect the LaTeX (a paper folder or repository) and the list fills in from its citations.' : 'The paper cites nothing Lemmata could join to a .bib entry.', [])); root.append(rwUncited(R, act) || ''); return; }
+  root.append(h('div', { class: 'rx-x-sum' }, h('span', null, h('b', null, c.total), ' cited works'), R.roles.filter(k => c[k]).map(k => h('span', null, h('b', null, c[k]), ' ' + rwRoleWord(R, k).toLowerCase())),
+    h('span', null, h('b', null, c.confirmed), ' set by you'), h('span', null, h('b', null, c.linked), ' linked to a claim or experiment'),
+    c.uncited ? h('span', { class: 'warn', title: 'Your code runs them but the paper does not cite them (below)' }, h('b', null, c.uncited), ' in code, not cited') : null));
+  if (!src.paper) root.append(h('div', { class: 'flag' }, 'No paper source is connected, so this list comes from your code only. With the LaTeX, Lemmata lists what the paper cites, with its section and its sentence.'));
+  if (!src.wiki_pages) root.append(h('p', { class: 'muted small' }, 'The research wiki has no pages yet, so no work links to a claim or experiment. Press Update wiki on Home.'));
   const left = c.total - c.confirmed;
-  const f = RX.rwFilter || 'all', q = (RX.rwQ || '').toLowerCase();
+  const f = RX.rwFilter || 'all', q = (RX.rwQ || '').toLowerCase(), tagf = RX.rwTag || null;
   const search = h('input', { type: 'search', placeholder: 'Find a work', 'aria-label': 'Find a work', value: RX.rwQ || '', class: 'rw-q' });
   search.addEventListener('input', () => { RX.rwQ = search.value; clearTimeout(RX.rwT); RX.rwT = setTimeout(() => renderPage(true), 200); });
-  root.append(h('div', { class: 'rw-bar' }, RW_FILTERS.map(([k, label]) => h('button', { class: 'chip-btn' + (f === k ? ' on' : ''), 'aria-pressed': String(f === k), onclick: () => { RX.rwFilter = k; renderPage(true); } }, label)), search, h('span', { class: 'grow' }),
-    !READONLY && left ? h('button', { class: 'btn sm', title: 'Accept Lemmata\'s category for every work you have not marked yet', onclick: () => act({ action: 'confirm_all' }, 'Confirmed.') }, 'Accept all ' + left + ' proposals') : null));
-  const keep = r => (f === 'all' || r.category === f || (f === 'open' && !r.confirmed) || (f === 'uncited' && !r.cited)) &&
-    (!q || [r.name, r.title, r.key, r.authors].concat(r.aka || []).some(x => x && x.toLowerCase().includes(q)));
+  root.append(h('div', { class: 'rw-bar' }, RW_FILTERS.map(([k, label]) => h('button', { class: 'chip-btn' + (f === k ? ' on' : ''), 'aria-pressed': String(f === k), onclick: () => { RX.rwFilter = k; renderPage(true); } }, label)),
+    (R.tags || []).map(t => h('button', { class: 'chip-btn' + (tagf === t ? ' on' : ''), 'aria-pressed': String(tagf === t), onclick: () => { RX.rwTag = tagf === t ? null : t; renderPage(true); } }, '#' + t)),
+    search, h('span', { class: 'grow' }),
+    !READONLY && left ? h('button', { class: 'btn sm', title: 'Accept Lemmata\'s role for every work you have not set yet', onclick: () => act({ action: 'confirm_all' }, 'Accepted.') }, 'Accept all ' + left + ' proposed roles') : null));
+  const keep = r => (f === 'all' || (f === 'open' && !r.confirmed) || (f === 'noted' && r.note) || (f === 'unlinked' && !(r.links || []).length)) && (!tagf || (r.tags || []).includes(tagf)) &&
+    (!q || [r.name, r.title, r.key, r.authors, r.note].concat(r.aka || [], r.tags || []).some(x => x && x.toLowerCase().includes(q)));
   const rows = R.rows.filter(keep);
   const tb = h('tbody');
-  let lastCat = null;
+  let last = null;
   for (const r of rows) {
-    if (r.category !== lastCat) { lastCat = r.category; tb.append(h('tr', { class: 'rw-grp' }, h('td', { colspan: '4' }, h('b', null, RW_CAT[r.category]), h('span', { class: 'muted small' }, ' · ' + RW_CAT_HELP[r.category] + ' · ' + rows.filter(x => x.category === r.category).length)))); }
+    if (r.role !== last) { last = r.role; tb.append(h('tr', { class: 'rw-grp' }, h('td', { colspan: '5' }, h('b', null, rwRoleWord(R, r.role)), h('span', { class: 'muted small' }, ' · ' + R.role_test[r.role] + ' · ' + rows.filter(x => x.role === r.role).length)))); }
     const on = RX.rwOpen === r.id;
     const toggle = () => { RX.rwOpen = on ? null : r.id; renderPage(true); };
-    const sel = h('select', { 'aria-label': 'Category of ' + r.name, class: 'rw-sel', disabled: READONLY ? '' : null, onclick: ev => ev.stopPropagation(), onchange: ev => act({ action: 'mark', id: r.id, category: ev.target.value }, 'Saved.') },
-      R.categories.map(k => h('option', { value: k, selected: r.category === k ? '' : null }, RW_CAT[k])));
+    const sel = h('select', { 'aria-label': 'Role of ' + r.name, class: 'rw-sel', disabled: READONLY ? '' : null, onclick: ev => ev.stopPropagation(), onchange: ev => act({ action: 'mark', id: r.id, role: ev.target.value }, 'Saved.') },
+      R.roles.map(k => h('option', { value: k, selected: r.role === k ? '' : null, title: R.role_test[k] }, rwRoleWord(R, k))));
     tb.append(h('tr', { class: 'bl-r rw-r' + (on ? ' on' : ''), id: 'rw-' + r.id.replace(/[^A-Za-z0-9_-]/g, '_'), onclick: toggle },
-      h('td', null, h('button', { class: 'bl-name', 'aria-expanded': String(on), onclick: ev => { ev.stopPropagation(); toggle(); } }, r.name),
+      h('td', null, h('button', { class: 'bl-name', 'aria-expanded': String(on), onclick: ev => { ev.stopPropagation(); toggle(); } }, r.name), r.kind ? h('span', { class: 'hf-tag rw-kind' }, RW_KIND[r.kind] || r.kind) : null,
         r.title && r.title !== r.name ? h('span', { class: 'bl-sub', title: r.title }, trunc(r.title, 80)) : null, rwWorkLine(r) ? h('span', { class: 'bl-sub' }, rwWorkLine(r)) : null,
         r.link ? h('div', null, blExt(r.link, /github\.com/.test(r.link) ? 'GitHub' : 'Paper')) : null),
-      h('td', null, sel, r.confirmed ? (r.corrected ? h('span', { class: 'bl-sub', title: 'Lemmata proposed ' + RW_CAT[r.proposed] }, 'changed by you') : h('span', { class: 'bl-sub' }, 'confirmed')) : h('span', { class: 'bl-sub rw-prop' }, 'proposed (' + r.rule + ')')),
-      h('td', { class: 'rw-why-c' }, r.why ? h('span', null, r.why) : r.why_auto ? h('span', { class: 'muted' }, trunc(r.why_auto, 180)) : h('span', { class: 'muted' }, '—')),
+      h('td', null, sel, r.confirmed ? (r.corrected ? h('span', { class: 'bl-sub', title: 'Lemmata proposed ' + rwRoleWord(R, r.proposed) }, 'changed by you') : h('span', { class: 'bl-sub' }, 'set by you')) : h('span', { class: 'bl-sub rw-prop' }, 'proposed (' + r.rule + ')')),
+      h('td', { class: 'rw-why-c' }, r.note ? h('span', null, r.note) : r.why_auto ? h('span', { class: 'muted' }, trunc(r.why_auto, 150)) : h('span', { class: 'muted' }, '—'), rwTags(r)),
+      h('td', { class: 'small' }, rwLinks(r, true)),
       h('td', { class: 'small' }, rwWhere(r))));
-    if (on) tb.append(h('tr', { class: 'bl-d' }, h('td', { colspan: '4' }, rwDetail(r, act, B))));
+    if (on) tb.append(h('tr', { class: 'bl-d' }, h('td', { colspan: '5' }, rwDetail(R, r, act, B))));
   }
-  root.append(rows.length ? h('div', { class: 'su-tw' }, h('table', { class: 'bl-t rw-t' }, h('thead', null, h('tr', null, ['Work', 'Category', 'Why it is here', 'Where'].map(t => h('th', null, t)))), tb))
+  root.append(rows.length ? h('div', { class: 'su-tw' }, h('table', { class: 'bl-t rw-t' }, h('thead', null, h('tr', null, ['Work', 'Role', 'Your note (or why Lemmata thinks so)', 'Claims and experiments', 'Where'].map(t => h('th', null, t)))), tb))
     : h('p', { class: 'muted' }, 'No work matches.'));
+  const un = rwUncited(R, act); if (un) root.append(un);
   root.append(h('details', { class: 'details rw-proc' }, h('summary', null, 'How Lemmata finds these'),
-    h('p', { class: 'small muted' }, 'Rules only: nothing is run and no model is called. Read ' + (src.paper ? plural(src.cited_keys, 'cited key') + ' of ' + plural(src.bib, '.bib entry', '.bib entries') : 'no paper') + ', ' + plural(src.code_repos, 'code repository', 'code repositories') + (src.results ? ' and your result files' : '') + '.'),
+    h('p', { class: 'small muted' }, 'Read ' + (src.paper ? plural(src.cited_keys, 'cited key') + ' of ' + plural(src.bib, '.bib entry', '.bib entries') : 'no paper') + ', ' + plural(src.code_repos, 'code repository', 'code repositories') + (src.results ? ', your result files' : '') + ' and ' + plural(src.wiki_pages || 0, 'wiki page') + '.'),
     h('table', { class: 'nb-t' }, h('tbody', null, R.procedure.map(([from, rule, text]) => h('tr', null, h('td', { class: 'muted small' }, from), h('td', { class: 'mono small' }, rule), h('td', { class: 'small' }, text)))))));
   if (RX.rwOpen) setTimeout(() => { const el = document.getElementById('rw-' + RX.rwOpen.replace(/[^A-Za-z0-9_-]/g, '_')); if (el && RX.rwScroll) { el.scrollIntoView({ block: 'center' }); RX.rwScroll = false; } }, 0);
 }
@@ -2642,7 +2675,7 @@ function pageBaselines() {
   const dropped = (B.report || []).filter(r => r.level === 'dropped'), notes = (B.report || []).filter(r => r.level !== 'dropped');
   if (dropped.length || notes.length) root.append(h('details', { class: 'details', open: dropped.length && c.proposed ? '' : null }, h('summary', null, 'What the checker said (' + dropped.length + ' dropped, ' + notes.length + ' notes)'),
     dropped.map(r => h('div', { class: 'rx-warn' }, '✕ ' + r.where + ': ' + r.why)), notes.map(r => h('div', { class: 'muted small' }, '! ' + r.where + ': ' + r.why))));
-  if (!c.total) root.append(h('p', { class: 'muted' }, 'No card yet. ' + (RX.related && RX.related.counts.experimented ? 'Open an experimented work above and press Make a baseline card, or add one below.' : B.mapped ? 'The result files name no method other than your own. Add one below to start tracking it before you run it.' : 'Lemmata makes a card as soon as the result files name a baseline. You can also add one below.')));
+  if (!c.total) root.append(h('p', { class: 'muted' }, 'No card yet. ' + (RX.related && RX.related.counts.experimented ? 'Open a work you compare against or run above and press Make a baseline card, or add one below.' : B.mapped ? 'The result files name no method other than your own. Add one below to start tracking it before you run it.' : 'Lemmata makes a card as soon as the result files name a baseline. You can also add one below.')));
   else {
     const tb = h('tbody');
     for (const r of B.rows) {

@@ -647,14 +647,17 @@ class Handler(BaseHTTPRequestHandler):
                     act = txt("action", True)
                     by = getattr(self, "triage_by", None) or "you"
                     return self._json(need("wiki_act")(act, txt("path"), txt("body"), by))
-                if r == "/related":        # S55: confirm or correct a work's category, say why it is there, or accept every proposal
+                if r == "/related":        # S55/S65: set a work's role, tags and note, ignore an uncited one, or accept every proposal
                     act = txt("action", True)
                     if act == "confirm_all":
                         return self._json(need("confirm_related")())
                     if act == "clear":
                         return self._json(need("mark_related")(txt("id", True), clear=True))
                     if act == "mark":
-                        return self._json(need("mark_related")(txt("id", True), txt("category"), body.get("why") if "why" in body else None))
+                        note = body.get("note") if "note" in body else body.get("why") if "why" in body else None
+                        return self._json(need("mark_related")(txt("id", True), txt("role") or txt("category"), note,
+                                                               tags=body.get("tags") if "tags" in body else None,
+                                                               ignored=bool(body["ignored"]) if "ignored" in body else None))
                     raise ApiError(400, "bad_request", "action must be mark, clear or confirm_all")
                 if r == "/map":
                     if not isinstance(body.get("map"), dict):

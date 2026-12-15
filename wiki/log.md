@@ -168,3 +168,4 @@ date | agent | operation | files touched | note
 2026-12-15 | claude | build | engine/wiki.py, web/wiki.js, tests/test_wiki.py | S62: experiment pages without result files go back on the wiki work list
 2026-12-15 | claude | build | engine/api.py, engine/experiments.py, engine/track.py | S63: garden read reuses commit reads and one Experiments document
 2026-12-15 | claude | build | research.py, tests/test_research.py | S64: a Claude job cut off by a hub restart shows as interrupted, not running
+2026-12-15 | claude | build | engine/related.py, engine/baselines.py, engine/api.py, server.py, web/research.js, web/app.css, tests/test_related.py | S65: related works = cited works by role, researcher tags and notes, links to wiki claims and experiments; code tables no longer add noise

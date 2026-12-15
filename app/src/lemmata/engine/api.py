@@ -718,9 +718,10 @@ class Engine:
         self.hub.write_json("baselines.json", st)
         return baselinesmod.build(st, setup)
 
-    # ------------------------------------------------------------------ related works (S55)
+    # ------------------------------------------------------------------ related works (S55, roles and roots S65)
     def related(self, setup=None):
-        """Every work the paper cites or the code runs, as experimented / used / referenced, with why it is there (engine/related.py)."""
+        """The works the paper cites, each with its role in this study, the researcher's tags and note, and the wiki's claim and
+        experiment pages that name it (engine/related.py). Works the code names but the paper does not cite come back apart."""
         s = self._ensure()
         G = s["G"]
         if setup is None:
@@ -729,16 +730,30 @@ class Engine:
             except Exception:          # a project whose result files cannot be read still gets the paper and the code
                 setup = None
         study = (setup or {}).get("study")
-        return relatedmod.build(G.paper, G.bib_entries, s["repos"], s["trees"], setup, relatedmod.load(self.hub), study)
+        if isinstance(study, dict):
+            study = study.get("kind")
+        if study not in ("method", "benchmark", "survey"):
+            try:
+                study = self.study()["kind"]
+            except Exception:
+                study = None
+        pages = []
+        try:
+            from . import wiki as wikimod
+            for rel, pg in wikimod.read_pages(self.hub).items():
+                pages.append({"path": rel, "type": pg["meta"].get("type"), "title": pg["meta"].get("title"), "body": pg.get("body") or ""})
+        except Exception:              # no wiki yet, or an older hub: the works simply carry no links
+            pages = []
+        return relatedmod.build(G.paper, G.bib_entries, s["repos"], s["trees"], setup, relatedmod.load(self.hub), study, pages)
 
-    def mark_related(self, wid, category=None, why=None, clear=False):
-        """The researcher confirms or corrects a work's category, or says why it is there. It counts at once."""
-        st = relatedmod.mark(relatedmod.load(self.hub), wid, category, why, "you", clear)
+    def mark_related(self, wid, role=None, note=None, clear=False, tags=None, ignored=None):
+        """The researcher's role, tags and note for a work, or ignoring a work the paper does not cite. It counts at once."""
+        st = relatedmod.mark(relatedmod.load(self.hub), wid, role, note, tags, ignored, "you", clear)
         self.hub.write_json("related.json", st)
         return self.related()
 
     def confirm_related(self):
-        """Accept Lemmata's proposed category for every work not marked yet."""
+        """Accept Lemmata's proposed role for every work not marked yet."""
         view = self.related()
         st = relatedmod.confirm_all(relatedmod.load(self.hub), view, "you")
         self.hub.write_json("related.json", st)
