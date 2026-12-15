@@ -2543,11 +2543,19 @@ function blDetail(r, B, act, name) {
    "the user should be able to ... add a tag or note ... how or why this related work is mentioned in the study"; and
    "the related work should be connected with the stem & branches". So: only cited works are rows, grouped by the role they
    play (engine/related.py ROLES); each row carries your tags and note and the wiki claim / experiment pages it feeds;
-   works your code names but the paper does not cite sit in one folded check below. */
+   works your code names but the paper does not cite sit in one folded check below.
+   S66 (founder): "instead of having both compared against and run for results, use them as experiments, and make a side-tag
+   to decide how it was used for the experiment. Think of it as the ingredients for experiment. This should include datasets
+   as well." So one role, Experiment ingredients, and a side-tag (R.uses: baseline / model run / dataset / metric). */
 const RW_FILTERS = [['all', 'All'], ['open', 'To confirm'], ['noted', 'With your note'], ['unlinked', 'Not linked to a claim']];
 const RW_KIND = { method: 'method', metric: 'metric', dataset: 'dataset', library: 'library', survey: 'survey' };
 function rwWorkLine(r) { return [r.authors, r.venue, r.year].filter(Boolean).join(' · '); }
 function rwRoleWord(R, k) { return (R.role_word && R.role_word[k]) || k; }
+function rwUseWord(R, k) { return (R.use_word && R.use_word[k]) || k || 'how used?'; }
+function rwUseSel(R, r, onchange) {
+  return h('select', { 'aria-label': 'How ' + r.name + ' is used in the experiments', class: 'rw-sel rw-use', title: 'How this ingredient is used in your experiments', disabled: READONLY ? '' : null, onclick: ev => ev.stopPropagation(), onchange },
+    (R.uses || []).map(k => h('option', { value: k, selected: r.use === k ? '' : null, title: (R.use_test || {})[k] }, rwUseWord(R, k))));
+}
 function rwWhere(r) {
   const top = r.reasons.find(x => x.cite != null), c = r.cites[top ? top.cite : 0];      // where the strongest reason points, not just the first citation
   if (c) return [h('span', null, c.table || c.where), r.n_cites > 1 ? h('span', { class: 'bl-sub' }, plural(r.n_cites, 'citation')) : null];
@@ -2568,6 +2576,8 @@ function rwDetail(R, r, act, B) {
   note.value = r.note || '';
   const tags = h('input', { type: 'text', class: 'rw-tagin', placeholder: 'Tags, separated by commas (e.g. closest, reviewer asked, cite in intro)', 'aria-label': 'Your tags', value: (r.tags || []).join(', ') });
   const role = h('select', { 'aria-label': 'Role of ' + r.name, class: 'rw-sel' }, R.roles.map(k => h('option', { value: k, selected: r.role === k ? '' : null, title: R.role_test[k] }, rwRoleWord(R, k))));
+  const use = R.uses ? rwUseSel(R, r, null) : null;
+  if (use) { use.hidden = r.role !== 'experiment'; role.addEventListener('change', () => { use.hidden = role.value !== 'experiment'; }); }
   const card = B && B.rows.find(x => x.name.toLowerCase() === r.name.toLowerCase() || (x.aliases || []).some(a => a.toLowerCase() === r.name.toLowerCase()));
   const makeCard = async () => {
     const paper = { title: r.title || '', year: r.year ? String(r.year) : '', venue: r.venue || '', authors: r.authors || '' };
@@ -2578,13 +2588,13 @@ function rwDetail(R, r, act, B) {
   };
   return h('div', { class: 'bl-det rw-det' },
     READONLY ? [r.note ? h('p', null, h('b', null, 'Your note: '), r.note) : null, rwTags(r)] : [h('div', { class: 'bl-ph' }, 'Your role, tags and note'),
-      h('div', { class: 'rw-edit' }, role, tags), note,
-      h('div', { class: 'bl-acts' }, h('button', { class: 'btn sm primary', onclick: () => act({ action: 'mark', id: r.id, role: role.value, note: note.value, tags: tags.value.split(',') }, 'Saved.') }, 'Save'),
-        r.role === 'compared' || r.role === 'run' ? (card ? h('button', { class: 'btn sm', onclick: () => { RX.blOpen = card.key; RX.blSel = card.key; renderPage(true); } }, 'Open its baseline card') : h('button', { class: 'btn sm', title: 'A card for its paper, PDF, code, idea and published numbers', onclick: makeCard }, 'Make a baseline card')) : null,
+      h('div', { class: 'rw-edit' }, role, use, tags), note,
+      h('div', { class: 'bl-acts' }, h('button', { class: 'btn sm primary', onclick: () => act(Object.assign({ action: 'mark', id: r.id, role: role.value, note: note.value, tags: tags.value.split(',') }, use && role.value === 'experiment' ? { use: use.value } : {}), 'Saved.') }, 'Save'),
+        r.role === 'experiment' && (r.use === 'baseline' || r.use === 'model') || r.role === 'compared' || r.role === 'run' ? (card ? h('button', { class: 'btn sm', onclick: () => { RX.blOpen = card.key; RX.blSel = card.key; renderPage(true); } }, 'Open its baseline card') : h('button', { class: 'btn sm', title: 'A card for its paper, PDF, code, idea and published numbers', onclick: makeCard }, 'Make a baseline card')) : null,
         h('span', { class: 'grow' }), r.mark_at ? h('span', { class: 'muted small' }, 'set by ' + (r.mark_by || 'you') + ', ' + dmon(r.mark_at)) : null,
         r.confirmed || r.note || (r.tags && r.tags.length) ? h('button', { class: 'linkbtn small', title: 'Forget your role, tags and note; show what Lemmata proposed again', onclick: () => act({ action: 'clear', id: r.id }, 'Removed.') }, 'Forget mine') : null)],
     h('div', { class: 'bl-ph' }, 'Branches and leaves it feeds (research wiki)'), rwLinks(r, false),
-    h('div', { class: 'bl-ph' }, 'Why Lemmata proposed ' + rwRoleWord(R, r.proposed) + ' (rule ' + r.rule + ')'),
+    h('div', { class: 'bl-ph' }, 'Why Lemmata proposed ' + rwRoleWord(R, r.proposed) + (r.proposed_use ? ' · ' + rwUseWord(R, r.proposed_use) : '') + ' (rule ' + r.rule + ')'),
     r.reasons.length ? h('ul', { class: 'rw-why' }, r.reasons.map(x => h('li', null, h('span', { class: 'hf-tag', title: 'Rule ' + x.rule + ' (see How Lemmata finds these)' }, '[' + x.rule + ']'), ' ', x.text))) : h('p', { class: 'muted small' }, 'No evidence beyond the citation itself.'),
     r.cites.length ? [h('div', { class: 'bl-ph' }, 'Where the paper cites it' + (r.n_cites > r.cites.length ? ' (first ' + r.cites.length + ' of ' + r.n_cites + ')' : '')),
       h('ul', { class: 'rw-cites' }, r.cites.map(c => h('li', null, h('b', null, c.table ? c.table + (c.row ? ', row “' + c.row + '”' : '') : c.where), c.table && c.section ? h('span', { class: 'muted' }, ' in ' + c.section) : null, c.appendix ? h('span', { class: 'hf-tag' }, ' [appendix]') : null,
@@ -2615,7 +2625,8 @@ function rwSection(root) {
   if (!R.roles) { root.append(h('p', { class: 'muted' }, 'This hub shows the older Related works page. It changes after the hub updates.')); return; }
   root.append(h('p', { class: 'lede muted' }, 'The roots of your plant: every work your paper cites, grouped by the role it plays in your study, with your own tags and note, and the claims and experiments (branches and leaves) it feeds. Lemmata proposes each role; you set it.'));
   if (!c.total) { root.append(emptyState('≡', 'No related work found yet', !src.paper ? 'Lemmata has no paper source for this project and found no upstream code folders or model lists in the code. Connect the LaTeX (a paper folder or repository) and the list fills in from its citations.' : 'The paper cites nothing Lemmata could join to a .bib entry.', [])); root.append(rwUncited(R, act) || ''); return; }
-  root.append(h('div', { class: 'rx-x-sum' }, h('span', null, h('b', null, c.total), ' cited works'), R.roles.filter(k => c[k]).map(k => h('span', null, h('b', null, c[k]), ' ' + rwRoleWord(R, k).toLowerCase())),
+  root.append(h('div', { class: 'rx-x-sum' }, h('span', null, h('b', null, c.total), ' cited works'), R.roles.filter(k => c[k]).map(k => h('span', null, h('b', null, c[k]), ' ' + rwRoleWord(R, k).toLowerCase(),
+      k === 'experiment' && R.uses ? h('span', { class: 'muted' }, ' (' + R.uses.filter(u => c['use_' + u]).map(u => c['use_' + u] + ' ' + rwUseWord(R, u).toLowerCase()).join(', ') + ')') : null)),
     h('span', null, h('b', null, c.confirmed), ' set by you'), h('span', null, h('b', null, c.linked), ' linked to a claim or experiment'),
     c.uncited ? h('span', { class: 'warn', title: 'Your code runs them but the paper does not cite them (below)' }, h('b', null, c.uncited), ' in code, not cited') : null));
   if (!src.paper) root.append(h('div', { class: 'flag' }, 'No paper source is connected, so this list comes from your code only. With the LaTeX, Lemmata lists what the paper cites, with its section and its sentence.'));
@@ -2632,9 +2643,10 @@ function rwSection(root) {
     (!q || [r.name, r.title, r.key, r.authors, r.note].concat(r.aka || [], r.tags || []).some(x => x && x.toLowerCase().includes(q)));
   const rows = R.rows.filter(keep);
   const tb = h('tbody');
-  let last = null;
+  let last = null, lastUse = null;
   for (const r of rows) {
-    if (r.role !== last) { last = r.role; tb.append(h('tr', { class: 'rw-grp' }, h('td', { colspan: '5' }, h('b', null, rwRoleWord(R, r.role)), h('span', { class: 'muted small' }, ' · ' + R.role_test[r.role] + ' · ' + rows.filter(x => x.role === r.role).length)))); }
+    if (r.role !== last) { last = r.role; lastUse = null; tb.append(h('tr', { class: 'rw-grp' }, h('td', { colspan: '5' }, h('b', null, rwRoleWord(R, r.role)), h('span', { class: 'muted small' }, ' · ' + R.role_test[r.role] + ' · ' + rows.filter(x => x.role === r.role).length)))); }
+    if (r.role === 'experiment' && R.uses && r.use !== lastUse) { lastUse = r.use; tb.append(h('tr', { class: 'rw-sub' }, h('td', { colspan: '5' }, h('span', { class: 'hf-tag rw-usetag' }, rwUseWord(R, r.use)), h('span', { class: 'muted small' }, ' ' + ((R.use_test || {})[r.use] || '') + ' · ' + rows.filter(x => x.role === 'experiment' && x.use === r.use).length)))); }
     const on = RX.rwOpen === r.id;
     const toggle = () => { RX.rwOpen = on ? null : r.id; renderPage(true); };
     const sel = h('select', { 'aria-label': 'Role of ' + r.name, class: 'rw-sel', disabled: READONLY ? '' : null, onclick: ev => ev.stopPropagation(), onchange: ev => act({ action: 'mark', id: r.id, role: ev.target.value }, 'Saved.') },
@@ -2643,7 +2655,7 @@ function rwSection(root) {
       h('td', null, h('button', { class: 'bl-name', 'aria-expanded': String(on), onclick: ev => { ev.stopPropagation(); toggle(); } }, r.name), r.kind ? h('span', { class: 'hf-tag rw-kind' }, RW_KIND[r.kind] || r.kind) : null,
         r.title && r.title !== r.name ? h('span', { class: 'bl-sub', title: r.title }, trunc(r.title, 80)) : null, rwWorkLine(r) ? h('span', { class: 'bl-sub' }, rwWorkLine(r)) : null,
         r.link ? h('div', null, blExt(r.link, /github\.com/.test(r.link) ? 'GitHub' : 'Paper')) : null),
-      h('td', null, sel, r.confirmed ? (r.corrected ? h('span', { class: 'bl-sub', title: 'Lemmata proposed ' + rwRoleWord(R, r.proposed) }, 'changed by you') : h('span', { class: 'bl-sub' }, 'set by you')) : h('span', { class: 'bl-sub rw-prop' }, 'proposed (' + r.rule + ')')),
+      h('td', null, sel, r.role === 'experiment' && R.uses ? rwUseSel(R, r, ev => act({ action: 'mark', id: r.id, role: 'experiment', use: ev.target.value }, 'Saved.')) : null, r.confirmed ? (r.corrected ? h('span', { class: 'bl-sub', title: 'Lemmata proposed ' + rwRoleWord(R, r.proposed) + (r.proposed_use ? ' · ' + rwUseWord(R, r.proposed_use) : '') }, 'changed by you') : h('span', { class: 'bl-sub' }, 'set by you')) : h('span', { class: 'bl-sub rw-prop' }, 'proposed (' + r.rule + ')')),
       h('td', { class: 'rw-why-c' }, r.note ? h('span', null, r.note) : r.why_auto ? h('span', { class: 'muted' }, trunc(r.why_auto, 150)) : h('span', { class: 'muted' }, '—'), rwTags(r)),
       h('td', { class: 'small' }, rwLinks(r, true)),
       h('td', { class: 'small' }, rwWhere(r))));
@@ -2676,7 +2688,7 @@ function pageBaselines() {
   const dropped = (B.report || []).filter(r => r.level === 'dropped'), notes = (B.report || []).filter(r => r.level !== 'dropped');
   if (dropped.length || notes.length) root.append(h('details', { class: 'details', open: dropped.length && c.proposed ? '' : null }, h('summary', null, 'What the checker said (' + dropped.length + ' dropped, ' + notes.length + ' notes)'),
     dropped.map(r => h('div', { class: 'rx-warn' }, '✕ ' + r.where + ': ' + r.why)), notes.map(r => h('div', { class: 'muted small' }, '! ' + r.where + ': ' + r.why))));
-  if (!c.total) root.append(h('p', { class: 'muted' }, 'No card yet. ' + (RX.related && RX.related.counts.experimented ? 'Open a work you compare against or run above and press Make a baseline card, or add one below.' : B.mapped ? 'The result files name no method other than your own. Add one below to start tracking it before you run it.' : 'Lemmata makes a card as soon as the result files name a baseline. You can also add one below.')));
+  if (!c.total) root.append(h('p', { class: 'muted' }, 'No card yet. ' + (RX.related && RX.related.counts.experimented ? 'Open a baseline or a model run above and press Make a baseline card, or add one below.' : B.mapped ? 'The result files name no method other than your own. Add one below to start tracking it before you run it.' : 'Lemmata makes a card as soon as the result files name a baseline. You can also add one below.')));
   else {
     const tb = h('tbody');
     for (const r of B.rows) {

@@ -83,4 +83,5 @@ last_reviewed: 2026-11-02
 - [S61-01 handoff: branch picker in Settings](sprints/S61/S61-01-handoff.md)
 - [S63-01 handoff: garden speed with many result files](sprints/S61/S63-01-handoff.md)
 - [S65-01 handoff: related works as roots (cited only, roles, tags and notes, links)](sprints/S65/S65-01-handoff.md)
+- [S66-01 handoff](sprints/S66/S66-01-handoff.md): related works as experiment ingredients (one role + how-used side-tag)
 - [S67-01 handoff: Thesis verdicts from results, related works and the paper itself](sprints/S67/S67-01-handoff.md)

@@ -660,7 +660,8 @@ class Handler(BaseHTTPRequestHandler):
                         note = body.get("note") if "note" in body else body.get("why") if "why" in body else None
                         return self._json(need("mark_related")(txt("id", True), txt("role") or txt("category"), note,
                                                                tags=body.get("tags") if "tags" in body else None,
-                                                               ignored=bool(body["ignored"]) if "ignored" in body else None))
+                                                               ignored=bool(body["ignored"]) if "ignored" in body else None,
+                                                               use=body.get("use") if isinstance(body.get("use"), str) else None))
                     raise ApiError(400, "bad_request", "action must be mark, clear or confirm_all")
                 if r == "/map":
                     if not isinstance(body.get("map"), dict):
