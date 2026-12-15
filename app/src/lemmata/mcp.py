@@ -1008,9 +1008,13 @@ def t_survey_brief(ctx, args):
             "Page %d of %d.%s" % (b["page"], b["pages"], (" Call survey_brief with page=%d next." % b["next_page"]) if b["next_page"] else " This is the last page."),
             "Cite keys in the paper (%d): %s" % (len(b["cite_keys"]), ", ".join(b["cite_keys"][:400])),
             "Models in the GitHub list (%d): %s" % (len(b["github_models"]), ", ".join(b["github_models"])) if b["github_models"] else "No GitHub model list.",
+            ("Notion model pages: %d, on the last pages of this brief." % b["notion_model_count"]) if b.get("notion_model_count") else "",
             ("A map is already confirmed with %d claims; a new proposal replaces only the proposal, the researcher decides." % len(b["already"]["confirmed_claims"])) if b["already"]["confirmed"] else ""]
     body = "\n\n".join("=== %s, lines %d-%d ===\n%s" % (t["path"], t["start"], t["end"], t["text"]) for t in b["text"])
-    return "\n".join(x for x in head if x) + "\n\n" + body, {k: v for k, v in b.items() if k != "text"}, \
+    if b.get("notion_models"):      # S57: the author's Notion page for each model, after the paper
+        body += "\n\n" + "\n\n".join("=== Notion model page: %s (table %s) ===\nFields: %s\n%s" % (
+            x["model"], x["table"], "; ".join("%s: %s" % (k, v) for k, v in sorted(x["fields"].items()) if v) or "none", x["text"]) for x in b["notion_models"])
+    return "\n".join(x for x in head if x) + "\n\n" + body, {k: v for k, v in b.items() if k not in ("text", "notion_models")}, \
         ("Read page %d next." % b["next_page"]) if b["next_page"] else "Now call propose_survey_map."
 
 

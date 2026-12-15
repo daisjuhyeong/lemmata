@@ -14,6 +14,7 @@ from . import claims as claimsmod
 from . import experiments as expmod
 from . import notation as notationmod
 from . import notion as notionsrc
+from . import notiontax as ntaxmod
 from . import numbers as numbersmod
 from . import baselines as baselinesmod
 from . import related as relatedmod
@@ -883,6 +884,19 @@ class Engine:
             repo_of["notion/" + name] = ("notion", name)
         return files, repo_of
 
+    def _notion_models(self):
+        """S57: each model's own Notion page, from the hub's copy (cached until the copy gets a new commit)."""
+        mirror = self.root / notionsrc.DIR
+        if not (mirror / ".git").exists():
+            return {}
+        head = treemod.run_git(mirror, ["rev-parse", "HEAD"], check=False).stdout.decode().strip()
+        c = getattr(self, "_ntm_cache", None)
+        if c is not None and c[0] == head:
+            return c[1]
+        pages = ntaxmod.model_pages(mirror)
+        self._ntm_cache = (head, pages)
+        return pages
+
     @staticmethod
     def _read_small(path):
         try:
@@ -1042,12 +1056,16 @@ class Engine:
             page = max(1, int(page or 1))
         except (TypeError, ValueError):
             raise BadRequest("page must be a number")
-        if page > max(1, len(pages)):
-            raise BadRequest("there are only %d pages" % len(pages))
-        cur = pages[page - 1] if pages else []
+        npages = self._notion_models()      # S57: the author's Notion model pages follow the paper's pages
+        _, n_notion = ntaxmod.brief_models(npages, 0)
+        total = max(1, len(pages)) + n_notion if npages else max(1, len(pages))
+        if page > total:
+            raise BadRequest("there are only %d pages" % total)
+        cur = pages[page - 1] if pages and page <= len(pages) else []
+        models_now = ntaxmod.brief_models(npages, page - max(1, len(pages)))[0] if npages and page > max(1, len(pages)) else []
         m = surveymod.load_map(self.hub)
-        return {"schema": surveymod.MAP_SCHEMA, "guide": surveymod.MAP_GUIDE, "page": page, "pages": len(pages),
-                "next_page": page + 1 if page < len(pages) else None,
+        return {"schema": surveymod.MAP_SCHEMA, "guide": surveymod.MAP_GUIDE + (ntaxmod.GUIDE if npages else ""), "page": page, "pages": total,
+                "next_page": page + 1 if page < total else None, "notion_models": models_now, "notion_model_count": len(npages),
                 "files": [{"path": f, "lines": len(t.split("\n"))} for f, t in sorted(core["head_files"].items())],
                 "text": [{"path": f, "start": a, "end": b, "text": t} for f, a, b, t in cur],
                 "cite_keys": sorted(cites)[:2000], "github_models": core["models_list"][:500],
@@ -1058,6 +1076,7 @@ class Engine:
     def propose_survey_map(self, doc, by=None):
         core, text, cites, place_text = self._map_ctx()
         clean, report = surveymod.clean_map(doc, text, cites, place_text)
+        ntaxmod.clean_basis(doc, clean, self._notion_models(), lambda level, where, why: report.append({"level": level, "where": where, "why": why}))
         m = surveymod.load_map(self.hub)
         m.update(proposed=clean, proposed_by=by or "agent", proposed_at=now_iso(), report=report,
                  proposed_from=core["versions"][0]["sha"] if core["versions"] else None)
@@ -1090,9 +1109,14 @@ class Engine:
         claims = surveymod.claims_now(conf, text) if conf else []
         tax_rows = surveymod.taxonomy_now(conf, core["head_places"]) if conf else []
         surveymod.apply_marks(tax_rows, st["marks"])
+        npages = self._notion_models()
+        nt_rows = ntaxmod.check(conf, npages) if conf else []
+        surveymod.apply_marks(nt_rows, st["marks"])
+        notion = {"models": len(npages), "rows": nt_rows, "unplaced": ntaxmod.unplaced(conf, npages) if conf else [],
+                  "open": sum(1 for r in nt_rows if r["shown"] not in ("ok", "left"))} if npages else None
         return {"schema": surveymod.MAP_SCHEMA, "state": "proposed" if m["proposed"] else ("confirmed" if conf else "none"),      # a proposal waits for the researcher first
                 "confirmed": conf, "confirmed_at": m["confirmed_at"], "claims": claims, "taxonomy_rows": tax_rows,
-                "proposed": m["proposed"], "proposed_by": m["proposed_by"], "proposed_at": m["proposed_at"], "report": m["report"] or [],
+                "proposed": m["proposed"], "proposed_by": m["proposed_by"], "proposed_at": m["proposed_at"], "report": m["report"] or [], "notion": notion,
                 "counts": {"claims": len(claims), "changed": sum(1 for c in claims if c["state"] == "changed"),
                            "taxonomy": sum(1 for r in tax_rows if r["shown"] != "left"),
                            "axes": len((conf or {}).get("taxonomy", [])), "proposed": len((m["proposed"] or {}).get("claims", []))}}

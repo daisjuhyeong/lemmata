@@ -2994,9 +2994,37 @@ function smMap(M, live) {
     T.map(a => h('div', { class: 'sm-axis' }, h('h4', null, a.name, ' ', smWhere(a.where)),
       h('div', { class: 'sm-cats' }, a.categories.map(c => h('div', { class: 'sm-catc' }, h('b', null, c.name), ' ', smWhere(c.where),
         c.definition ? h('div', { class: 'muted small' }, c.definition) : null,
-        h('div', { class: 'sm-models' }, c.models.length ? c.models.map(m => h('span', { class: 'tag sm-model' }, m)) : h('span', { class: 'muted small' }, 'no model named'))))))))); 
+        h('div', { class: 'sm-models' }, c.models.length ? c.models.map(m => h('span', { class: 'tag sm-model' }, m)) : h('span', { class: 'muted small' }, 'no model named')),
+        c.basis && Object.keys(c.basis).length ? h('details', { class: 'sm-basis' }, h('summary', { class: 'small' }, 'Why, from your Notion pages (' + Object.keys(c.basis).length + ')'),
+          Object.entries(c.basis).map(([m, qs]) => h('div', { class: 'small' }, h('b', null, m), ' ', qs.map(q => h('span', { class: 'serif nt-q' }, '“' + q + '”'))))) : null)))))));
   return out;
 }
+/* S57: how the taxonomy is built from the author's Notion model pages.
+   Founder (thread 2026-12-14): "in the individual pages, I have summarized the details of the models, which is very very
+   important for taxonomy building" ... "For the survey, I want to know how the taxonomy was organized." */
+const NT_STATE = { ok: ['ok', 'from its page'], notion_differs: ['err', 'Notion differs'], basis_changed: ['warn', 'page changed'], no_basis: ['warn', 'no reason yet'], no_page: ['warn', 'no Notion page'] };
+function ntTaxSection(D) {
+  const N = D.notion, rows = N.rows || [];
+  const open = rows.filter(r => r.shown !== 'ok' && r.shown !== 'left'), left = rows.filter(r => r.shown === 'left');
+  const byAxis = {}; rows.forEach(r => { ((byAxis[r.axis] = byAxis[r.axis] || {})[r.category] = byAxis[r.axis][r.category] || []).push(r); });
+  const row = r => { const st = NT_STATE[r.shown] || NT_STATE[r.state] || NT_STATE.ok;
+    return h('div', { class: 'hm-row sv-row nt-tax' }, h('span', { class: 'hm-turn' }, h('i', { class: 'hm-sd ' + (r.shown === 'left' ? 'ok' : st[0]), 'aria-hidden': 'true' }), r.shown === 'left' ? 'left as is' : st[1]),
+      h('span', { class: 'hm-line' }, h('span', null, h('b', null, r.model), h('span', { class: 'muted small' }, ' · ' + r.axis + ': ' + r.category)),
+        (r.basis || []).map(b => h('span', { class: 'small serif nt-q' + (b.found ? '' : ' gone') }, '“' + b.quote + '”', b.found ? null : h('span', { class: 'muted small' }, ' (no longer on the page)'))),
+        (r.notion || []).map(x => h('span', { class: 'small' }, 'Notion ' + x.column + ': ' + x.says.join(', '))),
+        r.why && r.state !== 'ok' ? h('span', { class: 'muted small' }, r.why) : null,
+        r.page ? h('span', { class: 'muted small' }, 'Notion page: ' + r.page.title + ' (' + r.page.table + ')') : null),
+      h('span', { class: 'hm-act' }, READONLY || r.state === 'ok' ? null : r.mark ? h('button', { class: 'btn sm', onclick: () => svAct({ action: 'mark', row: r.key, state: 'open' }).then(smRefresh) }, 'Undo')
+        : h('button', { class: 'btn sm', onclick: () => svAct({ action: 'mark', row: r.key, state: 'leave' }).then(smRefresh) }, 'Leave as is'))); };
+  return rxSection('How the taxonomy is built from your Notion pages', open.length, rxHelp('nt-tax', 'Each model of the confirmed taxonomy, with its own Notion page and the phrases on it that place the model in its category (your agent picks them when it proposes the map; Lemmata checks each phrase is on that page). Flagged: a Notion column such as Category that names another category of the same axis, a phrase that is no longer on the page, a model with no page or no phrase yet. Rules only; nothing is written to Notion.'),
+    h('p', { class: 'muted small' }, plural(N.models, 'Notion model page') + '; ' + plural(rows.length, 'placement') + ' in the taxonomy.' + (rows.length && !rows.some(r => (r.basis || []).length) ? ' No reasons from Notion yet: read the survey again with Claude so it ties each model to its page.' : '')),
+    open.length ? open.map(row) : h('div', { class: 'muted hm-none' }, 'Every model is placed as its Notion page says.'),
+    Object.entries(byAxis).map(([ax, cats]) => h('details', { class: 'details' }, h('summary', null, ax + ': every model and why'),
+      Object.entries(cats).map(([cat, rs]) => h('div', { class: 'nt-cat' }, h('h4', null, cat, ' ', h('span', { class: 'hm-n' }, String(rs.length))), rs.map(row))))),
+    (N.unplaced || []).length ? h('details', { class: 'details' }, h('summary', null, plural(N.unplaced.length, 'model') + ' with a Notion page that the taxonomy does not place'), h('p', { class: 'small' }, N.unplaced.join(', '))) : null,
+    left.length ? h('p', { class: 'muted small' }, plural(left.length, 'placement') + ' left as is.') : null);
+}
+async function smRefresh() { try { RX.svmap = await apiGet('/api/survey/map'); } catch (e) { /* keep */ } renderLeft(); renderPage(true); }
 function pageSvMap() {
   const nr = rxNotReady('Thesis'); if (nr) return nr;
   S.outline = [];
@@ -3023,6 +3051,7 @@ function pageSvMap() {
     if (D.confirmed) root.append(h('details', { class: 'details' }, h('summary', null, 'The map you confirmed before'), smMap(D.confirmed, true)));
   } else {
     root.append(...smMap(D.confirmed, true));
+    if (D.notion) root.append(ntTaxSection(D));
     if (D.taxonomy_rows.length) root.append(rxSection('Placed differently', c.taxonomy, null, D.taxonomy_rows.map(r => svRow(Object.assign({}, r, { match: r.said, source: 'paper', repo: (RX.survey && RX.survey.paper_repo) || 'paper' })))));
   }
   if (!READONLY) root.append(h('div', { class: 'rx-map-ask' }, agRun('survey_map', {}, 'Read again with Claude'), ' ', copyBtn('Copy prompt for Claude Code'), h('span', { class: 'muted small' }, D.confirmed ? ' to re-read the paper and propose again' : ''),

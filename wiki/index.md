@@ -65,6 +65,7 @@ last_reviewed: 2026-11-02
   - S56 SaaS step 1+2: second-user isolation tests, read-only GitHub App with one-click sign-in (ADR-018 proposed): [handoff S56-01](sprints/S56/S56-01-handoff.md), [ADR-018](decisions/ADR-018-saas-github-app-sign-in.md)
   - S55 Related works (experimented / used / referenced, why each is there, extracted from LaTeX and code): [handoff S55-01](sprints/S55/S55-01-handoff.md)
   - S54 Follow a Notion page read-only (local copy, Trail, Changed in Notion, list check; ADR-017 proposed): [handoff S54-01](sprints/S54/S54-01-handoff.md)
+  - S57 The survey's taxonomy from the author's Notion model pages (basis phrases per model, Notion vs taxonomy flags): [handoff S57-01](sprints/S57/S57-01-handoff.md)
   - S48 One checklist, the garden's: Ready to submit? lists and marks its venue items inside it; ADR-016 "Use AI, not depend on it": [handoff S48-01](sprints/S48/S48-01-handoff.md), [ADR-016](decisions/ADR-016-use-ai-not-depend-on-it.md)
   - S47 The greenhouse shell: project pages and project list in the garden's look, sidebar by plant part, the pot with "you are here": [handoff S47-01](sprints/S47/S47-01-handoff.md)
   - S49 Reviews: paste a review, plan each point with your own Claude, confirm replies; soundness checklist (contradictions, notation, flow): [handoff S49-01](sprints/S49/S49-01-handoff.md)

@@ -121,7 +121,7 @@ class HubNotion(Base):
         nt.add_page(SUB, "Reading notes", [block("s1", "paragraph", "ALPHADET read on Monday.")], share=False)      # shared through its parent
         nt.add_table(DB, "Models", DS, SCHEMA, rows())
         nt.set_blocks(R1, [block("m1", "heading_3", "Pattern learning"), block("m2", "paragraph", "Sample summary: scores each point by reconstruction error.")])
-        nt.set_blocks(R2, [block("m3", "paragraph", "Drift: compares feature distributions between windows.")])
+        nt.set_blocks(R2, [block("m3", "paragraph", "Drift: compares feature distributions between windows.")])      # sample text, not a real model
         nt.add_table(DB2, "Tasks", DS2, {"Name": "title", "Status": "select"}, [("%08d-1111-1111-1111-111111111111" % 1, {"Name": "Write", "Status": "Doing"})])
         del nt.requests[:]
         self.api("DELETE", "/api/hub/notion/token")
@@ -255,6 +255,53 @@ class HubNotion(Base):
         self.assertFalse(mirror.exists())
         self.assertEqual(len([p for p in mirror.parent.iterdir() if p.name.startswith("notion.off-")]), 1)
         self.assertEqual(eng.notion()["state"], "none")
+
+    def test_taxonomy_from_model_pages(self):
+        """S57: the agent reads each model's Notion page after the paper; its basis phrases are checked against that page;
+        the confirmed taxonomy shows, per model, its page, its phrases and what Notion's Category column says."""
+        pid = self.project()
+        self.api("PUT", "/api/hub/notion/token", {"token": TOKEN})
+        self.assertEqual(self.follow(pid)[0], 200)
+        self.hub.mgr._notion_thread.join(60)
+        eng = self.hub.mgr.app(pid).engine
+        b1 = eng.survey_brief(1)
+        self.assertEqual(b1["notion_model_count"], 3)          # two models and one task row
+        self.assertEqual(b1["notion_models"], [])
+        last = eng.survey_brief(b1["pages"])
+        self.assertIsNone(last["next_page"])
+        self.assertIn("ALPHADET", [x["model"] for x in last["notion_models"]])
+        self.assertIn('"basis"', last["guide"])
+        a = next(x for x in last["notion_models"] if x["model"] == "ALPHADET")
+        self.assertEqual(a["fields"]["Category"], "Type A")
+        self.assertIn("scores each point by reconstruction error", a["text"])
+        doc = {"thesis": "A sample survey.", "claims": [{"id": "C1", "text": "Sample detectors exist.", "kind": "finding",
+                                                         "where": [{"path": "main.tex", "line": 4, "quote": "ALPHADET is a sample detector used only in this test"}]}],
+               "taxonomy": [{"id": "A1", "name": "Base model", "categories": [
+            {"id": "A1.a", "name": "Type A", "models": ["ALPHADET"], "basis": {"ALPHADET": ["scores each point by reconstruction error", "a phrase that is not on the page"]}},
+            {"id": "A1.b", "name": "Type B", "models": ["BETADET"], "basis": {"BETADET": ["compares feature distributions between windows"]}}]}]}
+        d = eng.propose_survey_map(doc, "agent")
+        cats = d["proposed"]["taxonomy"][0]["categories"]
+        self.assertEqual(cats[0]["basis"], {"ALPHADET": ["scores each point by reconstruction error"]})
+        self.assertTrue(any("not found on the Notion page of ALPHADET" in r["why"] for r in d["report"]))
+        d = eng.survey_map_act("confirm")
+        rows = {r["model"]: r for r in d["notion"]["rows"]}
+        self.assertEqual((rows["ALPHADET"]["state"], rows["BETADET"]["state"]), ("ok", "ok"))
+        self.assertEqual(rows["ALPHADET"]["notion"], [{"column": "Category", "says": ["Type A"]}])
+        self.assertEqual(d["notion"]["open"], 0)
+        # Notion moves ALPHADET to Type B, and BETADET's page loses the phrase that placed it
+        self.nt.set_rows(DS, rows_ := [(R1, {"Model": "ALPHADET", "Category": "Type B", "Venue": "KDD", "Year": 2022}),
+                                       (R2, {"Model": "BETADET", "Category": "Type B", "Venue": "VLDB", "Year": 2024})])
+        self.nt.set_blocks(R2, [block("m3", "paragraph", "Drift: rewritten summary.")])
+        self.hub.mgr.sync(pid)
+        d = eng.survey_map()
+        rows = {r["model"]: r for r in d["notion"]["rows"]}
+        self.assertEqual(rows["ALPHADET"]["state"], "notion_differs")
+        self.assertIn("Notion's Category says Type B", rows["ALPHADET"]["why"])
+        self.assertEqual(rows["BETADET"]["state"], "basis_changed")
+        self.assertEqual(rows["BETADET"]["basis"], [{"quote": "compares feature distributions between windows", "found": False}])
+        self.assertEqual(d["notion"]["open"], 2)
+        eng.survey_act("mark", row=rows["ALPHADET"]["key"], state="leave")
+        self.assertEqual(eng.survey_map()["notion"]["open"], 1)
 
     def test_errors_are_reported_not_raised(self):
         pid = self.project()
