@@ -7,6 +7,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -118,6 +119,20 @@ class Fake:
 
 
 class Job(_tx.EngineTaxonomy):
+    def test_a_job_from_before_a_restart_is_over(self):
+        # S64: a hub restart kills the job's thread; the next process must not say "already working" for 50 minutes
+        e = Engine(self.root)
+        e.scan()
+        app = NS(engine=e, lock=threading.Lock())
+        e.hub.write_json("agent_job_wiki.json", {"state": "running", "task": "wiki", "t": time.time(), "boot": "an-earlier-process"})
+        j = research.task_job(e, "wiki")
+        self.assertEqual(j["state"], "failed")
+        self.assertTrue(j["interrupted"])
+        e.hub.write_json("agent_job_wiki.json", {"state": "running", "task": "wiki", "t": time.time()})      # written before jobs carried the mark
+        self.assertEqual(research.task_job(e, "wiki")["state"], "failed")
+        e.hub.write_json("agent_job_wiki.json", {"state": "running", "task": "wiki", "t": time.time(), "boot": research.BOOT})
+        self.assertEqual(research.task_job(e, "wiki")["state"], "running")      # this process's own job still runs
+
     def test_run_proposes_and_waits_for_confirm(self):
         e = Engine(self.root)
         e.scan()

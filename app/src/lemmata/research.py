@@ -211,9 +211,21 @@ class Keys:
 
 
 # ------------------------------------------------------------------ the job (one per project, in the background)
+# S64 (2026-12-15: a hub update restarted the hub mid wiki build, and the job said "running" for 50 more minutes):
+# a job runs in a thread of the process that started it, so a job another process started is over.
+BOOT = secrets.token_hex(8)
+
+
+def _alive(j):
+    """A running job from an earlier process (or from before jobs carried this mark) was cut off: say so."""
+    if isinstance(j, dict) and j.get("state") == "running" and j.get("boot") != BOOT:
+        j = dict(j, state="failed", error="Interrupted: the hub restarted while Claude was working. Start it again.", interrupted=True)
+    return j
+
+
 def job(eng):
     j = eng.hub.read_json(JOB_STORE, None)
-    return j if isinstance(j, dict) else None
+    return _alive(j) if isinstance(j, dict) else None
 
 
 def start(app, backend):
@@ -227,7 +239,7 @@ def start(app, backend):
         if not (brief.get("asked") or {}).get("venue"):
             raise ResearchError("Name the venue first.")
         j = {"state": "running", "backend": backend.name, "label": backend.label, "venue": brief["asked"]["venue"],
-             "track": brief["asked"].get("track"), "started": now_iso(), "t": time.time()}
+             "track": brief["asked"].get("track"), "started": now_iso(), "t": time.time(), "boot": BOOT}
         eng.hub.write_json(JOB_STORE, j)
     text = prompt(brief)
 
@@ -517,7 +529,7 @@ ApiKey.agent = _agent_api
 
 def task_job(eng, task):
     j = eng.hub.read_json("agent_job_%s.json" % task, None)
-    return j if isinstance(j, dict) else None
+    return _alive(j) if isinstance(j, dict) else None
 
 
 def jobs(eng):
@@ -538,7 +550,7 @@ def start_task(app, backend, task, arg, mcp_url=None, pid=None):
         if j and j.get("state") == "running" and time.time() - (j.get("t") or 0) < (WIKI_TIMEOUT if task == "wiki" else TIMEOUT) + 120:
             raise ResearchError("Claude is already working on this.")
         j = {"state": "running", "task": task, "title": title, "arg": arg, "backend": backend.name, "label": backend.label,
-             "started": now_iso(), "t": time.time()}
+             "started": now_iso(), "t": time.time(), "boot": BOOT}
         eng.hub.write_json(store, j)
     ctx = JobCtx(app, task, pid)
     if task == "wiki" and getattr(eng, "wiki_dirs", None):
