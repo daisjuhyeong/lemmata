@@ -311,7 +311,8 @@ def _p_sound(a):
 
 def _p_trace(a):
     return ("Call feedback_trace with page=1 and read every page until next_page is empty; open the code and settings files it lists "
-            "and the paper files themselves. Then, following its guide, call propose_trace with the places the rules missed for each "
+            "and the paper files themselves, and read the research wiki pages listed under each point with wiki_page. Then, following "
+            "its guide, call propose_trace with a verdict on each point's premises (from the wiki and the files behind it), the places the rules missed for each "
             "point and, where the researcher wrote a plan, notes on where that plan falls short. Do not write a plan or a fix. Fix "
             "whatever the checker drops and propose again.")
 

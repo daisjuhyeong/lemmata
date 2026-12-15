@@ -1282,6 +1282,7 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 .fb-pl { background:var(--bg); border:1px solid var(--border); border-radius:var(--r-sm, 6px); padding:4px 6px; margin-bottom:4px; font-size:var(--fs-tag); }
 .fb-pl.in { border-color:var(--success); }
 .fb-pl.claude { border-style:dashed; }
+.fb-pl.wiki .fb-pln { font-family:inherit; font-weight:600; }
 .fb-plh { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
 .fb-pln { font-family:var(--font-mono); font-size:var(--fs-tag); text-align:left; word-break:break-all; }
 .fb-plq { color:var(--text-secondary); font-style:italic; margin-top:2px; overflow-wrap:anywhere; }
@@ -1321,3 +1322,7 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 .wk-src { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: .85em; }
 .wk-edit { width: 100%; font-family: var(--font-mono); font-size: 13px; }
 .wk-pend .btnrow { display: inline-flex; margin-left: 8px; }
+/* S61: premise check from the research wiki */
+.fb-prem { background:var(--surface); border-radius:var(--r-md); padding:var(--s-2) var(--s-3); margin-bottom:var(--s-2); }
+.fb-pv { border-left:2px solid var(--border); padding-left:var(--s-2); margin:var(--s-1) 0 var(--s-2); }
+.fb-pvw { margin:2px 0; }

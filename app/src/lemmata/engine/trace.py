@@ -55,12 +55,26 @@ Where the researcher has written a plan for a point, also read it and say, with 
   "gap"           the plan does not answer part of what was asked
   "already_there" the paper or the code already does what a step plans (a reply may be enough)
   "risk"          a step would change something the plan does not account for
+First, check each point's premises against the project's research wiki (the pages listed under each point; read them with
+wiki_page). A premise is what the comment takes for granted ("RQ2 rests on point-adjusted F1", "the threshold was never
+tested"). For each, give a verdict:
+  "holds"      the wiki and the files behind it agree with the premise
+  "addressed"  the research already answers it (say where): the reader may not have found it, so the writing may need work
+  "conflicts"  the wiki and the files say otherwise (say where)
+  "unknown"    the wiki does not say
+Name the wiki pages you used and quote the paper or code they cite (not the wiki text). Lemmata keeps a verdict only with a
+wiki page and a quote it finds in the files; a page out of date does not count. Never judge whether the comment is worth
+answering: the researcher decides.
+
 Do not write a plan, a fix or a solution; the researcher plans. Then call propose_trace with:
 {"points": [{"point": "<point id>",
              "places": [{"path": "<file, e.g. main.tex or code:configs/eval.yaml>", "line": 12, "quote": "<a few words copied exactly>",
                          "lane": "writing" | "tables" | "experiments" | "code" | "claims", "why": "<one sentence>"}],
              "notes": [{"kind": "gap" | "already_there" | "risk", "text": "<one or two sentences>",
-                        "where": [{"path": "...", "line": 12, "quote": "..."}]}]}]}
+                        "where": [{"path": "...", "line": 12, "quote": "..."}]}],
+             "premises": [{"premise": "<what the comment takes for granted>", "verdict": "holds" | "addressed" | "conflicts" | "unknown",
+                           "why": "<one or two sentences>", "pages": ["<wiki page path, e.g. claims/rq2.md>"],
+                           "where": [{"path": "...", "line": 12, "quote": "..."}]}]}]}
 
 Rules Lemmata enforces: the point id must exist; every quote must really be in that file at or near that line (otherwise the
 place is dropped); a note needs a place that passes unless it is a "gap". Report only what you are sure of.
@@ -90,8 +104,9 @@ def _sq(t):
 class Ctx:
     """What the trace reads: the graph, the paper, the repositories' text files, claims, decisions in the history."""
 
-    def __init__(self, G, trees, repos, claims_doc=None, events=None, numbers=None):
+    def __init__(self, G, trees, repos, claims_doc=None, events=None, numbers=None, wiki=None):
         self.G, self.trees, self.claims = G, trees, claims_doc or {"claims": []}
+        self.wiki = wiki or {}                # S61: {"pages": {path: {type, title, summary, state, sources, body}}, "sources": {...}}
         self.nodes, self.edges = G.nodes, G.edge_list()
         self.P = G.paper
         self.paper_repo = next((r["id"] for r in repos if r["role"] == "paper"), None)
@@ -417,7 +432,111 @@ def where_it_lands(c, point):
     nids = {p["node_id"] for p in places.values() if p.get("node_id")}
     for cl, on in _claims_on(c, nids):
         add(_claim_place(cl, "Rests on %s." % c.nodes[on]["name"]))
+    for pg in wiki_pages_for(c, point, [places[i] for i in order]):
+        if pg["type"] in ("claim", "decision", "experiment", "overview"):
+            add(_wiki_place(pg))
     return [places[i] for i in order]
+
+
+# ------------------------------------------------------------------ S61: the research wiki (S59) as the ground for feedback
+PREMISE = ("holds", "addressed", "conflicts", "unknown")
+PREMISE_WORD = {"holds": "Premise holds", "addressed": "Already addressed: check a reader can find it",
+                "conflicts": "Premise conflicts with the research", "unknown": "Not sure", "stale": "Wiki page out of date: not used"}
+
+
+def wiki_pages_for(c, point, places, k=6):
+    """Wiki pages a point is about: pages citing a source on the point's map, or sharing words with the comment."""
+    pages = (c.wiki or {}).get("pages") or {}
+    if not pages:
+        return []
+    ids = set()
+    for x in places:
+        if x.get("node_id"):
+            ids.add(x["node_id"])
+        if x.get("repo") and x.get("path"):
+            ids.add("file:%s/%s" % (x["repo"], x["path"]))
+        if x.get("claim_id"):
+            ids |= {x["claim_id"], "claim:" + x["claim_id"]}
+    words = _wordset(point.get("text"))
+    out = []
+    for path, pg in pages.items():
+        cited = [sid for sid, _h in pg.get("sources") or []]
+        hit = [sid for sid in cited if sid in ids]
+        common = words & _wordset("%s %s" % (pg.get("title"), pg.get("summary")))
+        if not hit and len(common) < 2:
+            continue
+        label = {("claim:" + x["id"]): x.get("label") for x in c.claims.get("claims") or []}
+        why = ("Cites %s, which the comment touches." % ", ".join((c.nodes.get(h) or {}).get("name") or label.get(h) or h for h in hit[:2])) if hit else \
+            "Shares words with the comment (%s)." % ", ".join(sorted(common)[:4])
+        out.append({"path": path, "type": pg.get("type"), "title": pg.get("title"), "summary": pg.get("summary") or "", "state": pg.get("state"),
+                    "why": why, "score": 2 * len(hit) + len(common)})
+    out.sort(key=lambda x: (-x["score"], x["path"]))
+    return out[:k]
+
+
+def _wiki_place(pg):
+    return {"id": "w:" + pg["path"], "lane": "claims", "kind": "wiki", "name": pg["title"] or pg["path"], "node_id": None, "repo": None,
+            "path": None, "wiki": pg["path"], "line": None, "end_line": None, "quote": _clean(pg.get("summary"), 160),
+            "why": "Wiki %s page%s. %s" % (pg.get("type") or "", " (out of date)" if pg.get("state") == "stale" else "", pg["why"]),
+            "via": [], "source": "wiki", "depth": 1}
+
+
+def check_premises(c, items):
+    """Claude's premise labels -> kept (verdict checked against the wiki and the raw files) and notes."""
+    pages = (c.wiki or {}).get("pages") or {}
+    kept, notes = [], []
+    for k, it in enumerate((items or [])[:8]):
+        if not isinstance(it, dict) or it.get("verdict") not in PREMISE or not _clean(it.get("premise"), 300):
+            notes.append("dropped premise %d: needs the premise in a few words and a verdict (%s)" % (k + 1, ", ".join(PREMISE)))
+            continue
+        cited = [x for x in (it.get("pages") or []) if isinstance(x, str)][:4]
+        unknown = [x for x in cited if x not in pages]
+        cited = [x for x in cited if x in pages]
+        if unknown:
+            notes.append("premise %d: no applied wiki page %s (pages waiting for confirmation do not count)" % (k + 1, ", ".join(unknown[:3])))
+        where = []
+        for w in (it.get("where") or [])[:4]:
+            hit = find_in(c, (w or {}).get("path"), (w or {}).get("line"), (w or {}).get("quote")) if isinstance(w, dict) else None
+            if hit:
+                where.append({"repo": hit[0], "path": hit[1], "line": hit[2], "quote": _clean(w.get("quote"), 160)})
+            elif isinstance(w, dict):
+                notes.append("premise %d: dropped a place, its quote %r is not in %s" % (k + 1, _clean(w.get("quote"), 50), _clean(w.get("path"), 50)))
+        verdict, was = it["verdict"], None
+        if verdict != "unknown" and not (cited and where):
+            notes.append("premise %d: %s needs a wiki page and a quote from the paper or code behind it; kept as 'unknown'" % (k + 1, verdict))
+            verdict, was = "unknown", it["verdict"]
+        if verdict != "unknown" and any(pages[x].get("state") == "stale" for x in cited):
+            verdict, was = "stale", it["verdict"]
+        kept.append({"premise": _clean(it.get("premise"), 300), "verdict": verdict, "was": was, "why": _clean(it.get("why"), 600),
+                     "pages": cited, "where": where})
+    return kept, notes
+
+
+def premise_view(c, p):
+    """The premise labels as they stand now: a page that went stale since Claude read it turns its label into 'stale'."""
+    pr = p.get("premise") or {}
+    pages = (c.wiki or {}).get("pages") or {}
+    out = []
+    for it in pr.get("items") or []:
+        it = dict(it)
+        if it["verdict"] not in ("unknown", "stale") and any((pages.get(x) or {}).get("state") == "stale" or x not in pages for x in it["pages"]):
+            it["was"], it["verdict"] = it["verdict"], "stale"
+        out.append(it)
+    return {"items": out, "at": pr.get("at"), "by": pr.get("by")} if pr else None
+
+
+def wiki_decisions(c, step, sfiles, snodes):
+    """Decision pages of the wiki a plan step touches: they cite a file or node the step changes, or share two words with it."""
+    out = []
+    for path, pg in ((c.wiki or {}).get("pages") or {}).items():
+        if pg.get("type") != "decision":
+            continue
+        cited = {sid for sid, _h in pg.get("sources") or []}
+        hit = [sid for sid in cited if sid in snodes or any(sid == "file:%s/%s" % f for f in sfiles)]
+        common = _wordset(step["text"]) & _wordset("%s %s %s" % (pg.get("title"), pg.get("summary"), (pg.get("body") or "")[:600]))
+        if hit or len(common) >= 2:
+            out.append((path, pg, hit))
+    return out
 
 
 # ------------------------------------------------------------------ Claude's places and notes, checked
@@ -486,6 +605,10 @@ def propose(store, c, items, by, at):
             kept_notes.append({"kind": n["kind"], "text": _clean(n.get("text"), 600), "where": where})
         p["trace_claude"] = {"places": kept_places, "notes": kept_notes, "by": _clean(by, 60) or "agent", "at": at,
                              "plan_seen": plan_key(p)}
+        if it.get("premises") is not None:
+            items, pn = check_premises(c, it.get("premises") if isinstance(it.get("premises"), list) else [])
+            notes += ["%s (%s)" % (x, p["id"]) for x in pn]
+            p["premise"] = {"items": items, "by": _clean(by, 60) or "agent", "at": at}
         notes.append("kept (%s): %d place%s, %d note%s" % (p["id"], len(kept_places), "" if len(kept_places) == 1 else "s",
                                                           len(kept_notes), "" if len(kept_notes) == 1 else "s"))
     return notes
@@ -654,9 +777,22 @@ def check(c, p, places_list):
     # earlier decisions: a commit that decided something (switch, replace, drop...) on a file a step touches, or about what a step
     # talks about (two content words in common)
     from .process import DECISION_RE
-    seen_commits = set()
+    seen_commits, seen_pages = set(), set()
     for s in steps:
         sfiles = set(_files_of(c, s, places))
+        snodes = {places[i]["node_id"] for i in s.get("places") or [] if i in places and places[i].get("node_id")}
+        wd = wiki_decisions(c, s, sfiles, snodes)
+        for path, pg, hit in wd:
+            if path in seen_pages:
+                continue
+            seen_pages.add(path)
+            stale = pg.get("state") == "stale"
+            clashes.append({"kind": "wiki_decision", "step": s["id"], "wiki": path, "stale": stale,
+                            "text": "Your wiki records the decision “%s”%s: %s This step is about the same thing: check that it does not quietly go back on it, or say in the paper why it does." % (
+                                pg.get("title"), " (confirmed by you)" if pg.get("state") == "confirmed" else "", _clean(pg.get("summary"), 240) or ""),
+                            "where": []})
+        if wd:
+            continue                     # the wiki's decision pages say what was decided; commit messages are only a guess
         swords = _wordset(s["text"])
         for ev in c.events:
             subj = ev.get("subject") or ""
@@ -762,7 +898,8 @@ def view_point(c, p, tstate):
     places = rules + [x for x in tc.get("places") or [] if x["id"] not in ids]
     lanes = [{"id": k, "label": w, "places": [x for x in places if x["lane"] == k]} for k, w in LANES]
     return {"lanes": lanes, "count": len(places), "check": check(c, p, places), "progress": progress(c, p, tstate),
-            "claude_at": tc.get("at"), "plan_key": plan_key(p)}
+            "claude_at": tc.get("at"), "plan_key": plan_key(p),
+            "wiki": {"built": bool((c.wiki or {}).get("pages")), "pages": wiki_pages_for(c, p, places), "premise": premise_view(c, p)}}
 
 
 def brief(store, c, page=1, per=24000):
@@ -775,7 +912,9 @@ def brief(store, c, page=1, per=24000):
             pl = where_it_lands(c, p)
             pts.append({"id": p["id"], "from": next((r["reviewer"] for r in store["reviews"] if r["id"] == p["review"]), ""), "text": p["text"],
                         "rules_found": ["%s: %s%s" % (LANE_WORD[x["lane"]], x["name"], (" (%s)" % x["why"]) if x["why"] else "") for x in pl],
-                        "plan": [{"lane": s["lane"], "text": s["text"]} for s in (p.get("plan") or {}).get("steps") or []]})
+                        "plan": [{"lane": s["lane"], "text": s["text"]} for s in (p.get("plan") or {}).get("steps") or []],
+                        "wiki_pages": [{"path": w["path"], "type": w["type"], "title": w["title"], "summary": w["summary"], "state": w["state"]}
+                                       for w in wiki_pages_for(c, p, pl)]})
     files = ["%s:%s" % (r, f) for r, f, _ in c.files()] if page == 1 else []
     text, nxt = rv.paper_text(c.P, page, per)
     return {"guide": GUIDE if page == 1 else "", "points": pts, "code_files": files[:300], "paper": text, "page": page, "next_page": nxt}

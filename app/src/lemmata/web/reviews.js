@@ -29,7 +29,7 @@ function rvTouches(p) {
    steps: Lemmata never writes them), Lemmata's check of the plan against the research so far, and progress once accepted. */
 const FB_LANE_GLYPH = { writing: '¶', tables: '▦', experiments: '⚗', code: '{ }', claims: '◆' };
 const FB_STATE_CHIP = { changed: ['✓', 'Changed since the plan', 'fine'], 'not yet': ['', 'Not yet', 'look'], done: ['✓', 'Done', 'fine'], reply: ['', 'Answer in words', 'plain'] };
-const FB_CLASH = { shared: 'Shared setting', decision: 'Earlier decision', claim: 'Re-check', number: 'Key number', 'claude:gap': 'Claude: gap', 'claude:already_there': 'Claude: already there', 'claude:risk': 'Claude: risk' };
+const FB_CLASH = { shared: 'Shared setting', decision: 'Earlier decision (from a commit)', wiki_decision: 'Earlier decision (wiki)', claim: 'Re-check', number: 'Key number', 'claude:gap': 'Claude: gap', 'claude:already_there': 'Claude: already there', 'claude:risk': 'Claude: risk' };
 function fbSteps(p) { return ((p.plan || {}).steps || []).map(s => ({ id: s.id, lane: s.lane, text: s.text, places: (s.places || []).slice(), files: (s.files || []).slice() })); }
 function fbSave(p, steps, msg) { return rvPost('/api/reviews/plan', { id: p.id, steps }, msg); }
 function fbPlaceName(D, p, pid) {
@@ -37,7 +37,9 @@ function fbPlaceName(D, p, pid) {
   const x = all.find(y => y.id === pid);
   return x ? x.name : pid.replace(/^[nlc]:/, '');
 }
+function fbOpenWiki(path) { if (typeof wkOpen === 'function') return wkOpen(path); openTab('wiki'); }
 function fbOpen(x) {
+  if (x.kind === 'wiki') return fbOpenWiki(x.wiki);
   if (x.kind === 'claim') return rxOpenTarget({ view: 'claims', sel: x.claim_id });
   if (x.path) return rxShowLines(x.repo || 'paper', { path: x.path, line: x.line || 1, end_line: x.end_line });
   if (x.node_id) return openNode(x.node_id);
@@ -51,17 +53,17 @@ function fbAddTo(D, p, x) {
   return s;
 }
 function fbPlace(D, p, x, inPlan) {
-  return h('div', { class: 'fb-pl' + (inPlan ? ' in' : '') + (x.source === 'Claude' ? ' claude' : '') },
+  return h('div', { class: 'fb-pl' + (inPlan ? ' in' : '') + (x.source === 'Claude' ? ' claude' : '') + (x.kind === 'wiki' ? ' wiki' : '') },
     h('div', { class: 'fb-plh' }, h('button', { class: 'linkbtn fb-pln', title: 'Show it', onclick: () => fbOpen(x) }, x.name),
-      x.source === 'Claude' ? h('span', { class: 'tag' }, 'Claude') : null, inPlan ? h('span', { class: 'fb-inplan', title: 'A step of your plan changes it' }, '✓ in plan') : null,
+      x.source === 'Claude' ? h('span', { class: 'tag' }, 'Claude') : x.source === 'wiki' ? h('span', { class: 'tag' }, 'wiki') : null, inPlan ? h('span', { class: 'fb-inplan', title: 'A step of your plan changes it' }, '✓ in plan') : null,
       h('span', { class: 'grow' })),
     x.quote ? h('div', { class: 'fb-plq' }, rxMathText(trunc(x.quote, 110))) : null,
     h('div', { class: 'fb-plw muted' }, x.why), inPlan ? null : h('div', { class: 'fb-plt' }, fbAddTo(D, p, x)));
 }
 function fbMap(D, p, T, planned) {
-  return h('div', { class: 'fb-map' }, T.lanes.map(L => h('div', { class: 'fb-lane' + (L.places.length ? '' : ' empty') },
+  return [h('div', { class: 'fb-h' }, h('b', null, '1 · Where it lands'), h('span', { class: 'muted small' }, ' ' + T.count + ' place' + (T.count === 1 ? '' : 's'))), h('div', { class: 'fb-map' }, T.lanes.map(L => h('div', { class: 'fb-lane' + (L.places.length ? '' : ' empty') },
     h('div', { class: 'fb-lh' }, h('span', { class: 'fb-lg', 'aria-hidden': 'true' }, FB_LANE_GLYPH[L.id] || ''), h('b', null, L.label), h('span', { class: 'hm-n' }, String(L.places.length))),
-    L.places.length ? L.places.map(x => fbPlace(D, p, x, planned.has(x.id))) : h('div', { class: 'muted small fb-none' }, 'Nothing found'))));
+    L.places.length ? L.places.map(x => fbPlace(D, p, x, planned.has(x.id))) : h('div', { class: 'muted small fb-none' }, 'Nothing found'))))];
 }
 function fbPlan(D, p) {
   const steps = fbSteps(p), acc = !!(p.plan || {}).accepted, prog = (p.trace && p.trace.progress) || [];
@@ -112,6 +114,28 @@ function fbCheck(D, p, T) {
     READONLY || (p.plan || {}).accepted ? null : h('div', { class: 'btnrow' }, h('button', { class: 'btn primary', onclick: ev => { ev.currentTarget.disabled = true; rvPost('/api/reviews/accept', { id: p.id }, 'Plan accepted: each step is a task now.'); } }, 'Accept plan: make each step a task'),
       h('span', { class: 'muted small' }, C.missed.length ? C.missed.length + ' place' + (C.missed.length === 1 ? ' is' : 's are') + ' still outside the plan.' : 'The plan covers the map.')));
 }
+/* S61: step 0, is the premise right? From the research wiki (S59): the pages the point touches, and your Claude's verdict on
+   what the comment takes for granted. A verdict counts only with a wiki page and a quote from the files behind it; a page out
+   of date turns its verdict into "out of date". Lemmata never dismisses a comment. */
+const FB_PREMISE = { holds: ['✓', 'Premise holds', 'fine'], addressed: ['', 'Already addressed: can a reader find it?', 'look'], conflicts: ['!', 'Premise conflicts with the research', 'fix'],
+  unknown: ['', 'Not sure', 'plain'], stale: ['', 'Wiki page out of date: not used', 'ign'] };
+function fbWikiState(st) { return st === 'stale' ? plainChip('', 'out of date', 'ign') : st === 'auto' ? plainChip('', 'changed, not seen', 'look') : null; }
+function fbPremise(D, p) {
+  const W = (p.trace || {}).wiki; if (!W) return null;
+  const head = h('div', { class: 'fb-h' }, h('b', null, '0 · Is the premise right?'), h('span', { class: 'muted small' }, ' checked against your research wiki; you decide what to do with it'));
+  if (!W.built) return h('div', { class: 'fb-prem' }, head, h('p', { class: 'muted small' }, 'This project has no research wiki yet. ', h('button', { class: 'linkbtn', onclick: () => openTab('wiki') }, 'Build it on the Research wiki page'), ', then ask Claude to check the premises.'));
+  const pages = W.pages.map(w => h('div', { class: 'fb-row' }, h('span', { class: 'tag' }, w.type), h('button', { class: 'linkbtn', onclick: () => fbOpenWiki(w.path) }, w.title || w.path), fbWikiState(w.state),
+    h('span', { class: 'muted small grow' }, w.summary)));
+  const pr = W.premise;
+  const items = pr ? pr.items.map(it => { const c = FB_PREMISE[it.verdict] || FB_PREMISE.unknown; return h('div', { class: 'fb-pv' },
+    h('div', { class: 'fb-row' }, plainChip(c[0], c[1], c[2]), h('b', { class: 'small' }, '“' + it.premise + '”'), it.was ? h('span', { class: 'muted small' }, ' (Claude said: ' + ((FB_PREMISE[it.was] || [])[1] || it.was) + ')') : null),
+    it.why ? h('div', { class: 'small fb-pvw' }, it.why) : null,
+    h('div', { class: 'fb-row small' }, it.pages.map(x => h('button', { class: 'linkbtn', onclick: () => fbOpenWiki(x) }, x)), (it.where || []).map(w => h('span', { class: 'rv2-q' }, rxWhere(w, w.repo), w.quote ? h('q', null, trunc(w.quote, 80)) : null)))); }) : [];
+  return h('div', { class: 'fb-prem' }, head,
+    pages.length ? [h('div', { class: 'fb-ckh' }, 'What your wiki says about this', h('span', { class: 'hm-n' }, String(pages.length))), pages] : h('p', { class: 'muted small' }, 'No wiki page is about this point.'),
+    items.length ? [h('div', { class: 'fb-ckh' }, 'Claude on the premises', h('span', { class: 'muted small' }, pr.at ? ' ' + absTime(pr.at) : '')), items] :
+      h('p', { class: 'muted small' }, 'Claude has not checked the premises yet: use "Ask Claude to read the code and check your plans" above.'));
+}
 function fbTrace(D, p) {
   const T = p.trace; if (!T) return null;
   if (T.error) return h('div', { class: 'muted small' }, 'Lemmata could not trace this point: ' + T.error);
@@ -119,8 +143,8 @@ function fbTrace(D, p) {
   const planned = new Set(fbSteps(p).flatMap(s => s.places));
   const open = RX.fbOpen[p.id] !== undefined ? RX.fbOpen[p.id] : p.state !== 'dismissed';
   return h('details', { class: 'fb-trace', open: open ? '' : null, ontoggle: ev => { RX.fbOpen[p.id] = ev.target.open; } },
-    h('summary', null, h('b', null, '1 · Where it lands'), h('span', { class: 'muted small' }, ' ' + T.count + ' place' + (T.count === 1 ? '' : 's') + ' in the writing, tables, experiments, code and claims' + (T.claude_at ? ' · Claude added places ' + absTime(T.claude_at) : ''))),
-    fbMap(D, p, T, planned), fbPlan(D, p), fbCheck(D, p, T));
+    h('summary', null, h('b', null, 'Premise, where it lands, your plan, the check'), h('span', { class: 'muted small' }, T.claude_at ? ' · Claude read it ' + absTime(T.claude_at) : '')),
+    fbPremise(D, p), fbMap(D, p, T, planned), fbPlan(D, p), fbCheck(D, p, T));
 }
 function rvPoint(D, p, src) {
   const P = p.proposal, open = p.state === 'open', acc = p.state === 'accepted', isRev = (src || 'reviewer') === 'reviewer';

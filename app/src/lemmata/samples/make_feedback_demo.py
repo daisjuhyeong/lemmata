@@ -272,3 +272,38 @@ def main(argv):
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
+
+
+# S61: the demo's research wiki, as the researcher's own Claude would write it (S59 rules apply: every fact cited, quotes exact)
+WIKI_PAGES = [
+    {"type": "overview", "name": "overview", "title": "Do detector rankings survive the metric?",
+     "summary": "Five detectors on five benchmarks; RQ1 threshold sensitivity, RQ2 ranking stability, under point-adjusted F1.",
+     "sources": ["thesis", "rq:RQ1", "rq:RQ2"],
+     "body": "## What the research claims\nUnder point-adjusted F1, TempoNet ranks first on four of five datasets [src:thesis].\n\n"
+             "## Questions\n- RQ1: threshold sensitivity [src:rq:RQ1]\n- RQ2: ranking stability across datasets [src:rq:RQ2]\n"},
+    {"type": "claim", "name": "rq2-ranking-stable", "title": "RQ2: the ranking of detectors is stable across datasets",
+     "summary": "Rests on point-adjusted F1 only (Table 3); no other metric is reported.",
+     "sources": ["claim:rq:RQ2", "tex:tab:rq2", "file:code/results/rq2.csv", "tex:sec:rq2"],
+     "body": "## Claim\n\"The ranking is stable across datasets, which answers RQ2.\" [src:tex:sec:rq2]\n\n"
+             "## Evidence\n- Table 3 reports \"Point-adjusted F1 per dataset\" [src:tex:tab:rq2], read from results/rq2.csv [src:file:code/results/rq2.csv].\n"
+             "- Only point-adjusted F1 is reported; no plain F1 or threshold-free score.\n\n"
+             "Reading: the claim has not been tested under any metric without point adjustment.\n"},
+    {"type": "decision", "name": "point-adjusted-f1", "title": "Main metric is point-adjusted F1",
+     "summary": "Switched from F1 to point-adjusted F1 on 2 Nov to follow the benchmarks' own papers.",
+     "sources": ["file:code/configs/eval.yaml", "tex:sec:setup"],
+     "body": "## What\nThe settings use \"metric: f1_point_adjusted\" [src:file:code/configs/eval.yaml].\n\n"
+             "## Why\nThe benchmarks' papers report point-adjusted F1; the paper says \"The main metric is point-adjusted F1\" [src:tex:sec:setup].\n\n"
+             "## What it changed\nEvery score in Tables 2 and 3.\n"},
+    {"type": "experiment", "name": "rq1-threshold-sensitivity", "title": "RQ1: threshold sensitivity",
+     "summary": "Sweeps the threshold over 0.3, 0.5 and 0.7 for TempoNet on three datasets (Table 2).",
+     "sources": ["tex:tab:rq1", "file:code/results/rq1.csv", "tex:sec:rq1", "file:code/run_rq1.py"],
+     "body": "## Setup\nTempoNet at three thresholds [src:tex:tab:rq1], written by run_rq1.py [src:file:code/run_rq1.py].\n\n"
+             "## Result\n\"Scores move by less than 0.05 between\" the lowest and highest threshold [src:tex:sec:rq1].\n"},
+]
+
+
+def write_wiki(engine):
+    """Write and confirm the demo wiki through the same calls a real run uses (propose, then the researcher's confirm)."""
+    out = engine.propose_wiki(WIKI_PAGES, by="demo")
+    engine.wiki_act("confirm_all")
+    return out

@@ -119,3 +119,71 @@ class FeedbackTrace(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FeedbackWiki(unittest.TestCase):
+    """S61: the premise check and decisions from the research wiki (S59)."""
+
+    def setUp(self):
+        from lemmata.samples.make_feedback_demo import write_wiki
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = build(Path(self.tmp.name) / "demo")
+        self.e = Engine(self.root)
+        self.e.scan()
+        write_wiki(self.e)
+        self.p = self.e.add_review(PROFESSOR, "Prof. Kim", "professor")["reviews"][0]["points"][0]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def point(self):
+        return self.e.reviews()["reviews"][0]["points"][0]
+
+    def test_no_wiki_no_premise(self):
+        tmp = tempfile.TemporaryDirectory()
+        root = build(Path(tmp.name) / "demo")
+        e = Engine(root)
+        e.scan()
+        p = e.add_review(PROFESSOR, "Prof. Kim", "professor")["reviews"][0]["points"][0]
+        self.assertFalse(p["trace"]["wiki"]["built"])
+        self.assertIsNone(p["trace"]["wiki"]["premise"])
+        tmp.cleanup()
+
+    def test_pages_on_the_map_and_premises_checked(self):
+        W = self.p["trace"]["wiki"]
+        paths = [w["path"] for w in W["pages"]]
+        self.assertIn("claims/rq2-ranking-stable.md", paths)
+        self.assertIn("decisions/point-adjusted-f1.md", paths)
+        claims = {x["id"] for L in self.p["trace"]["lanes"] if L["id"] == "claims" for x in L["places"]}
+        self.assertIn("w:claims/rq2-ranking-stable.md", claims)
+        b = self.e.trace_brief(1)
+        self.assertIn("premises", b["guide"])
+        self.assertTrue(b["points"][0]["wiki_pages"])
+        n = self.e.propose_trace([{"point": self.p["id"], "premises": [
+            {"premise": "RQ2's conclusion rests on point-adjusted F1", "verdict": "holds", "why": "claim page",
+             "pages": ["claims/rq2-ranking-stable.md", "decisions/point-adjusted-f1.md"], "where": [{"path": "main.tex", "line": 59, "quote": "reports point-adjusted F1 per dataset"}]},
+            {"premise": "The threshold is not justified", "verdict": "addressed", "pages": ["experiments/rq1-threshold-sensitivity.md"],
+             "where": [{"path": "main.tex", "line": 45, "quote": "Scores move by less than 0.05"}]},
+            {"premise": "No baseline is strong", "verdict": "conflicts", "pages": ["claims/nope.md"], "where": [{"path": "main.tex", "quote": "words that are nowhere"}]},
+            {"premise": "bad", "verdict": "maybe"}]}])["notes"]
+        self.assertTrue(any("no applied wiki page claims/nope.md" in x for x in n), n)
+        self.assertTrue(any("dropped premise 4" in x for x in n), n)
+        pr = self.point()["trace"]["wiki"]["premise"]["items"]
+        self.assertEqual([x["verdict"] for x in pr], ["holds", "addressed", "unknown"])
+        self.assertEqual(pr[2]["was"], "conflicts")
+        # the decision page's source changes: its page is out of date, and the verdict that used it is not used any more
+        code = self.root / "code"
+        commit(code, "tidy settings", "2026-12-15T12:00:00", {"configs/eval.yaml": (code / "configs/eval.yaml").read_text() + "# tidy\n"})
+        self.e.scan()
+        pr = self.point()["trace"]["wiki"]["premise"]["items"]
+        self.assertEqual(pr[0]["verdict"], "stale")
+        self.assertEqual(pr[0]["was"], "holds")
+        self.assertEqual(pr[1]["verdict"], "addressed")
+
+    def test_decision_comes_from_the_wiki(self):
+        d = self.e.set_feedback_plan(self.p["id"], STEPS)
+        cl = d["reviews"][0]["points"][0]["trace"]["check"]["clashes"]
+        kinds = [x["kind"] for x in cl]
+        self.assertIn("wiki_decision", kinds)
+        self.assertNotIn("decision", kinds)          # the commit-message guess gives way to the wiki's decision page
+        self.assertIn("Main metric is point-adjusted F1", next(x["text"] for x in cl if x["kind"] == "wiki_decision"))

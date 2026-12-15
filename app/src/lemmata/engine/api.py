@@ -2188,7 +2188,20 @@ class Engine:
             nums = self.numbers()
         except Exception:
             nums = None
-        return tracemod.Ctx(s["G"], s["trees"], s["repos"], self.claims(), s.get("events"), nums)
+        return tracemod.Ctx(s["G"], s["trees"], s["repos"], self.claims(), s.get("events"), nums, self._trace_wiki())
+
+    def _trace_wiki(self):
+        """S61: the research wiki's applied pages with their state (stale when a cited source changed), for the Feedback trace."""
+        try:
+            src, _w = self._wiki_sources()
+            pages = wikimod.read_pages(self.hub)
+            rows, _c = wikimod.status(pages, src, {})
+        except Exception:      # no wiki, or one that cannot be read: Feedback works without it
+            return {}
+        state = {r["path"]: r["state"] for r in rows}
+        return {"pages": {rel: {"type": p["meta"].get("type"), "title": p["meta"].get("title"), "summary": p["meta"].get("summary") or "",
+                                "state": state.get(rel), "sources": p["meta"].get("sources") or [], "body": p["body"]} for rel, p in pages.items()},
+                "sources": src}
 
     def add_review(self, text, reviewer=None, source=None):
         s = self._ensure()
