@@ -305,7 +305,29 @@ def _category(paths, kinds):
     return sorted(cats)
 
 
+# S63 (founder, 2026-12-15: alarm-analyzer on seeds20 took 5-14 min to open): a commit never changes, so what is read
+# out of one is kept. Keyed by repository folder + commit + path; cleared whole when it grows past the cap.
+_AT_REV, _AT_REV_MAX = {}, 50000
+
+
+def at_rev(key, make):
+    """The value for key (it must name a commit, never a working tree), made once."""
+    try:
+        return _AT_REV[key]
+    except KeyError:
+        pass
+    v = make()
+    if len(_AT_REV) >= _AT_REV_MAX:
+        _AT_REV.clear()
+    _AT_REV[key] = v
+    return v
+
+
 def _config_diff(root, rid, rev, paths):
+    return list(at_rev(("cfgdiff", str(root), rev, tuple(paths[:4])), lambda: _config_diff_read(root, rid, rev, paths)))
+
+
+def _config_diff_read(root, rid, rev, paths):
     out = []
     try:
         new, old = GitTree(root, rid, rev), GitTree(root, rid, rev + "~1")
@@ -321,6 +343,14 @@ def _config_diff(root, rid, rev, paths):
     except Exception:
         pass
     return out[:8]
+
+
+def _table_at(root, rid, rev, path):
+    t = GitTree(root, rid, rev)
+    try:
+        return parse_result(path, t.read(path))
+    finally:
+        t.close()
 
 
 def history(events, infos, nodes, rid, path, ours, col, lower, is_result=None, table_at=None, versions=None, ref=None, field=False):
@@ -343,9 +373,7 @@ def history(events, infos, nodes, rid, path, ours, col, lower, is_result=None, t
             if table_at is not None:
                 tab = table_at(ev)
             else:
-                t = GitTree(info["abs_path"], rid, ev["rev"])
-                tab = parse_result(path, t.read(path))
-                t.close()
+                tab = at_rev(("table", str(info["abs_path"]), ev["rev"], path), lambda: _table_at(info["abs_path"], rid, ev["rev"], path))
         except Exception:
             tab = None
         s = (field_summary(tab, col, lower) if field else summarise(tab, ours, col, lower)) if tab and col in tab["cols"] else None

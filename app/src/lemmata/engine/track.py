@@ -10,7 +10,7 @@ from . import study as studymod
 from . import understand as und
 from .claims import _Ctx
 from .errors import NotFound
-from .experiments import DATA_COLS, LABEL_COLS, SEED_COLS, align, untraced_cells, field_summary, history, lower_better, norm, num, paper_cells, pick_ours, records, summarise
+from .experiments import at_rev, DATA_COLS, LABEL_COLS, SEED_COLS, align, untraced_cells, field_summary, history, lower_better, norm, num, paper_cells, pick_ours, records, summarise
 from .tree import GitTree
 
 SCHEMA = "lemmata.experiments/2"
@@ -224,12 +224,15 @@ def build(m, G, trees, infos, events, alarms, findings, ledger, store, github=No
             rx = [und.compile_pattern(p) for p in spec["files"]]
 
             def table_at(ev):
-                t = GitTree(infos[repo]["abs_path"], repo, ev["rev"])
-                try:
-                    found = [(p, mm.groupdict()) for p in t.list_files() for mm in [next((r.match(p) for r, _ in rx if r.match(p)), None)] if mm]
-                    return toward(combine(found, t.read, sp, tuning, roles, bench), target)
-                finally:
-                    t.close()
+                def make():
+                    t = GitTree(infos[repo]["abs_path"], repo, ev["rev"])
+                    try:
+                        found = [(p, mm.groupdict()) for p in t.list_files() for mm in [next((r.match(p) for r, _ in rx if r.match(p)), None)] if mm]
+                        return toward(combine(found, t.read, sp, tuning, roles, bench), target)
+                    finally:
+                        t.close()
+                # S63: one commit's group table is read once (the key holds everything the table depends on)
+                return at_rev(("group", str(infos[repo]["abs_path"]), ev["rev"], tuple(spec["files"]), repr(sp), bool(tuning), repr(roles), bool(bench), target), make)
 
             def per_day(evs):      # the last commit of each day that touched the group
                 last = {}
