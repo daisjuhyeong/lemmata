@@ -49,6 +49,7 @@ from . import understand as undmod
 from . import hypo as hypomod
 from . import garden as gardenmod
 from . import wiki as wikimod
+from . import verdict as verdictmod
 from .errors import BadRequest, NotFound
 
 VERSION = "0.1.0"
@@ -2477,6 +2478,55 @@ class Engine:
     def wiki_dirs(self):
         """Folders the researcher's Claude may read during a wiki run besides the project: the source locations."""
         return [str(wikimod.location_root(self.hub, l)) for l in wikimod.load_locations(self.hub)["locations"]]
+
+    # ------------------------------------------------------------------ S67: is the thesis backed? (engine/verdict.py)
+    def thesis(self):
+        """One verdict per confirmed claim (backed, weak, being tested, not tested) and the one reason behind it, from three
+        checks: the results, the related works, and the paper itself. What waits for the researcher comes back as suggestions."""
+        s = self._ensure()
+        kind = self.study()["kind"]
+        try:
+            related = self.related()
+        except Exception:              # the verdicts must not fail because the related works cannot be read
+            related = None
+        try:
+            nums = self.numbers()
+        except Exception:
+            nums = None
+        try:
+            pend = [dict(v, path=k) for k, v in wikimod.load_pending(self.hub)["pages"].items()]
+        except Exception:
+            pend = []
+        store = verdictmod.load(self.hub)
+        if kind == "survey":
+            try:
+                sv = self.survey_map()
+            except Exception:
+                sv = None
+            return verdictmod.build(kind, None, None, store, related, s["findings"], nums, pend, survey=sv)
+        return verdictmod.build(kind, self.experiments(), self.claims(), store, related, s["findings"], nums, pend)
+
+    def claim_check_brief(self, page=1):
+        """What the researcher's Claude reads to check the confirmed claims against the cited works and the paper itself."""
+        s = self._ensure()
+        T = self.thesis()
+        rows = (self.related() or {}).get("rows") or []
+        return verdictmod.brief(T["claims"], rows, s["G"].paper, page)
+
+    def propose_claim_check(self, items, by="agent"):
+        s = self._ensure()
+        T = self.thesis()
+        keys = {w["key"] for w in (self.related() or {}).get("rows") or [] if w.get("key")}
+        st = verdictmod.load(self.hub)
+        notes = verdictmod.propose(st, s["G"].paper, {c["id"] for c in T["claims"]}, keys, items, by, now_iso())
+        self.hub.write_json(verdictmod.STORE, st)
+        return {"notes": notes}
+
+    def mark_claim_check(self, item_id, state, note=None):
+        st = verdictmod.load(self.hub)
+        verdictmod.mark(st, item_id, state, note, now_iso())
+        self.hub.write_json(verdictmod.STORE, st)
+        return self.thesis()
 
     def wiki_locations(self):
         return wikimod.load_locations(self.hub)

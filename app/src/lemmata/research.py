@@ -265,7 +265,7 @@ def start(app, backend):
 # task. Proposals still go through the engine's rules and wait for the researcher to confirm, as when pasted by hand.
 READ_TOOLS = ("explain", "findings", "node", "search", "claims", "timeline", "experiments", "setup", "todo", "trail", "sessions", "runs",
               "tasks", "notation", "project_brief", "project_map", "study", "key_numbers", "survey_brief", "venue_brief", "baselines",
-              "latex", "hypotheses", "confound_brief", "experiment_brief", "review_points", "soundness_brief", "feedback_trace", "wiki_brief", "wiki_page")
+              "latex", "hypotheses", "confound_brief", "experiment_brief", "review_points", "soundness_brief", "feedback_trace", "wiki_brief", "wiki_page", "claim_check_brief")
 AUTONOMY = ("\n\nYou run inside Lemmata with no person watching: do not ask questions, and do not edit or run anything. Use the "
             "project name \"this\" in every Lemmata tool call. When you are done, answer with two or three sentences: what you "
             "proposed, and what the researcher should check before confirming it.")
@@ -329,6 +329,13 @@ def _p_trace(a):
             "whatever the checker drops and propose again.")
 
 
+def _p_claimcheck(a):
+    return ("Call claim_check_brief with page=1 and read every page until next_page is empty; read the research wiki pages with "
+            "wiki_page where they help. For each claim, open the cited works that could oppose it or that may already report the same "
+            "result (on the web), and look in the paper for places that disagree about it. Then, following its guide, call "
+            "propose_claim_check (an empty list when you are not sure of anything). Fix whatever the checker drops and propose again.")
+
+
 def _p_wiki(a):
     return ("Keep this project's research wiki. Call wiki_brief with page=1, then every further page until next_page is empty. "
             "Open the files the stale pages and candidates point at (absolute paths; also the source location folders) and read them. "
@@ -348,6 +355,7 @@ TASKS = {      # id -> (what the page calls it, proposal tool, needs the web, pr
     "soundness": ("Contradictions and flow", "propose_soundness", False, _p_sound, None),       # S49
     "trace": ("Where the feedback lands", "propose_trace", False, _p_trace, None),               # S58
     "wiki": ("Research wiki", "propose_wiki_pages", False, _p_wiki, None),                     # S59
+    "claimcheck": ("Claims against cited works and the paper", "propose_claim_check", True, _p_claimcheck, None),   # S67
 }
 
 
