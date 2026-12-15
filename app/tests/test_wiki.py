@@ -139,6 +139,17 @@ class WikiTest(unittest.TestCase):
         self.assertEqual((m2["status"], m2["confirmed_by"]), ("confirmed", "juhyeong"))
         self.assertEqual(self.e.wiki()["counts"]["pending"], 0)
 
+    def test_fields_round_trip(self):
+        f = {"id": "main", "files": ["results/f1.csv"], "metric": "f1", "tests": ["q1"], "paper": ["tab:main"]}
+        self.e.propose_wiki([self.exp_page(fields=f)])
+        d = self.e.wiki_page("experiments/main-results.md")
+        self.assertEqual(d["page"]["fields"], f)
+        self.e.wiki_act("seen", "experiments/main-results.md", by="j")                 # kept through a status change
+        self.assertEqual(self.e.wiki_page("experiments/main-results.md")["page"]["fields"], f)
+        r = self.e.propose_wiki([self.exp_page(fields="not an object")])["result"]
+        self.assertIn("fields must be an object; removed", r["fixed"][0]["fixed"])
+        self.assertIn("Fields", self.e.wiki_brief(1)["schema"])
+
     def test_bad_quote_and_unknown_ids(self):
         p = self.exp_page(body="The paper says \"a window of 128 steps was used throughout\" [src:tex:sec:setup] [src:file:nope.py].",
                           sources=["file:code/configs/main.yaml", "file:ghost.yaml"])

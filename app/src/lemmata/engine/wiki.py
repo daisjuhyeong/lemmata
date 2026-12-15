@@ -85,6 +85,15 @@ them first.
 5. Link related pages with markdown links to their paths, e.g. [Main results](experiments/main-results.md).
 6. Update, do not duplicate: when a page for the thing exists, propose that page again with the same type and name.
 7. Interpretation is the researcher's: report what the sources say; mark your own reading as "Reading:" so they can check it.
+
+## Fields (structured part of a page; Lemmata's other pages read them)
+Besides the text, give `fields` (a JSON object) on these page types, in the project-map format (project_brief explains it):
+- overview: {"method": {"name", "aliases", "evidence"}, "base": {...} (only for an extension), "goal", "study", "roles", "ignore"}
+- claim: {"id": "q1", "kind": "question|hypothesis", "label": "RQ1", "text": "<one sentence>", "claim": "<paper claim id if stated>",
+  "scope": "base|extension", "evidence": [{"path", "line", "quote"}]}
+- experiment: {"id", "name", "type", "tests": ["q1"], "files": ["results/{dataset}/{method}.csv"], "metric", "lower", "target",
+  "method_column", "dataset_column", "where", "paper": ["tab:main"], "note", "planned", "criteria"}
+Evidence quotes and file patterns are checked like a project map. Other page types need no fields.
 """
 
 
@@ -308,6 +317,8 @@ def render(meta, body):
     for k in ("written_by", "written_at", "confirmed_by", "confirmed_at"):
         if meta.get(k):
             lines.append("%s: %s" % (k, meta[k]))
+    if meta.get("fields"):
+        lines.append("fields: %s" % json.dumps(meta["fields"], ensure_ascii=False, sort_keys=True))
     lines.append("---")
     return "\n".join(lines) + "\n\n" + body.strip() + "\n"
 
@@ -332,6 +343,12 @@ def parse(text):
                     k, v = k.strip(), v.strip()
                     if k == "sources":
                         in_src = True
+                    elif k == "fields":
+                        try:
+                            f = json.loads(v)
+                            meta["fields"] = f if isinstance(f, dict) else {}
+                        except ValueError:
+                            meta["fields"] = {}
                     elif k:
                         meta[k] = v
     return meta, body
@@ -481,7 +498,7 @@ def page(hub, path, sources):
     if p:
         m = p["meta"]
         rows, _c = status({path: p}, sources, {})
-        out["page"] = {"meta": {k: v for k, v in m.items() if k != "sources"}, "body": p["body"], "state": rows[0]["state"],
+        out["page"] = {"meta": {k: v for k, v in m.items() if k not in ("sources", "fields")}, "fields": m.get("fields"), "body": p["body"], "state": rows[0]["state"],
                        "changed": rows[0]["changed"], "missing": rows[0]["missing"],
                        "sources": [{"id": sid, "hash": h, "name": (sources.get(sid) or {}).get("name"), "kind": (sources.get(sid) or {}).get("kind"),
                                     "now": "changed" if sid in rows[0]["changed"] else "missing" if sid in rows[0]["missing"] else "same"} for sid, h in m.get("sources") or []]}
@@ -573,7 +590,14 @@ def check_page(raw, sources):
             texts = [_norm(source_text(sources[s])) for s in keep]
         if not any(_norm(q) in tx for tx in texts if tx):
             problems.append("quote not found in its sources: \"%s\"" % q[:80])
-    page = {"type": t, "name": name, "path": page_path(t, name), "title": title, "summary": " ".join(str(raw.get("summary") or "").split())[:200],
+    fields = raw.get("fields")
+    if fields is not None and not isinstance(fields, dict):
+        dropped.append("fields must be an object; removed")
+        fields = None
+    if fields and len(json.dumps(fields, ensure_ascii=False)) > 20000:
+        dropped.append("fields over 20000 characters; removed")
+        fields = None
+    page = {"type": t, "name": name, "path": page_path(t, name), "title": title, "fields": fields or None, "summary": " ".join(str(raw.get("summary") or "").split())[:200],
             "body": body, "sources": [[s, sources[s]["hash"]] for s in keep]}
     return page, problems[:20], dropped[:20]
 
@@ -585,7 +609,8 @@ def _apply(hub, pg, by, confirmed_by=None, status_word=None):
         raise BadRequest("bad page path")
     dest.parent.mkdir(parents=True, exist_ok=True)
     meta = {"type": pg["type"], "title": pg["title"], "summary": pg.get("summary"), "sources": [tuple(x) for x in pg["sources"]],
-            "status": status_word or ("confirmed" if confirmed_by else "auto"), "written_by": pg.get("by") or by, "written_at": pg.get("at") or now_iso()}
+            "status": status_word or ("confirmed" if confirmed_by else "auto"), "written_by": pg.get("by") or by, "written_at": pg.get("at") or now_iso(),
+            "fields": pg.get("fields")}
     if confirmed_by:
         meta["confirmed_by"], meta["confirmed_at"] = confirmed_by, now_iso()
     tmp = dest.with_name(dest.name + ".tmp")
@@ -649,7 +674,7 @@ def act(hub, action, path=None, body=None, by="you"):
                 continue
             m = p["meta"]
             pg = {"type": m.get("type"), "title": m.get("title"), "summary": m.get("summary"), "path": rel, "body": p["body"],
-                  "sources": [list(x) for x in m.get("sources") or []], "by": m.get("written_by"), "at": m.get("written_at")}
+                  "sources": [list(x) for x in m.get("sources") or []], "by": m.get("written_by"), "at": m.get("written_at"), "fields": m.get("fields")}
             _apply(hub, pg, m.get("written_by"), confirmed_by=by)
         if targets:
             _commit(hub, "seen: %d page(s) by %s" % (len(targets), by))
@@ -662,7 +687,7 @@ def act(hub, action, path=None, body=None, by="you"):
             raise BadRequest("edit needs an existing page and its new text")
         m = p["meta"]
         pg = {"type": m.get("type"), "title": m.get("title"), "summary": m.get("summary"), "path": path, "body": body[:MAX_BODY],
-              "sources": [list(x) for x in m.get("sources") or []], "by": by, "at": now_iso()}
+              "sources": [list(x) for x in m.get("sources") or []], "by": by, "at": now_iso(), "fields": m.get("fields")}
         _apply(hub, pg, by, confirmed_by=by)
         _commit(hub, "edit: %s by %s" % (path, by))
         _log(hub, "edit", path, "by %s" % by)

@@ -2317,7 +2317,9 @@ class Engine:
             return {}
         p = b.get("paper") or {}
         return {"title": p.get("title"), "abstract": p.get("abstract"), "sections": [x.get("name") for x in p.get("sections") or []][:40],
-                "stated": [{"claim": x.get("claim"), "text": x.get("text")} for x in p.get("stated") or []][:40], "repos": b.get("repos")}
+                "stated": [{"claim": x.get("claim"), "text": x.get("text")} for x in p.get("stated") or []][:40], "repos": b.get("repos"),
+                "project_map": (lambda d: d.get("confirmed") or d.get("proposed"))(undmod.load(self.hub)),
+                "map_format": undmod.GUIDE[:6000]}
 
     def wiki_brief(self, page=1):
         src, _w = self._wiki_sources()
