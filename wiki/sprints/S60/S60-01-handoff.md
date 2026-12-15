@@ -26,3 +26,10 @@ Juhyeong (2026-12-15 06:15 UTC): a separate wiki page does not fit Lemmata; the 
 - Home card: what this research is (overview + Update wiki), waiting for you (+ Confirm all), what changed, every page (folded) and source folders.
 - Any wiki page opens in a side panel (`#wk-panel`, Esc/Close) from Home, claim cards and banners.
 - Full suite: 436 passed, 2 skipped. Features doc: https://claude.ai/artifact/Uge1b22b4a1KxUieMKGkys
+
+## S62 (follow-up): experiment pages must name their result files
+Juhyeong (2026-12-15): with the GPU results connected, Claim 4 still said "No results yet". Cause: the alarm-analyzer
+experiment pages had empty `files`, and an update only rewrites stale pages. New rule `wiki.unlinked`: an experiment page
+with no `files` (and no `no_results` reason) while the project has result files goes back on the work list; the brief
+tells Claude to use results READMEs, which may number folders differently from the paper. Open: files in a connected
+location (NAS/ssh mirror) are wiki sources but not graph nodes, so map patterns only match files in the code repository.
