@@ -73,7 +73,8 @@ export function createTable(box, ctx) {
     const sub = r.submission || {};
     switch (k) {
       case 'name': {
-        const b = h('button', { type: 'button', class: 'tb-name', onclick: () => onResearch(r.id) }, h('i'), h('span', null, h('b', null, r.short || r.name), r.title ? h('small', null, r.title) : null));
+        // the name opens the project page; the rest of the row opens its details beside the garden
+        const b = h('span', { class: 'tb-name' }, h('i'), h('span', null, h('a', { href: ((r.links && r.links.lemmata) || '/p/' + encodeURIComponent(r.id) + '/') + '#go=digest', title: 'Open the ' + (r.short || r.name) + ' project' }, h('b', null, r.short || r.name)), r.title ? h('small', null, r.title) : null));
         b.style.setProperty('--c', r.color); return b;
       }
       case 'kind': return tag(KIND[r.kind] || r.kind, 'k-' + r.kind);
