@@ -1,0 +1,247 @@
+"""S58: Feedback, traced. A professor's comment on the demo project: where it lands (writing, tables, experiments, code,
+claims), the researcher's plan, Lemmata's check (not in the plan, what else moves, clashes), Claude's places checked against
+the files, and progress after a commit."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from lemmata.engine.api import Engine  # noqa: E402
+from lemmata.samples.make_feedback_demo import PROFESSOR, build  # noqa: E402
+from lemmata.samples.make_sample import commit  # noqa: E402
+
+STEPS = [
+    {"lane": "code", "text": "Add plain F1 (no point adjustment) next to point-adjusted F1 in the shared scorer", "places": ["l:code:metrics.py:27"]},
+    {"lane": "experiments", "text": "Re-run RQ2 with both metrics", "places": ["n:file:code/results/rq2.csv"]},
+    {"lane": "tables", "text": "Add plain-F1 columns to Table 3", "places": ["n:tex:tab:rq2"]},
+    {"lane": "reply", "text": "Explain 0.5 with the RQ1 sweep", "places": []},
+]
+
+
+class FeedbackTrace(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = build(Path(self.tmp.name) / "demo")
+        self.e = Engine(self.root)
+        self.e.scan()
+        d = self.e.add_review(PROFESSOR, "Prof. Kim", "professor")
+        self.rv = d["reviews"][0]
+        self.p = self.rv["points"][0]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def places(self, p=None):
+        return {x["id"]: x for L in (p or self.p)["trace"]["lanes"] for x in L["places"]}
+
+    def test_where_it_lands(self):
+        self.assertEqual(self.rv["source"], "professor")
+        P = self.places()
+        lanes = {x["lane"] for x in P.values()}
+        self.assertEqual(lanes, {"writing", "tables", "experiments", "code", "claims"})
+        self.assertIn("n:tex:tab:rq2", P)                          # RQ2 -> the table that answers it
+        self.assertIn("n:file:code/results/rq2.csv", P)            # the table -> its result file
+        self.assertIn("l:paper:main.tex:10", P)                    # the abstract quotes 0.82 from Table 3
+        self.assertIn("Quotes 0.82", P["l:paper:main.tex:10"]["why"])
+        self.assertIn("l:code:configs/eval.yaml:3", P)             # threshold: 0.5
+        self.assertTrue(any(k.startswith("l:code:metrics.py") for k in P))   # point_adjust
+        self.assertIn("c:rq:RQ2", P)
+        self.assertNotIn("n:tex:sec:conclusion", P)                # "RQ2's conclusion" is not the Conclusion section
+
+    def test_plan_check_accept_progress(self):
+        with self.assertRaises(Exception):
+            self.e.set_feedback_plan(self.p["id"], [{"lane": "telepathy", "text": "x"}])
+        d = self.e.set_feedback_plan(self.p["id"], STEPS)
+        p = d["reviews"][0]["points"][0]
+        C = p["trace"]["check"]
+        missed = {x["id"] for x in C["missed"]}
+        self.assertIn("l:paper:main.tex:10", missed)               # the abstract number is not in the plan
+        self.assertNotIn("n:tex:tab:rq2", missed)
+        kinds = [x["kind"] for x in C["clashes"]]
+        self.assertIn("shared", kinds)                             # metrics.py also feeds Table 2 (RQ1)
+        self.assertTrue(any("Table 2" in x["text"] for x in C["clashes"] if x["kind"] == "shared"))
+        self.assertIn("decision", kinds)                           # the earlier switch to point-adjusted F1
+        self.assertIn("claim", kinds)
+        mv = {m["step"]: m["rows"] for m in C["moves"]}
+        s1 = p["plan"]["steps"][0]["id"]
+        names = [r["name"] for r in mv[s1]]
+        self.assertIn("Table 3", names)
+        self.assertLess(names.index("results/rq2.csv"), names.index("Table 3"))      # in the order it is redone
+        # leave a place as is: it leaves the "not in your plan" list
+        d = self.e.leave_feedback_place(self.p["id"], "l:paper:main.tex:10", "the abstract keeps F1-PA")
+        self.assertNotIn("l:paper:main.tex:10", {x["id"] for x in d["reviews"][0]["points"][0]["trace"]["check"]["missed"]})
+        # accept: one task per step, in order
+        d = self.e.accept_feedback_plan(self.p["id"])
+        p = d["reviews"][0]["points"][0]
+        self.assertEqual(p["state"], "accepted")
+        tasks = self.e.tasks()["tasks"]
+        self.assertEqual(len(tasks), 4)
+        self.assertIn("step 1 of 4", tasks[0]["text"])
+        prog = {x["step"]: x["state"] for x in p["trace"]["progress"]}
+        self.assertEqual(prog[s1], "not yet")
+        # the researcher changes the scorer and commits; after a scan step 1 shows it changed
+        code = self.root / "code"
+        commit(code, "add plain F1", "2026-12-15T11:00:00", {"metrics.py": (code / "metrics.py").read_text() + "\nBOTH = ('f1', 'f1_point_adjusted')\n"})
+        self.e.scan()
+        p = self.e.reviews()["reviews"][0]["points"][0]
+        prog = {x["step"]: x for x in p["trace"]["progress"]}
+        self.assertEqual(prog[s1]["state"], "changed")
+        self.assertEqual(prog[s1]["changed"], ["metrics.py"])
+
+    def test_claude_places_and_notes_are_checked(self):
+        self.e.set_feedback_plan(self.p["id"], STEPS)
+        b = self.e.trace_brief(1)
+        self.assertIn("Do not write a plan", b["guide"])
+        self.assertTrue(any(f.endswith("plot_rank.py") for f in b["code_files"]))
+        self.assertEqual(b["points"][0]["plan"][0]["lane"], "code")
+        n = self.e.propose_trace([{"point": self.p["id"],
+            "places": [{"path": "code:plot_rank.py", "line": 8, "quote": "csv.DictReader(open(\"results/rq2.csv\"))", "lane": "code", "why": "Fig. 1 reads it."},
+                       {"path": "main.tex", "line": 3, "quote": "not anywhere in the paper", "lane": "writing"}],
+            "notes": [{"kind": "gap", "text": "The conclusion also claims stability."},
+                      {"kind": "already_there", "text": "Table 2 already sweeps the threshold.", "where": [{"path": "main.tex", "line": 45, "quote": "Scores move by less than 0.05"}]},
+                      {"kind": "risk", "text": "no evidence", "where": [{"path": "main.tex", "quote": "made up words here"}]}]},
+            {"point": "p999", "places": []}])["notes"]
+        self.assertTrue(any("is not in main.tex" in x for x in n), n)
+        self.assertTrue(any("unknown point" in x for x in n), n)
+        self.assertTrue(any("dropped note 3" in x for x in n), n)
+        p = self.e.reviews()["reviews"][0]["points"][0]
+        P = self.places(p)
+        self.assertEqual(P["l:code:plot_rank.py:8"]["source"], "Claude")
+        cl = [x for x in p["trace"]["check"]["clashes"] if x["kind"].startswith("claude:")]
+        self.assertEqual(len(cl), 2)
+        self.assertFalse(cl[0]["stale"])
+        self.e.set_feedback_plan(self.p["id"], STEPS[:2])          # the plan changed after Claude read it
+        p = self.e.reviews()["reviews"][0]["points"][0]
+        self.assertTrue(all(x["stale"] for x in p["trace"]["check"]["clashes"] if x["kind"].startswith("claude:")))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class FeedbackWiki(unittest.TestCase):
+    """S61: the premise check and decisions from the research wiki (S59)."""
+
+    def setUp(self):
+        from lemmata.samples.make_feedback_demo import write_wiki
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = build(Path(self.tmp.name) / "demo")
+        self.e = Engine(self.root)
+        self.e.scan()
+        write_wiki(self.e)
+        self.p = self.e.add_review(PROFESSOR, "Prof. Kim", "professor")["reviews"][0]["points"][0]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def point(self):
+        return self.e.reviews()["reviews"][0]["points"][0]
+
+    def test_no_wiki_no_premise(self):
+        tmp = tempfile.TemporaryDirectory()
+        root = build(Path(tmp.name) / "demo")
+        e = Engine(root)
+        e.scan()
+        p = e.add_review(PROFESSOR, "Prof. Kim", "professor")["reviews"][0]["points"][0]
+        self.assertFalse(p["trace"]["wiki"]["built"])
+        self.assertIsNone(p["trace"]["wiki"]["premise"])
+        tmp.cleanup()
+
+    def test_pages_on_the_map_and_premises_checked(self):
+        W = self.p["trace"]["wiki"]
+        paths = [w["path"] for w in W["pages"]]
+        self.assertIn("claims/rq2-ranking-stable.md", paths)
+        self.assertIn("decisions/point-adjusted-f1.md", paths)
+        claims = {x["id"] for L in self.p["trace"]["lanes"] if L["id"] == "claims" for x in L["places"]}
+        self.assertIn("w:claims/rq2-ranking-stable.md", claims)
+        b = self.e.trace_brief(1)
+        self.assertIn("premises", b["guide"])
+        self.assertTrue(b["points"][0]["wiki_pages"])
+        n = self.e.propose_trace([{"point": self.p["id"], "premises": [
+            {"premise": "RQ2's conclusion rests on point-adjusted F1", "verdict": "holds", "why": "claim page",
+             "pages": ["claims/rq2-ranking-stable.md", "decisions/point-adjusted-f1.md"], "where": [{"path": "main.tex", "line": 59, "quote": "reports point-adjusted F1 per dataset"}]},
+            {"premise": "The threshold is not justified", "verdict": "addressed", "pages": ["experiments/rq1-threshold-sensitivity.md"],
+             "where": [{"path": "main.tex", "line": 45, "quote": "Scores move by less than 0.05"}]},
+            {"premise": "No baseline is strong", "verdict": "conflicts", "pages": ["claims/nope.md"], "where": [{"path": "main.tex", "quote": "words that are nowhere"}]},
+            {"premise": "bad", "verdict": "maybe"}]}])["notes"]
+        self.assertTrue(any("no applied wiki page claims/nope.md" in x for x in n), n)
+        self.assertTrue(any("dropped premise 4" in x for x in n), n)
+        pr = self.point()["trace"]["wiki"]["premise"]["items"]
+        self.assertEqual([x["verdict"] for x in pr], ["holds", "addressed", "unknown"])
+        self.assertEqual(pr[2]["was"], "conflicts")
+        # the decision page's source changes: its page is out of date, and the verdict that used it is not used any more
+        code = self.root / "code"
+        commit(code, "tidy settings", "2026-12-15T12:00:00", {"configs/eval.yaml": (code / "configs/eval.yaml").read_text() + "# tidy\n"})
+        self.e.scan()
+        pr = self.point()["trace"]["wiki"]["premise"]["items"]
+        self.assertEqual(pr[0]["verdict"], "stale")
+        self.assertEqual(pr[0]["was"], "holds")
+        self.assertEqual(pr[1]["verdict"], "addressed")
+
+    def test_decision_comes_from_the_wiki(self):
+        d = self.e.set_feedback_plan(self.p["id"], STEPS)
+        cl = d["reviews"][0]["points"][0]["trace"]["check"]["clashes"]
+        kinds = [x["kind"] for x in cl]
+        self.assertIn("wiki_decision", kinds)
+        self.assertNotIn("decision", kinds)          # the commit-message guess gives way to the wiki's decision page
+        self.assertIn("Main metric is point-adjusted F1", next(x["text"] for x in cl if x["kind"] == "wiki_decision"))
+
+
+class FeedbackDigest(unittest.TestCase):
+    """S62: the check, digested: needs-you lines with a why, one card per step, weak word matches folded; nothing dropped."""
+    PLAN = [
+        {"lane": "code", "text": "Add plain F1 next to point-adjusted F1 in the shared scorer", "places": ["l:code:metrics.py:27", "l:code:eval_common.py:1"]},
+        {"lane": "experiments", "text": "Re-run RQ2 with both metrics", "places": ["n:run:code/rq2_main", "n:file:code/results/rq2.csv"]},
+        {"lane": "writing", "text": "Point to the RQ1 threshold sweep from the setup section", "places": ["l:paper:main.tex:27"]}]
+
+    def setUp(self):
+        from lemmata.samples.make_feedback_demo import write_wiki
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = build(Path(self.tmp.name) / "demo")
+        self.e = Engine(self.root)
+        self.e.scan()
+        write_wiki(self.e)
+        self.p = self.e.add_review(PROFESSOR, "Prof. Kim", "professor")["reviews"][0]["points"][0]
+        self.e.set_feedback_plan(self.p["id"], self.PLAN)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check(self):
+        return self.e.reviews()["reviews"][0]["points"][0]["trace"]["check"]
+
+    def test_needs_cards_weak(self):
+        C = self.check()
+        G = C["digest"]
+        kinds = [n["kind"] for n in G["needs"]]
+        self.assertEqual(kinds[:2], ["decision", "shared"])
+        self.assertIn("Table 2 (RQ1)", G["needs"][1]["why"])
+        num = next(n for n in G["needs"] if n["kind"] == "number" and "Table 3" in n["why"])
+        self.assertIn("main.tex:10", num["why"])
+        self.assertEqual(num["fixes"][0]["label"], "Add to step 2")       # the step that re-runs Table 3
+        self.assertEqual([c["n"] for c in G["cards"]], [1, 2, 3])
+        self.assertIn("RQ2", G["cards"][1]["recheck"])
+        weak = {x["id"] for x in G["weak"]}
+        self.assertIn("l:paper:main.tex:21", weak)
+        self.assertNotIn("l:paper:main.tex:10", weak)                    # quotes a number: never folded
+        # nothing dropped: every missed place is folded, in a needs line, or downstream of a step
+        shown = weak | {i for n in G["needs"] for f in n["fixes"] for i in f.get("places") or []} | {r["id"] for c in G["cards"] for r in c["rows"]}
+        for x in C["missed"]:
+            self.assertIn(x["id"], shown, x["name"])
+
+    def test_fixes(self):
+        G = self.check()["digest"]
+        dec = G["needs"][0]
+        self.e.leave_feedback_place(self.p["id"], dec["key"], "added a step")
+        G2 = self.check()["digest"]
+        self.assertNotIn(dec["key"], [n["key"] for n in G2["needs"]])
+        self.assertEqual(G2["resolved"], 1)
+        num = next(n for n in G2["needs"] if n["kind"] == "number" and "Table 3" in n["why"])
+        add = num["fixes"][0]
+        plan = [dict(s) for s in self.PLAN]
+        plan[1] = dict(plan[1], places=plan[1]["places"] + add["places"])
+        self.e.set_feedback_plan(self.p["id"], plan)
+        G3 = self.check()["digest"]
+        self.assertFalse(any(n["kind"] == "number" and "Table 3" in n["why"] for n in G3["needs"]))

@@ -2110,7 +2110,7 @@ function usedByText(nid) {
    (closed by default) until their content has moved; MERGED_INTO says which page lights up for them. Nothing is deleted:
    the trail and its records stay (the founder: seeing the history is very important). */
 const SIDE = [
-  ['plant', null, [['digest', 'Home'], ['ready', 'Ready to submit?'], ['reviews', 'Reviews']]],
+  ['plant', null, [['digest', 'Home'], ['ready', 'Ready to submit?'], ['reviews', 'Feedback']]],
   ['roots', 'Roots', [['baselines', 'Related works']], 'prior work'],      // S55 (founder, 2026-12-14: related works are "one of the most important parts in research"): Baselines became Related works, the plant's roots, with the baseline cards inside it
   ['stem', 'Stem & branches', [['experiments', 'Thesis'], ['setup', 'Setup']], 'experiments'],
   ['leaves', 'Leaves & flowers', [['review', 'Review'], ['latex', 'LaTeX']], 'writing'],
