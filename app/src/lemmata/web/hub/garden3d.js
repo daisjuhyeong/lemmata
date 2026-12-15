@@ -83,6 +83,7 @@ export function growPlant(r, opts) {
   soilTop.rotation.x = -Math.PI / 2; soilTop.position.y = 0.38; grp.add(soilTop);
 
   const plant = new THREE.Group(); plant.position.y = 0.38; grp.add(plant);
+  if (r.stage === 'seed') return plantSeed(r, grp, plant, picks, tint);
   const kind = r.kind === 'survey' ? 'fern' : r.kind === 'benchmark' ? 'cactus' : 'tree';
   const branches = (r.plant && r.plant.branches && r.plant.branches.length) ? r.plant.branches : [{ id: '_bud', label: '', text: 'No claims yet', stage: 'hypothesis', leaves: [] }];
   const vigor = 0.45 + 0.55 * exp;
@@ -287,6 +288,33 @@ export function growPlant(r, opts) {
   const scale = 0.85 + 0.25 * clamp((r.score || 0) / 100, 0, 1);
   grp.scale.setScalar(scale);
   return { group: grp, picks, tips, sway, height: (kind === 'fern' ? 1.6 : kind === 'cactus' ? 2.2 : 2.6) * scale };
+}
+
+/* A research at the very beginning (ideation) is a seed lying on the dirt: no stem, branches or leaves yet (founder,
+   2026-12-15: "I don't think a plant should be there, rather just a seed on the dirt"). Claims stay listed beside the
+   pot; they grow as branches once the idea is fixed. */
+function plantSeed(r, grp, plant, picks, tint) {
+  const R = rng(hash(r.id + ':seed'));
+  const soil = new THREE.MeshStandardMaterial({ color: 0x5a412d, roughness: 1 });
+  const mound = new THREE.Mesh(new THREE.SphereGeometry(0.3, 28, 12, 0, TAU, 0, Math.PI / 2), soil);
+  mound.scale.set(1, 0.16, 1); mound.receiveShadow = true; mound.userData = { type: 'plant', rid: r.id };
+  plant.add(mound); picks.push(mound);
+  for (let k = 0; k < 7; k++) {      // a few crumbs of earth around it
+    const c = new THREE.Mesh(new THREE.SphereGeometry(0.018 + 0.016 * R(), 5, 4), soil);
+    const a = R() * TAU, d = 0.14 + 0.18 * R();
+    c.position.set(Math.cos(a) * d, 0.012, Math.sin(a) * d); c.rotation.set(R() * 3, R() * 3, R() * 3); plant.add(c);
+  }
+  const seedMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0x9a6b3f).lerp(tint, 0.18), roughness: 0.55, metalness: 0.02 });
+  const seed = new THREE.Group(); seed.position.set(0.02, 0.075, 0); seed.rotation.set(0.25, R() * TAU, 0.5 + 0.2 * R()); plant.add(seed);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.15, 28, 20), seedMat);
+  body.scale.set(1, 0.62, 0.72); body.castShadow = true; body.userData = { type: 'plant', rid: r.id };
+  seed.add(body); picks.push(body);
+  const seam = new THREE.Mesh(new THREE.TorusGeometry(0.148, 0.006, 6, 40, Math.PI), new THREE.MeshStandardMaterial({ color: new THREE.Color(0xe8d3ad).lerp(tint, 0.25), roughness: 0.6 }));
+  seam.scale.set(1, 0.62, 1); seam.rotation.x = Math.PI / 2; seam.position.y = 0.002; seed.add(seam);
+  const tip = new THREE.Vector3(0.02, 0.19, 0);      // where "you are here" points on the pot beside a project page
+  const scale = 0.85 + 0.25 * clamp((r.score || 0) / 100, 0, 1);
+  grp.scale.setScalar(scale);
+  return { group: grp, picks, tips: [], sway: [], height: 0.75 * scale, seed: tip.clone().add(plant.position) };
 }
 
 /* ------------------------------------------------------------------ the garden */

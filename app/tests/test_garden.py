@@ -454,6 +454,11 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual((r["phase"], r["phase_auto"], r["phase_word"]), ("drafting", "ideation", "Drafting"))
         self.assertIn("Set by you", r["phase_why"])
         self.assertEqual(GH.phase(row(), "nonsense")["phase"], "ideation")
+        # the very beginning is a seed on the dirt, not a plant, whatever the checklist score (founder, 2026-12-15)
+        r = GH.phase(dict(row(), stage="sprout", ready=True))
+        self.assertEqual((r["phase"], r["stage"], r["ready"]), ("ideation", "seed", False))
+        self.assertEqual(GH.phase(dict(row(done=("d_core",)), stage="sprout"))["stage"], "sprout")
+        self.assertEqual(GH.phase(dict(row(done=("d_core",)), stage="leafing"), "ideation")["stage"], "seed")      # set by the researcher
 
     def test_phase_action(self):
         class D:

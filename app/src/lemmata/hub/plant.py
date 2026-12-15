@@ -42,6 +42,7 @@ def one(mgr, user, owner, data, pid):
            "plant": gd["plant"], "care": gd.get("care") or [], "stale": stale, "deadlines": gd.get("deadlines") or [],
            "venue": gd.get("target_venue")}
     gardenhub.lifecycle(row, pref.get("submission"))
+    gardenhub.phase(row, pref.get("phase"))       # the same phase as the garden; ideation draws a seed
     cal = gardenhub.calendar([row], g)
     row["alert"] = gardenhub.due_soon(cal, pid, date.today().isoformat())    # the same star as the garden
     # the garden's calendar items for this research (goals, milestones, the submission's next date), so the project's own
