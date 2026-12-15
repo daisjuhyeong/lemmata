@@ -1973,7 +1973,7 @@ function restoreUI() {
   if (u) {
     Object.assign(S, { leftOpen: u.leftOpen !== false, rightOpen: u.rightOpen !== false, leftW: u.leftW || 260, rightW: u.rightW || 300, treeOpen: u.treeOpen || {} });
     if (u.gf) { Object.assign(S.gf, u.gf); S.hadGf = true; }
-    S.tabs = (u.tabs || []).filter(t => ['changes', 'graph', 'item', 'node', 'checks', 'history', 'digest', 'review', 'claims', 'timeline', 'experiments', 'setup', 'tasks', 'ask', 'faq', 'notation', 'numbers', 'survey', 'ready', 'baselines', 'settings', 'latex', 'reviews', 'wiki'].includes(t.k)); S.active = u.active != null ? u.active : 0;
+    S.tabs = (u.tabs || []).filter(t => ['changes', 'graph', 'item', 'node', 'checks', 'history', 'digest', 'review', 'claims', 'timeline', 'experiments', 'setup', 'tasks', 'ask', 'faq', 'notation', 'numbers', 'survey', 'ready', 'baselines', 'settings', 'latex', 'reviews'].includes(t.k)); S.active = u.active != null ? u.active : 0;
   }
   if (window.LEMMATA_EMBED) { const act = S.tabs[S.active]; S.tabs = S.tabs.filter(t => BENCH_PAGES.includes(t.k)); S.active = Math.max(0, S.tabs.indexOf(act)); }
   if (!S.tabs.length) { S.tabs = [{ k: window.LEMMATA_EMBED ? 'setup' : 'digest' }]; S.active = 0; }
@@ -1999,7 +1999,7 @@ const TAB_GLYPH = { digest: '',  changes: '◔', graph: '◉', checks: '!', hist
    detail of one item or file); every other page opens on the website. This lives here, not in the extension, because the
    hub updates itself and the extension does not. */
 const BENCH_PAGES = ['experiments', 'setup', 'item', 'node'];
-const GO_PAGES = ['digest', 'wiki', 'experiments', 'setup', 'review', 'reviews', 'history', 'claims', 'survey', 'ready', 'baselines', 'numbers', 'changes', 'checks', 'graph', 'timeline', 'notation', 'tasks', 'latex', 'ask', 'settings'];
+const GO_PAGES = ['digest', 'experiments', 'setup', 'review', 'reviews', 'history', 'claims', 'survey', 'ready', 'baselines', 'numbers', 'changes', 'checks', 'graph', 'timeline', 'notation', 'tasks', 'latex', 'ask', 'settings'];
 function openOnSite(k) {
   const site = window.LEMMATA_EMBED && window.LEMMATA_EMBED.site;
   if (!site) { toast('That page is on the Lemmata website.'); return; }
@@ -2116,7 +2116,7 @@ const SIDE = [
   ['leaves', 'Leaves & flowers', [['review', 'Review'], ['latex', 'LaTeX']], 'writing'],
   ['records', 'Growth record', [['history', 'Trail']], 'what changed'],
 ];
-const SIDE_MORE = [['wiki', 'Wiki pages'], ['graph', 'Graph'], ['numbers', 'Key numbers'], ['checks', 'Checks'], ['notation', 'Notation'], ['changes', 'Changes'], ['timeline', 'Growth'], ['tasks', 'Tasks'], ['ask', 'Ask']];
+const SIDE_MORE = [['graph', 'Graph'], ['numbers', 'Key numbers'], ['checks', 'Checks'], ['notation', 'Notation'], ['changes', 'Changes'], ['timeline', 'Growth'], ['tasks', 'Tasks'], ['ask', 'Ask']];
 const MERGED_INTO = { numbers: 'review', checks: 'review', notation: 'review', tasks: 'digest', ask: 'digest', graph: 'experiments', timeline: 'history', changes: 'history', survey: 'review' };
 /* Where each page is on the plant: the pot on the right turns there and marks it (founder: "show where I am on each page, for fun"). */
 const SPOTS = {
@@ -2147,7 +2147,7 @@ function renderLeft() {
   const t = S.tabs[S.active], cur = t ? t.k : null;
   const nb = RX.numbers && RX.numbers.counts ? RX.numbers.counts : null;
   const sv = RX.survey && RX.survey.counts ? RX.survey.counts : null;
-  const n = { survey: sv ? sv.differs + sv.still + sv.check + sv.list : 0, changes: M.todo || 0, checks: ((S.findings && S.findings.findings) || []).length, tasks: RX.tasks && RX.tasks.counts ? RX.tasks.counts.open || 0 : 0, numbers: nb ? nb.mismatch + nb.missing + nb.gap + nb.proposed : 0, baselines: (RX.baselines && RX.baselines.counts ? RX.baselines.counts.proposed : 0) || (RX.related && RX.related.counts ? RX.related.counts.experimented_unconfirmed : 0), latex: RX.latex && RX.latex.counts ? RX.latex.counts.stale + RX.latex.counts.open : 0, reviews: RX.reviews && RX.reviews.counts ? RX.reviews.counts.open + RX.reviews.soundness.counts.open : 0, wiki: RX.wiki && RX.wiki.counts ? RX.wiki.counts.pending + RX.wiki.counts.stale : 0 };
+  const n = { survey: sv ? sv.differs + sv.still + sv.check + sv.list : 0, changes: M.todo || 0, checks: ((S.findings && S.findings.findings) || []).length, tasks: RX.tasks && RX.tasks.counts ? RX.tasks.counts.open || 0 : 0, numbers: nb ? nb.mismatch + nb.missing + nb.gap + nb.proposed : 0, baselines: (RX.baselines && RX.baselines.counts ? RX.baselines.counts.proposed : 0) || (RX.related && RX.related.counts ? RX.related.counts.experimented_unconfirmed : 0), latex: RX.latex && RX.latex.counts ? RX.latex.counts.stale + RX.latex.counts.open : 0, reviews: RX.reviews && RX.reviews.counts ? RX.reviews.counts.open + RX.reviews.soundness.counts.open : 0, digest: RX.wiki && RX.wiki.counts ? RX.wiki.counts.pending : 0 };      // S60-02: wiki pages waiting for you show on Home
   ['digest', 'experiments', 'setup', 'review'].forEach(k => { n[k] = navBadge(k); });
   const go = k => k === 'search' ? quickSwitcher() : openTab(k);
   const onKey = SIDE_KEYS.has(cur) ? cur : MERGED_INTO[cur] || NAV_OF[cur] || null;      // a sub-page (a claim, a file, a merged page) lights the page it belongs to

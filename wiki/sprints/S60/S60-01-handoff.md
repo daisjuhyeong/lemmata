@@ -19,3 +19,10 @@ not a separate page, and to compare both versions side by side (PR 24 = separate
 - Tests: `test_wiki.py` GroundTest (19 wiki tests pass), shell + UI token tests pass. Full suite not re-run.
 - Open: rule facts (graph, hashes, runs, key numbers, checks) stay raw by design; ADR-019 to be extended
   after Juhyeong compares the two previews.
+
+## S60-02 (same PR): no wiki page
+Juhyeong (2026-12-15 06:15 UTC): a separate wiki page does not fit Lemmata; the wiki is the background.
+- Wiki removed from the sidebar and More; an old saved wiki tab lands on Home.
+- Home card: what this research is (overview + Update wiki), waiting for you (+ Confirm all), what changed, every page (folded) and source folders.
+- Any wiki page opens in a side panel (`#wk-panel`, Esc/Close) from Home, claim cards and banners.
+- Full suite: 436 passed, 2 skipped. Features doc: https://claude.ai/artifact/Uge1b22b4a1KxUieMKGkys
