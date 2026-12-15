@@ -165,3 +165,4 @@ date | agent | operation | files touched | note
 2026-12-15 | claude | build | web/wiki.js, web/app.js, web/app.css, tests/test_s47_shell.py | S60-02: no wiki page; Home card + side panel
 2026-12-15 | lead (project thread) | build | app/src/lemmata/engine/trace.py, app/src/lemmata/web/{reviews.js,app.css}, app/tests/test_feedback_trace.py, wiki/sprints/S62/ | S62: Feedback check digested: needs-you lines (one why each, opens to fixes), one card per step, weak word matches folded, full lists one click away; merged next (PR 24/25). 449 OK.
 2026-12-15 | claude | build | web/research.js, tests/test_s61_branch.py | S61: code branch picker in project Settings
+2026-12-15 | claude | build | engine/wiki.py, web/wiki.js, tests/test_wiki.py | S62: experiment pages without result files go back on the wiki work list

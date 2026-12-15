@@ -139,6 +139,21 @@ class WikiTest(unittest.TestCase):
         self.assertEqual((m2["status"], m2["confirmed_by"]), ("confirmed", "juhyeong"))
         self.assertEqual(self.e.wiki()["counts"]["pending"], 0)
 
+    def test_experiment_without_result_files_goes_back_on_the_list(self):
+        # S62: results exist (code/results/f1.csv, the nas results folder) but the page names none of them
+        self.e.propose_wiki([self.exp_page(fields={"id": "main", "tests": ["q1"], "paper": ["tab:main"], "planned": True})])
+        v = self.e.wiki()
+        self.assertEqual(v["unlinked"], ["experiments/main-results.md"])
+        self.assertEqual(v["counts"]["unlinked"], 1)
+        self.assertGreaterEqual(v["counts"]["queue"], 1)
+        b = self.e.wiki_brief()
+        self.assertEqual(b["unlinked"], ["experiments/main-results.md"])
+        self.assertIn("name no result files", b["work"])
+        self.e.propose_wiki([self.exp_page(fields={"id": "main", "tests": ["q1"], "files": ["results/f1.csv"]})])
+        self.assertEqual(self.e.wiki()["unlinked"], [])
+        self.e.propose_wiki([self.exp_page(fields={"id": "main", "planned": True, "no_results": "not run yet"})])
+        self.assertEqual(self.e.wiki()["unlinked"], [])
+
     def test_fields_round_trip(self):
         f = {"id": "main", "files": ["results/f1.csv"], "metric": "f1", "tests": ["q1"], "paper": ["tab:main"]}
         self.e.propose_wiki([self.exp_page(fields=f)])

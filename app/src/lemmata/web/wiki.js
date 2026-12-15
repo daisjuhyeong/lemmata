@@ -160,7 +160,7 @@ function wkKnowsCard() {
   const sec = h('section', { class: 'dsec wk-knows' }, h('h3', null, 'What this research is'),
     ov ? h('p', null, open(ov), ov.summary ? ' · ' + ov.summary : '') : h('p', { class: 'muted small' }, D.built ? 'No overview page yet.' : 'Lemmata has not read this research yet. Your own Claude reads the code, paper, runs and folders; Lemmata checks every citation and quote.'),
     h('div', { class: 'btnrow' }, agRun('wiki', {}, D.built ? 'Update wiki' : 'Read my research'),
-      h('span', { class: 'muted small' }, D.built ? c.pages + ' pages · ' + c.stale + ' stale · ' + c.unseen + ' changed, not checked · also updates each night' : '')));
+      h('span', { class: 'muted small' }, D.built ? c.pages + ' pages · ' + c.stale + ' stale · ' + c.unseen + ' changed, not checked' + (c.unlinked ? ' · ' + c.unlinked + ' experiment page' + (c.unlinked === 1 ? '' : 's') + ' not linked to result files yet' : '') + ' · also updates each night' : '')));
   if (D.pending.length) sec.append(h('h4', null, 'Waiting for you ', h('span', { class: 'hm-n' }, String(D.pending.length))),
     h('ul', { class: 'wk-list' }, D.pending.map(p => h('li', null, open(p), h('span', { class: 'muted small' }, ' · ' + (p.remove ? 'remove' : (p.problems && p.problems.length ? p.problems[0] : WK_TYPE[p.type] || p.type)))))),
     h('div', { class: 'btnrow' }, h('button', { class: 'btn sm', onclick: () => wkPost({ action: 'confirm_all' }, 'All confirmed.') }, 'Confirm all')));

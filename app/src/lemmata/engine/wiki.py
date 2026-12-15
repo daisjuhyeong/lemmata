@@ -92,7 +92,7 @@ Besides the text, give `fields` (a JSON object) on these page types, in the proj
 - claim: {"id": "q1", "kind": "question|hypothesis", "label": "RQ1", "text": "<one sentence>", "claim": "<paper claim id if stated>",
   "scope": "base|extension", "evidence": [{"path", "line", "quote"}]}
 - experiment: {"id", "name", "type", "tests": ["q1"], "files": ["results/{dataset}/{method}.csv"], "metric", "lower", "target",
-  "method_column", "dataset_column", "where", "paper": ["tab:main"], "note", "planned", "criteria"}
+  "method_column", "dataset_column", "where", "paper": ["tab:main"], "note", "planned", "no_results", "criteria"}
 Evidence quotes and file patterns are checked like a project map. Other page types need no fields.
 """
 
@@ -462,6 +462,21 @@ def status(pages, sources, pending):
     return rows, cand
 
 
+def unlinked(pages, sources):
+    """Experiment pages that name no result files while the project has some (S62, founder 2026-12-15: the GPU results were
+    connected but Claim 4 still said "No results yet"). Rules only: such a page goes back on the work list until its `files`
+    field points at the files that hold its tables and figures, or it says why there are none (`planned`)."""
+    if not any(s["kind"] in ("result", "data") or (s["kind"] == "location" and s.get("role") == "results") for s in sources.values()):
+        return []
+    out = []
+    for rel, p in sorted(pages.items()):
+        m = p["meta"]
+        f = m.get("fields") or {}
+        if m.get("type") == "experiment" and not f.get("files") and not f.get("no_results"):
+            out.append(rel)
+    return out
+
+
 def load_pending(hub):
     d = hub.read_json(PENDING, None)
     if not isinstance(d, dict) or not isinstance(d.get("pages"), dict):
@@ -474,15 +489,16 @@ def view(hub, sources, warnings, jobs=None):
     pend = load_pending(hub)["pages"]
     rows, cand = status(pages, sources, pend)
     stale = [r for r in rows if r["state"] == "stale"]
-    counts = {"pages": len(rows), "stale": len(stale), "pending": len(pend), "candidates": len(cand),
+    unl = unlinked(pages, sources)
+    counts = {"pages": len(rows), "stale": len(stale), "pending": len(pend), "candidates": len(cand), "unlinked": len(unl),
               "unseen": sum(1 for r in rows if r["auto"] and r["state"] != "stale"), "sources": len(sources)}
-    counts["queue"] = (counts["stale"] + counts["candidates"]) if (rows or pend) else (1 if sources else 0)
+    counts["queue"] = (counts["stale"] + counts["candidates"] + counts["unlinked"]) if (rows or pend) else (1 if sources else 0)
     locs = load_locations(hub)["locations"]
     by_kind = {}
     for s in sources.values():
         by_kind[s["kind"]] = by_kind.get(s["kind"], 0) + 1
     return {"schema": SCHEMA, "built": bool(rows or pend), "counts": counts, "pages": rows,
-            "pending": [dict(v, path=k) for k, v in sorted(pend.items())], "candidates": cand[:300],
+            "pending": [dict(v, path=k) for k, v in sorted(pend.items())], "candidates": cand[:300], "unlinked": unl,
             "locations": [dict(l, files=sum(1 for k in sources if k.startswith("loc:%s/" % l["id"]))) for l in locs],
             "warnings": warnings, "sources_by_kind": by_kind, "types": {t: {"folder": TYPES[t][0], "confirm": TYPES[t][1]} for t in TYPES},
             "history": history(hub, limit=15)}
@@ -520,11 +536,17 @@ def brief(hub, sources, project_name, overview, page_no=1):
         schema = (root / "SCHEMA.md").read_text(encoding="utf-8", errors="replace")[:12000]
         stale = [{"path": r["path"], "title": r["title"], "changed": r["changed"][:40], "missing": r["missing"][:40]} for r in rows if r["state"] == "stale"]
         locs = [{"id": l["id"], "role": l["role"], "folder": str(location_root(hub, l)), "note": l.get("note")} for l in load_locations(hub)["locations"]]
+        unl = unlinked(pages, sources)
         work = ("Build the wiki from scratch: an overview page first, then a page per claim, experiment, method and dataset the sources show."
                 if not rows else "Update the wiki: rewrite every stale page from its changed sources, and add or extend pages for the uncited candidates that matter. Leave pages that are not stale alone.")
+        if unl:
+            work += (" These experiment pages name no result files although the project has result files: %s. For each, find the files that hold its "
+                     "tables and figures (read any README or index in the results folders that maps paper tables and figures to folders; folder names may "
+                     "not follow the paper's numbering), set fields.files to patterns relative to the code repository (e.g. results/paper/RQ1/**/*.csv), "
+                     "cite those files, and drop planned. If it truly has no result files yet, keep planned true and set fields.no_results to the reason." % ", ".join(unl))
         return {"page": 1, "pages": n_pages, "next_page": 2, "project": project_name, "schema": schema, "work": work,
                 "index": [{"path": r["path"], "type": r["type"], "title": r["title"], "summary": r["summary"], "state": r["state"]} for r in rows],
-                "stale": stale, "candidates": cand[:200], "candidates_total": len(cand), "locations": locs, "overview": overview,
+                "stale": stale, "unlinked": unl, "candidates": cand[:200], "candidates_total": len(cand), "locations": locs, "overview": overview,
                 "how_to_submit": "Call propose_wiki_pages with pages=[{type, name (a short slug; ignored for overview), title, summary, body, sources:[ids]}]. "
                                  "Read a current page with wiki_page. Use Read, Grep and Glob on the absolute paths in the catalogue and in locations."}
     k = page_no - 2
