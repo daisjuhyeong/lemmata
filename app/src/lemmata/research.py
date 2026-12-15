@@ -23,6 +23,7 @@ from .engine.venue import GUIDE
 MODEL = "claude-opus-5-5"
 JOB_STORE = "venue_job.json"
 TIMEOUT = 20 * 60               # seconds a run may take
+WIKI_TIMEOUT = 50 * 60          # S59: building a whole project's wiki reads many files
 MAX_TURNS = 8                    # API: resumed (pause_turn) requests at most
 KEY_RE = re.compile(r"^sk-ant-[A-Za-z0-9_\-]{20,200}$")
 CLAUDE_PLACES = ("~/.local/bin/claude", "~/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude")
@@ -252,7 +253,7 @@ def start(app, backend):
 # task. Proposals still go through the engine's rules and wait for the researcher to confirm, as when pasted by hand.
 READ_TOOLS = ("explain", "findings", "node", "search", "claims", "timeline", "experiments", "setup", "todo", "trail", "sessions", "runs",
               "tasks", "notation", "project_brief", "project_map", "study", "key_numbers", "survey_brief", "venue_brief", "baselines",
-              "latex", "hypotheses", "confound_brief", "experiment_brief", "review_points", "soundness_brief")
+              "latex", "hypotheses", "confound_brief", "experiment_brief", "review_points", "soundness_brief", "wiki_brief", "wiki_page")
 AUTONOMY = ("\n\nYou run inside Lemmata with no person watching: do not ask questions, and do not edit or run anything. Use the "
             "project name \"this\" in every Lemmata tool call. When you are done, answer with two or three sentences: what you "
             "proposed, and what the researcher should check before confirming it.")
@@ -308,6 +309,14 @@ def _p_sound(a):
             "with propose_soundness (an empty list when you are not sure of any). Fix whatever the checker drops and propose again.")
 
 
+def _p_wiki(a):
+    return ("Keep this project's research wiki. Call wiki_brief with page=1, then every further page until next_page is empty. "
+            "Open the files the stale pages and candidates point at (absolute paths; also the source location folders) and read them. "
+            "Then do the work wiki_brief describes, following its SCHEMA exactly: every fact cited as [src:ID], quotes word for word, "
+            "numbers copied. Submit pages with propose_wiki_pages in batches of up to 20. Fix whatever it refuses or flags and propose "
+            "those pages again. Do not rewrite pages that are not stale.")
+
+
 TASKS = {      # id -> (what the page calls it, proposal tool, needs the web, prompt, required argument)
     "survey_map": ("Survey claims and taxonomy", "propose_survey_map", False, _p_survey, None),
     "baselines": ("Baseline cards", "propose_baselines", True, _p_baselines, None),
@@ -317,6 +326,7 @@ TASKS = {      # id -> (what the page calls it, proposal tool, needs the web, pr
     "latex": ("LaTeX", "submit_latex", False, _p_latex, None),
     "reviews": ("Plan for the reviews", "propose_review_plan", False, _p_reviews, None),        # S49
     "soundness": ("Contradictions and flow", "propose_soundness", False, _p_sound, None),       # S49
+    "wiki": ("Research wiki", "propose_wiki_pages", False, _p_wiki, None),                     # S59
 }
 
 
@@ -422,17 +432,18 @@ def _agent_cc(self, text, ctx, mcp_url, token, web):
     # files or the web, never both in one run: what a run reads from the project cannot be sent out to a web page
     tools = ["WebSearch", "WebFetch"] if web else ["Read", "Grep", "Glob"]
     allow = tools + ["mcp__lemmata__" + n for n in sorted(ctx.allowed)]
+    extra = [] if web else [d for d in getattr(ctx, "extra_dirs", []) if d and os.path.isdir(d)]      # S59: source locations, read only
     conf = json.dumps({"mcpServers": {"lemmata": {"type": "http", "url": mcp_url, "headers": {"Authorization": "Bearer " + token}}}})
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
     env["PATH"] = os.pathsep.join([os.path.dirname(self.path), "/opt/homebrew/bin", "/usr/local/bin", env.get("PATH") or "/usr/bin:/bin"])
     cmd = [self.path, "-p", "--output-format", "json", "--tools", ",".join(tools), "--allowedTools", ",".join(allow),
            "--permission-mode", "dontAsk", "--mcp-config", conf, "--strict-mcp-config", "--setting-sources", "user",
-           "--no-session-persistence", "--model", MODEL]
+           "--no-session-persistence", "--model", MODEL] + [x for d in extra for x in ("--add-dir", d)]
     root = str(getattr(ctx.app.engine, "root", "") or tempfile.gettempdir())
     try:
-        r = self.runner(cmd, input=text, capture_output=True, text=True, timeout=TIMEOUT, cwd=root, env=env)
+        r = self.runner(cmd, input=text, capture_output=True, text=True, timeout=getattr(ctx, "timeout", TIMEOUT), cwd=root, env=env)
     except subprocess.TimeoutExpired:
-        raise ResearchError("Claude Code did not finish within %d minutes." % (TIMEOUT // 60))
+        raise ResearchError("Claude Code did not finish within %d minutes." % (getattr(ctx, "timeout", TIMEOUT) // 60))
     except OSError as e:
         raise ResearchError("Claude Code could not start: %s" % e)
     try:
@@ -490,7 +501,7 @@ def _agent_api(self, text, ctx, web):
     return "".join(getattr(b, "text", "") for b in msg.content if getattr(b, "type", "") == "text"), usage
 
 
-AGENT_TURNS = 40
+AGENT_TURNS = 80
 ClaudeCode.agent = _agent_cc
 ApiKey.agent = _agent_api
 
@@ -515,12 +526,16 @@ def start_task(app, backend, task, arg, mcp_url=None, pid=None):
     eng, store = app.engine, "agent_job_%s.json" % task
     with app.lock:
         j = task_job(eng, task)
-        if j and j.get("state") == "running" and time.time() - (j.get("t") or 0) < TIMEOUT + 120:
+        if j and j.get("state") == "running" and time.time() - (j.get("t") or 0) < (WIKI_TIMEOUT if task == "wiki" else TIMEOUT) + 120:
             raise ResearchError("Claude is already working on this.")
         j = {"state": "running", "task": task, "title": title, "arg": arg, "backend": backend.name, "label": backend.label,
              "started": now_iso(), "t": time.time()}
         eng.hub.write_json(store, j)
     ctx = JobCtx(app, task, pid)
+    if task == "wiki" and getattr(eng, "wiki_dirs", None):
+        ctx.timeout = WIKI_TIMEOUT
+        with app.lock:
+            ctx.extra_dirs = eng.wiki_dirs()
     text = task_prompt(task, arg)
     token = secrets.token_urlsafe(32)
     if backend.name == "claude_code":

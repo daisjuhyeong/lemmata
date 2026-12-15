@@ -1278,6 +1278,58 @@ def t_submit_hypothesis_job(ctx, args):
 _PROJECT_PROP = {"type": "string", "description": "Project id, project name, or GitHub repo name (see list_projects)."}
 
 
+# ====================================================================================== S59: the research wiki
+def t_wiki_brief(ctx, args):
+    pid, eng = _project(ctx, args)
+    page = args.get("page", 1)
+    if not isinstance(page, int) or page < 1:
+        raise _Fail("page must be a whole number from 1.")
+    b = eng.wiki_brief(page)
+    if page == 1:
+        head = [b["schema"], "", "## This run", b["work"], "", b["how_to_submit"],
+                "Page 1 of %d. The source catalogue is on pages 2 to %d; read them all before writing." % (b["pages"], b["pages"])]
+        body = json.dumps({k: b[k] for k in ("project", "overview", "index", "stale", "candidates", "candidates_total", "locations")}, ensure_ascii=False, indent=1)
+        return "\n".join(head) + "\n\n" + body, b, "Read page 2 next."
+    return "Page %d of %d.%s\n\n%s" % (b["page"], b["pages"], (" Call wiki_brief with page=%d next." % b["next_page"]) if b["next_page"] else " Last page.",
+                                       json.dumps(b["catalogue"], ensure_ascii=False, indent=0)), b, ("Read page %d next." % b["next_page"]) if b["next_page"] else "Now write the pages."
+
+
+def t_wiki_page(ctx, args):
+    pid, eng = _project(ctx, args)
+    path = _need_str(args, "path")
+    d = eng.wiki_page(path)
+    p = d.get("page")
+    parts = []
+    if p:
+        parts.append("# %s (%s, %s)\nSources: %s\n\n%s" % (p["meta"].get("title"), path, p["state"],
+                     ", ".join("%s%s" % (x["id"], "" if x["now"] == "same" else " [" + x["now"] + "]") for x in p["sources"]), p["body"]))
+    if d.get("pending"):
+        parts.append("A proposal for this page waits for the researcher.")
+    return "\n\n".join(parts) or "No such page.", d, "Nothing to narrow."
+
+
+def t_propose_wiki_pages(ctx, args):
+    pid, eng = _project(ctx, args)
+    pages = args.get("pages")
+    if not isinstance(pages, list) or not pages:
+        raise _Fail("Argument 'pages' must be a non-empty list. Call wiki_brief for the format.")
+    lock = getattr(ctx, "write_lock", None)
+    if lock is not None:
+        with lock:
+            d = eng.propose_wiki(pages, "agent", args.get("remove"))
+    else:
+        d = eng.propose_wiki(pages, "agent", args.get("remove"))
+    r = d["result"]
+    lines = ["Applied (%d): %s" % (len(r["applied"]), ", ".join(r["applied"]) or "none"),
+             "Waiting for the researcher (%d): %s" % (len(r["waiting"]), "; ".join("%s (%s)" % (w["path"], w["why"]) for w in r["waiting"]) or "none")]
+    if r["refused"]:
+        lines.append("Refused: " + "; ".join(r["refused"][:30]))
+    for f in r["fixed"]:
+        lines.append("Fixed in %s: %s" % (f["path"], "; ".join(f["fixed"][:10])))
+    lines.append("Fix refused pages and quote problems and propose them again. Pages still stale: %d. Uncited candidates: %d." % (d["counts"]["stale"], d["counts"]["candidates"]))
+    return "\n".join(lines), r, "Nothing to narrow."
+
+
 def _schema(props, required):
     return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
 
@@ -1583,6 +1635,24 @@ TOOLS = [
      "inputSchema": _schema({"project": _PROJECT_PROP, "target": {"type": "string", "description": "The target given to experiment_brief."},
                              "proposals": {"type": "array", "items": {"type": "object"}, "description": "Up to three; see experiment_brief for the format."}}, ["project", "target", "proposals"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}},
+    {"name": "wiki_brief", "fn": t_wiki_brief, "title": "Brief for writing the research wiki", "max_text": 40000,
+     "description": "The research wiki's rules (SCHEMA.md), what this run should do (build, or rewrite the stale pages), the current index, "
+                    "the stale pages with the sources that changed, uncited candidates, the source locations, and (pages 2 and up) the "
+                    "catalogue of every source id a page may cite, with absolute paths to read. Read every page before proposing.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "page": {"type": "integer", "minimum": 1, "description": "1 first."}}, ["project"]),
+     "annotations": dict(_RO)},
+    {"name": "wiki_page", "fn": t_wiki_page, "title": "Read one wiki page",
+     "description": "One page of the research wiki: its text, its sources and which of them changed since it was written.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "path": {"type": "string", "description": "e.g. experiments/main-results.md"}}, ["project", "path"]),
+     "annotations": dict(_RO)},
+    {"name": "propose_wiki_pages", "fn": t_propose_wiki_pages, "title": "Propose research wiki pages",
+     "description": "Submit wiki pages. Each: type (overview, claim, experiment, method, dataset, decision, note), name (short slug), title, "
+                    "summary (one line), body (markdown, every fact cited as [src:ID]) and sources (the ids). Lemmata drops unknown ids, "
+                    "checks quotes against the sources, applies experiment/method/dataset/note/overview pages and keeps claim and decision "
+                    "pages (and any page with a problem) for the researcher to confirm. Only call it during a wiki run.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "pages": {"type": "array", "items": {"type": "object"}, "description": "Up to 60 pages."},
+                             "remove": {"type": "array", "items": {"type": "string"}, "description": "Paths of pages that should go (the researcher confirms)."}}, ["project", "pages"]),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
 ]
 _BY_NAME = {t["name"]: t for t in TOOLS}
 

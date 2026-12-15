@@ -859,6 +859,7 @@ def make_hub_servers(hub: Hub, hosts):
 
 
 def start_background(hub):
+    hub.mgr.port = hub.port
     loop = SyncLoop(hub.mgr, hub.sync_interval)
     loop.start()
     return loop

@@ -259,6 +259,52 @@ def cmd_config(args):
     return 0
 
 
+def _project_dir(d, ref):
+    """projects/<pid> for a pid, a project name or a GitHub repo (as the hub's resolve does), without starting a hub."""
+    ref_l = (ref or "").strip().lower()
+    hits = []
+    for pdir in sorted(d.projects.iterdir()) if d.projects.is_dir() else []:
+        m = pdir / "project.json"
+        if not m.is_file():
+            continue
+        try:
+            meta = json.loads(m.read_text(encoding="utf-8"))
+        except ValueError:
+            meta = {}
+        repo = str(meta.get("code_repo") or "").lower()
+        if ref_l in (pdir.name, str(meta.get("name") or "").lower(), repo, repo.split("/")[-1]):
+            hits.append(pdir)
+    if len(hits) != 1:
+        raise SystemExit("lemmata: %s project %r; use the project id (`lemmata hub status` lists them)." % ("no" if not hits else "more than one", ref))
+    return hits[0]
+
+
+def cmd_location(args):
+    """S59: where a project's experiments, data and notes live besides GitHub (a NAS, a GPU server, a local folder). Only on the
+    hub machine, never over HTTP: a location lets Lemmata (and the owner's Claude during a wiki run) read that folder."""
+    from lemmata.engine import store, wiki
+    from lemmata.engine.errors import BadRequest, NotFound
+    hub = store.Hub(_project_dir(_data(args), args.project))
+    try:
+        if args.action == "add":
+            loc = {"id": args.id, "kind": "ssh" if args.remote else "path", "path": args.path, "remote": args.remote, "role": args.role,
+                   "include": args.include, "exclude": args.exclude, "note": args.note}
+            d = wiki.set_location(hub, loc)
+            new = next(x for x in d["locations"] if x["id"] == args.id)
+            if new["kind"] == "path" and not Path(new["path"]).is_dir():
+                print("Warning: %s is not a folder on this machine right now (not mounted?). Lemmata will say so on the Wiki page." % new["path"], file=sys.stderr)
+            if new["kind"] == "ssh":
+                print("The hub copies this folder read-only with rsync over ssh on each sync. `ssh %s` must work without a password for the user the hub runs as." % new["remote"].split(":")[0], file=sys.stderr)
+        elif args.action == "remove":
+            d = wiki.remove_location(hub, args.id)
+        else:
+            d = wiki.load_locations(hub)
+    except (BadRequest, NotFound) as e:
+        raise SystemExit("lemmata: %s" % e)
+    print(json.dumps(d, indent=1))
+    return 0
+
+
 def cmd_github_app(args):
     """S56: switch sign-in to a GitHub App (read-only, chosen repositories) and turn on one-click "Sign in with GitHub".
     The client secret is read from standard input, never from the command line (it would land in the shell history)."""
@@ -413,6 +459,18 @@ def add_parser(sub):
     p.add_argument("--uninvite", action="append", help="remove a GitHub login from the invite list")
     p.add_argument("--max-users", type=int)
     p.set_defaults(fn=cmd_config)
+    p = hs.add_parser("location", help="folders besides GitHub that a project's research wiki reads (NAS, GPU server, local)")
+    data(p)
+    p.add_argument("action", choices=["list", "add", "remove"])
+    p.add_argument("project", help="project id, name or GitHub repo")
+    p.add_argument("--id", help="short name, e.g. nas or gpu")
+    p.add_argument("--path", help="absolute folder as this machine sees it (a mounted NAS share, an SMB/NFS mount of the GPU server)")
+    p.add_argument("--remote", help="host:/folder to copy read-only over ssh instead (rsync)")
+    p.add_argument("--role", default="results", help="results, data, logs, notes, code or other (default results)")
+    p.add_argument("--include", action="append", help="glob of files to track (repeatable; default all)")
+    p.add_argument("--exclude", action="append", help="glob of files to skip, e.g. '*.pt' (repeatable)")
+    p.add_argument("--note", help="what is in it, for you and Claude")
+    p.set_defaults(fn=cmd_location)
     p = hs.add_parser("github-app", help="sign in through a GitHub App: read-only, chosen repositories, one-click sign-in (secret from stdin)")
     data(p)
     p.add_argument("--client-id")
