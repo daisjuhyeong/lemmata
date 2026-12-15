@@ -2336,11 +2336,12 @@ function hfEvidence(hy) {
     h('button', { class: 'linkbtn small', onclick: () => openTab('numbers') }, 'All key numbers')), nbTable(g, true)));
   return out.length ? out : null;
 }
+async function hfSwitchBranch(name) { toast('Switching to ' + name + '…'); try { const r = await fetch('/api/hub/projects/' + encodeURIComponent(PID) + '/branch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branch: name }) }); const j = await r.json(); if (!r.ok) throw new Error((j.error || {}).message || 'failed'); RX.hfBranch = undefined; await loadAll(); await rxRefresh(); toast('Now tracking ' + name + '.'); } catch (e) { toast(e.message); } }
 function hfBranch() {
   if (typeof PID === 'undefined' || !PID || READONLY) return null;
   if (RX.hfBranch === undefined) { RX.hfBranch = null; fetch('/api/hub/projects/' + encodeURIComponent(PID) + '/branch', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(b => { RX.hfBranch = b; if (b && b.newer && b.newer.length) renderPage(true); }).catch(() => {}); }
   const B = RX.hfBranch; if (!B) return null;
-  const sw = name => async () => { toast('Switching to ' + name + '…'); try { const r = await fetch('/api/hub/projects/' + encodeURIComponent(PID) + '/branch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branch: name }) }); const j = await r.json(); if (!r.ok) throw new Error((j.error || {}).message || 'failed'); RX.hfBranch = undefined; await loadAll(); await rxRefresh(); toast('Now tracking ' + name + '.'); } catch (e) { toast(e.message); } };
+  const sw = name => () => hfSwitchBranch(name);
   const pick = h('select', { class: 'hf-pred', 'aria-label': 'Track another branch', onchange: ev => { if (ev.target.value) sw(ev.target.value)(); } }, h('option', { value: '' }, 'Track another branch…'), B.branches.filter(b => b.name !== B.tracked).map(b => h('option', { value: b.name }, b.name + (b.date ? ' · ' + b.date.slice(0, 10) : ''))));
   return h('div', { class: 'hf-branch' + (B.newer.length ? ' warn' : '') }, h('span', null, 'Tracking ', mono(B.tracked)), B.newer.length ? h('span', null, ' · ', mono(B.newer[0].name), ' has newer commits (' + B.newer[0].date.slice(0, 10) + ')', ' ', h('button', { class: 'linkbtn small', onclick: sw(B.newer[0].name) }, 'Track it')) : null, h('span', { class: 'grow' }), pick);
 }
@@ -2696,6 +2697,15 @@ function rxDigestSettings() {
   paint();
   return box;
 }
+function stBranch() {
+  if (RX.hfBranch === undefined) { RX.hfBranch = null; fetch('/api/hub/projects/' + encodeURIComponent(PID) + '/branch', { cache: 'no-store' }).then(r => r.ok ? r.json() : { error: true }).then(b => { RX.hfBranch = b; const t = S.tabs[S.active]; if (t && t.k === 'settings') renderPage(true); }).catch(() => { RX.hfBranch = { error: true }; }); }
+  const B = RX.hfBranch;
+  if (!B) return h('span', { class: 'muted small' }, 'Reading branches…');
+  if (B.error || !B.branches) return h('span', { class: 'muted small' }, 'GitHub did not list the branches. Check the GitHub sign-in, then Sync now.');
+  const names = B.branches.map(b => b.name); if (B.tracked && !names.includes(B.tracked)) names.unshift(B.tracked);
+  return h('select', { id: 'st-branch', 'aria-label': 'Code branch', onchange: ev => { if (ev.target.value && ev.target.value !== B.tracked) hfSwitchBranch(ev.target.value); } },
+    names.map(n => { const b = B.branches.find(x => x.name === n); return h('option', { value: n, selected: n === B.tracked }, n + (b && b.date ? ' · ' + b.date.slice(0, 10) : '') + (n === B.default ? ' (default)' : '')); }));
+}
 function pageSettings() {
   S.outline = [];
   const root = doc(h('h1', { class: 'ptitle' }, 'Settings'));
@@ -2712,6 +2722,7 @@ function pageSettings() {
   // project
   const hc = hubControls(), pk = [];
   if (S.project) pk.push(row(S.project.name, S.project.scanned_at ? 'Files read ' + agoText(S.project.scanned_at) : null, READONLY ? null : h('button', { class: 'btn sm', disabled: !!BUSY, onclick: () => syncNow() }, 'Sync now')));
+  if (S.project && HUB_ON && typeof PID !== 'undefined' && PID && !READONLY) pk.push(row('Code branch', 'The branch of your code repository that Lemmata reads. Switching fetches it and reads it again; nothing is pushed.', stBranch()));      // S61 (founder, 2026-12-15: could not find where to switch alarm-analyzer to seeds20)
   if (!READONLY) pk.push(row('Export report', 'A single HTML file you can share. It is a copy; it does not update.', h('a', { class: 'btn sm', href: apiUrl('/api/export'), download: '' }, 'Download')));
   hc.menu.forEach(m => pk.push(row(m.label, m.hint || null, m.fn ? h('button', { class: 'btn sm', onclick: m.fn }, /^←/.test(m.label) ? 'Open' : 'Change') : null)));
   if (pk.length) root.append(sec('project', pk));
