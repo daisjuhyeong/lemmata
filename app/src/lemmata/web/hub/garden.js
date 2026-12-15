@@ -141,10 +141,19 @@ function hero() {
   }
 }
 
+// A research's name anywhere in Lemmata opens its project page in one click (S62). Clicking the plant itself
+// still opens its panel here.
+const projHref = r => ((r.links && r.links.lemmata) || '/p/' + encodeURIComponent(r.id) + '/') + '#go=digest';      // lands on the project's Home
+function projLink(r, cls, ...kids) {
+  return h('a', { class: cls, href: projHref(r), title: 'Open the ' + (r.short || r.name) + ' project', onclick: ev => ev.stopPropagation() }, ...kids);
+}
 function chips() {
   const el = clear($('g-plant-chips'));
   for (const r of S.data.research || []) {
-    const b = h('button', { type: 'button', class: 'g-chip', 'aria-current': S.focus === r.id ? 'true' : 'false', onclick: () => focusOn(S.focus === r.id ? null : r.id) }, h('i'), r.short || r.name);
+    const b = projLink(r, 'g-chip', h('i'), r.short || r.name);
+    b.setAttribute('aria-current', S.focus === r.id ? 'true' : 'false');
+    b.addEventListener('mouseenter', () => S.garden && S.garden.highlight({ rids: [r.id], roots: [] }));
+    b.addEventListener('mouseleave', () => pointAt());
     b.style.setProperty('--c', r.color);
     el.append(b);
   }
@@ -262,7 +271,7 @@ function openDrawer(rid) {
   if (!r || !d) return;
   d.hidden = false; clear(d);
   d.append(h('div', { class: 'd-head' }, h('div', null, h('div', { class: 'd-kind' }, ({ method: 'Method paper', benchmark: 'Benchmark or metric paper', survey: 'Survey' })[r.kind] || r.kind),
-    h('h3', null, r.name)), h('button', { class: 'g-icon d-x', type: 'button', 'aria-label': 'Close', onclick: () => focusOn(null) }, '✕')));
+    h('h3', null, projLink(r, 'd-title', r.name, h('span', { class: 'd-go', 'aria-hidden': 'true' }, '↗')))), h('button', { class: 'g-icon d-x', type: 'button', 'aria-label': 'Close', onclick: () => focusOn(null) }, '✕')));
   if (r.core) d.append(h('p', { class: 'd-core' }, r.core));
   const tabs = h('div', { class: 'd-tabs', role: 'tablist' });
   for (const [k, w] of [['overview', 'Overview'], ['checklist', 'Checklist'], ['branches', r.kind === 'survey' ? 'Taxonomy' : 'Claims'], ['settings', 'Settings']])
@@ -674,7 +683,7 @@ function quickView(e, anchor) {
   const p = popAt(anchor);
   const r = R(e.research);
   p.append(h('div', { class: 'qv-head' }, h('i', { class: 'qv-dot' }), h('div', null, h('h4', null, (e.kind === 'deadline' ? '⚑ ' : '') + e.title),
-    h('div', { class: 'g-note' }, fmtRange(e.start, e.end)), h('div', { class: 'g-note' }, (r ? (r.short || r.name) : e.label) + (e.kind && e.kind !== 'deadline' ? ' · ' + e.kind : '')))));
+    h('div', { class: 'g-note' }, fmtRange(e.start, e.end)), h('div', { class: 'g-note' }, r ? projLink(r, 'qv-proj', r.short || r.name) : e.label, (e.kind && e.kind !== 'deadline' ? ' · ' + e.kind : '')))));
   p.querySelector('.qv-dot').style.background = e.color;
   if (!e.editable) {
     p.append(h('p', { class: 'g-note' }, 'A deadline from the project or its submission. Change it in Lemmata.'),
@@ -810,7 +819,7 @@ function renderOngoing() {
     if (o.target !== 'github' && r.links.github) extra.push(target('github', r.links.github));
     if (o.target !== 'vscode' && r.links.vscode && (o.target === 'lemmata' || o.target === 'github')) extra.push(target('vscode', r.links.vscode));
     const row = h('div', { class: 'on-row' }, h('span', { class: 'k', 'aria-hidden': 'true' }, i < 9 ? String(i + 1) : ''),
-      h('span', { class: 'rs' }, h('i'), o.label),
+      R(o.research) ? projLink(R(o.research), 'rs', h('i'), o.label) : h('span', { class: 'rs' }, h('i'), o.label),
       h('div', { class: 'tx' }, h('div', null, o.title), h('small', null, o.by === 'you' ? 'Added by you' : (o.why && o.why !== o.title ? o.why : 'Lemmata: waiting on you') + (o.due ? ' · due ' + o.due : ''))),
       h('div', { class: 'go' }, target(o.target, o.url), extra, o.by === 'you' ? h('button', { class: 'g-icon', type: 'button', 'aria-label': 'Done', title: 'Done', onclick: () => ongoingAct({ action: 'ongoing_done', id: o.id }) }, '✓') : null));
     row.style.setProperty('--c', o.color);

@@ -57,6 +57,7 @@ export function createPot(canvas, row, hooks) {
   const anyTip = () => P.tips.length ? P.tips[Math.floor(P.tips.length / 2)] : null;
   function anchor(spot) {
     const v = new THREE.Vector3();
+    if (P.seed && !['plant', 'roots', 'pot'].includes(spot.part)) return plant.localToWorld(v.copy(P.seed));      // a seed: every part is the seed
     switch (spot.part) {
       case 'roots': v.set(0.28, -0.75, 0.22); break;
       case 'stem': v.set(0, 0.38 + H * 0.22 / s, 0); break;
