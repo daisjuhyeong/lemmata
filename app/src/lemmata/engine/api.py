@@ -330,10 +330,8 @@ class Engine:
         return out
 
     def _exp_doc(self):
-        """The Experiments document. With a confirmed map it is kept until the scan or a file behind it changes (the claims read it too)."""
+        """The Experiments document. It is kept until the scan or a file behind it changes (the claims read it too)."""
         s = self._ensure()
-        if not undmod.load(self.hub)["confirmed"]:
-            return self._exp()
 
         def stamp(name):
             try:
@@ -341,7 +339,9 @@ class Engine:
                 return (st.st_mtime_ns, st.st_size)
             except OSError:
                 return None
-        key = (id(s["G"]), s["scanned_at"]) + tuple(stamp(n) for n in ("map.json", "experiments.json", "claims.json", "runs.json", "study.json", "hypothesis.json"))
+        # S63: kept with or without a confirmed map; one garden read used to build it six times (Experiments, Setup,
+        # Related works, the to-do list...), over a minute each on alarm-analyzer's 2,000 committed result files
+        key = (id(s["G"]), s["scanned_at"]) + tuple(stamp(n) for n in ("map.json", "experiments.json", "claims.json", "runs.json", "study.json", "hypothesis.json", "sync.json"))
         c = getattr(self, "_exp_cache", None)
         if c is None or c[0] != key:
             c = self._exp_cache = (key, self._exp())

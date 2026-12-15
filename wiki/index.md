@@ -81,3 +81,4 @@ last_reviewed: 2026-11-02
 - VS Code extension: [vscode/README.md](../vscode/README.md)
 - [S60-01 handoff: wiki as ground](sprints/S60/S60-01-handoff.md)
 - [S61-01 handoff: branch picker in Settings](sprints/S61/S61-01-handoff.md)
+- [S63-01 handoff: garden speed with many result files](sprints/S61/S63-01-handoff.md)
