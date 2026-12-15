@@ -59,15 +59,30 @@ from .experiments import norm
 from .latex import CITE_RE, SEC_RE
 
 SCHEMA = "lemmata.related/2"
-ROLES = ("compared", "run", "data", "built_on", "background", "surveyed")
-ROLE_WORD = {"compared": "Compared against", "run": "Run for results", "data": "Data", "built_on": "Built on", "background": "Background", "surveyed": "Surveyed"}
-ROLE_TEST = {"compared": "The paper argues it beats, replaces or improves on this work (the baselines).",
-             "run": "Run only to produce the results you study, not something you compete with (e.g. detectors in a metric paper).",
-             "data": "Datasets and benchmarks you evaluate on, and for a method paper the metrics you score with.",
+# Founder (2026-12-15, S66): "instead of having both compared against and run for results, use them as experiments, and make
+# a side-tag to decide how it was used for the experiment. Think of it as the ingredients for experiment. This should include
+# datasets as well." So compared / run / data are one role, experiment, and USES says how each ingredient enters it.
+ROLES = ("experiment", "built_on", "background", "surveyed")
+ROLE_WORD = {"experiment": "Experiment ingredients", "built_on": "Built on", "background": "Background", "surveyed": "Surveyed"}
+ROLE_TEST = {"experiment": "Goes into your experiments: what you compare against, what you run, the data and metrics you use.",
              "built_on": "A definition, theory, protocol, library or code you adopt and build on.",
              "background": "Cited to set the problem, the motivation or the field.",
              "surveyed": "A work your survey places in its taxonomy."}
 CATS = ROLES                                   # older callers
+USES = ("baseline", "model", "dataset", "metric")
+USE_WORD = {"baseline": "Baseline", "model": "Model run", "dataset": "Dataset", "metric": "Metric"}
+USE_TEST = {"baseline": "What your paper argues it beats, replaces or improves on.",
+            "model": "Run to produce the results you study, not something you compete with (e.g. detectors in a metric paper).",
+            "dataset": "Data or a benchmark you evaluate on.",
+            "metric": "A measure you score results with."}
+OLD_ROLE = {"compared": "baseline", "run": "model", "data": None}     # S65 roles -> experiment + use (data: dataset or metric)
+
+
+def as_role(role, kind=None):
+    """(role, use) for a role name, also for an S65 role (compared / run / data)."""
+    if role in OLD_ROLE:
+        return "experiment", OLD_ROLE[role] or ("metric" if kind == "metric" else "dataset")
+    return (role, None) if role in ROLES else (None, None)
 KINDS = ("method", "metric", "dataset", "library", "survey")
 MAX_TAGS, MAX_TAG, MAX_LINKS = 8, 30, 8
 MAX_WORKS, MAX_CITES, MAX_CODE, MAX_MD_BYTES, MAX_WHY = 600, 6, 6, 200 * 1024, 600
@@ -79,7 +94,7 @@ PROCEDURE = [
     ["Paper", "P4", "Cited in an experiments, evaluation or baselines section, in a sentence that compares with it or runs it: it was run."],
     ["Paper", "P5", "Cited in a sentence about a dataset or benchmark (Data), or a library, protocol or definition you follow (Built on)."],
     ["Paper", "P6", "Every other citation (introduction, related work, background): Background."],
-    ["Kind", "K1-K4", "What the work is (method, metric, dataset, library, survey), from the code folder it sits in or its title. With the study kind it sets the role: in a metric or benchmark paper the existing metrics are Compared against (K1) and the detectors are Run for results (K2); in a method paper the methods you run are Compared against and the metrics are Data (K3); libraries are Built on (K4); in a survey, earlier surveys are Compared against and the rest Surveyed."],
+    ["Kind", "K1-K4", "What the work is (method, metric, dataset, library, survey), from the code folder it sits in or its title. With the study kind it sets the role and, for an experiment ingredient, how it is used: in a metric or benchmark paper the existing metrics are the Baselines (K1) and the detectors are Models run (K2); in a method paper the methods you run are Baselines, datasets are Datasets and the metrics are Metrics (K3); libraries are Built on (K4); in a survey, earlier surveys are Baselines and the rest Surveyed."],
     ["Code", "C1", "Folders named \"Name (Venue Year)\" or \"Name (library)\", the usual way to vendor upstream code: it was run."],
     ["Code", "C2", "Rows of a model, metric or dataset list (a table in a models/, metrics/, datasets/ ... folder, or a row naming its upstream repository). Result tables, notes and synthetic data are not read, and a cell must look like a name (no numbers, no lowercase words)."],
     ["Results", "R1", "Methods your result files compare (the baselines on Setup): it was run."],
@@ -531,7 +546,8 @@ def guess_kind(w):
 
 
 def propose(w, study="method"):
-    """The role Lemmata proposes for one work, and the rule behind it. study: method / benchmark / survey (S65)."""
+    """The role Lemmata proposes for one work, and the rule behind it. study: method / benchmark / survey (S65). It still names
+    the S65 roles (compared / run / data); build() turns them into experiment + use with as_role() (S66)."""
     sig, kind, code = w["sig"], w.get("kind"), (w["code"][0]["rule"] if w.get("code") else None)
     ran = bool(w.get("measured") or code or "results_table" in sig or "compare_in_experiments" in sig)
     if study == "survey":
@@ -684,20 +700,28 @@ def build(P, bib, repos, trees, setup, store, study=None, pages=None):
                             "link": w.get("link") or w.get("repo_url"), "ignored": bool(m.get("ignored")), "note": m.get("note")})
             continue
         reasons = _reasons(w)
-        mrole = m.get("role") if m.get("role") in ROLES else None
+        prole, puse = as_role(role, w["kind"])
+        mrole, muse = as_role(m.get("role"), w["kind"])
+        if m.get("use") in USES and mrole == "experiment":
+            muse = m["use"]
+        role = prole
+        use = (muse or puse) if (mrole or prole) == "experiment" else None
         note = m.get("note") or m.get("why")       # S55 kept a "why"; it reads on as the note
-        w.update(sig=sorted(w["sig"]), proposed=role, rule=rule, role=mrole or role, confirmed=bool(mrole), corrected=bool(mrole) and mrole != role,
-                 note=note, tags=list(m.get("tags") or []), reasons=reasons, why_auto=reasons[0]["text"] if reasons else None,
+        w.update(sig=sorted(w["sig"]), proposed=role, rule=rule, role=mrole or role, confirmed=bool(mrole), corrected=bool(mrole) and (mrole != role or bool(muse) and muse != puse),
+                 use=use, proposed_use=puse, note=note, tags=list(m.get("tags") or []), reasons=reasons, why_auto=reasons[0]["text"] if reasons else None,
                  mark_by=m.get("by"), mark_at=m.get("at"), aka=w.get("aka") or [], repo_url=w.get("repo_url"), links=[])
         w["category"], w["why"] = w["role"], note     # older readers (garden, snapshots)
         rows.append(w)
     link_pages(rows, pages or [])
     order = {c: i for i, c in enumerate(ROLES)}
-    rows.sort(key=lambda r: (order[r["role"]], r["first"], r["name"].lower()))
+    uorder = {u: i for i, u in enumerate(USES)}
+    rows.sort(key=lambda r: (order[r["role"]], uorder.get(r.get("use"), 9), r["first"], r["name"].lower()))
     rows = rows[:MAX_WORKS]
     uncited.sort(key=lambda u: (u["ignored"], u["name"].lower()))
     counts = {c: sum(1 for r in rows if r["role"] == c) for c in ROLES}
-    ran = [r for r in rows if r["role"] in ("compared", "run")]
+    for u in USES:
+        counts["use_" + u] = sum(1 for r in rows if r["role"] == "experiment" and r["use"] == u)
+    ran = [r for r in rows if r["role"] == "experiment"]
     counts.update(total=len(rows), confirmed=sum(1 for r in rows if r["confirmed"]), corrected=sum(1 for r in rows if r["corrected"]),
                   not_cited=sum(1 for r in rows if not r["cited"]), uncited=sum(1 for u in uncited if not u["ignored"]), uncited_ignored=sum(1 for u in uncited if u["ignored"]),
                   with_note=sum(1 for r in rows if r["note"]), with_why=sum(1 for r in rows if r["note"]), missing_bib=sum(1 for r in rows if r["missing_bib"]),
@@ -706,7 +730,7 @@ def build(P, bib, repos, trees, setup, store, study=None, pages=None):
     sources = {"paper": P is not None, "bib": len(bib or []), "cited_keys": len(pc), "code_repos": sum(1 for r in repos or [] if r.get("role") != "paper" and r["id"] in (trees or {})),
                "results": bool((setup or {}).get("items")), "wiki_pages": len(pages or [])}
     return {"schema": SCHEMA, "study": study, "rows": rows, "uncited": uncited[:MAX_WORKS], "counts": counts, "sources": sources, "procedure": PROCEDURE,
-            "roles": list(ROLES), "role_word": ROLE_WORD, "role_test": ROLE_TEST, "categories": list(ROLES), "tags": tags}
+            "roles": list(ROLES), "role_word": ROLE_WORD, "role_test": ROLE_TEST, "uses": list(USES), "use_word": USE_WORD, "use_test": USE_TEST, "categories": list(ROLES), "tags": tags}
 
 
 # ------------------------------------------------------------------ roots -> stem and branches (S65)
@@ -739,7 +763,7 @@ def link_pages(rows, pages):
 
 
 # ------------------------------------------------------------------ the researcher's marks
-def mark(store, wid, role=None, note=None, tags=None, ignored=None, by="you", clear=False):
+def mark(store, wid, role=None, note=None, tags=None, ignored=None, by="you", clear=False, use=None):
     """The researcher's role, tags and note for one work (or ignored=True for a work in the code the paper does not cite).
     clear=True forgets everything (Lemmata's proposal shows again). Lemmata never writes these itself."""
     if not isinstance(wid, str) or not re.match(r"^(bib|code):", wid) or len(wid) > 200:
@@ -752,9 +776,22 @@ def mark(store, wid, role=None, note=None, tags=None, ignored=None, by="you", cl
     if "category" in m and "role" not in m:        # an S55 mark: its category meant something else; keep only its reason
         m.pop("category", None)
     if role is not None:
-        if role not in ROLES:
+        r2, u2 = as_role(role)
+        if r2 is None:
             raise BadRequest("role must be one of " + ", ".join(ROLES))
-        m["role"] = role
+        m["role"] = r2
+        if r2 != "experiment":
+            m.pop("use", None)
+        elif u2 and use is None and role != "data":
+            m["use"] = u2
+    if use is not None:
+        if use not in USES and use != "":
+            raise BadRequest("use must be one of " + ", ".join(USES))
+        if use:
+            m["use"] = use
+            m["role"] = "experiment"
+        else:
+            m.pop("use", None)
     if note is not None:
         if not isinstance(note, str):
             raise BadRequest("note must be text")
@@ -783,7 +820,7 @@ def mark(store, wid, role=None, note=None, tags=None, ignored=None, by="you", cl
             m["ignored"] = True
         else:
             m.pop("ignored", None)
-    if not any(k in m for k in ("role", "note", "why", "tags", "ignored")):
+    if not any(k in m for k in ("role", "use", "note", "why", "tags", "ignored")):
         marks.pop(wid, None)
         return store
     m.update(by=by, at=now_iso())
@@ -799,5 +836,7 @@ def confirm_all(store, view, by="you"):
         if not m.get("role"):
             m.pop("category", None)
             m.update(role=r["proposed"], by=by, at=now_iso())
+            if r["proposed"] == "experiment" and r.get("proposed_use") and not m.get("use"):
+                m["use"] = r["proposed_use"]
             marks[r["id"]] = m
     return store

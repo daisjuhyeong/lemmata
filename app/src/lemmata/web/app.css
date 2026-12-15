@@ -1239,6 +1239,7 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 .rw-kind { margin-left:6px; font-size:var(--fs-12); } .rw-tags { display:inline-flex; flex-wrap:wrap; gap:4px; margin-left:6px; } .rw-tag { font-size:var(--fs-12); }
 .rw-links { display:flex; flex-direction:column; align-items:flex-start; gap:2px; } .rw-link { text-align:left; }
 .rw-edit { display:flex; gap:8px; margin:4px 0 6px; } .rw-tagin { flex:1; min-width:200px; font-size:var(--fs-13); padding:3px 6px; }
+.rw-sub > td { padding:6px 8px 2px 18px !important; border-bottom:0 !important; background:var(--bg); cursor:default; } .rw-usetag { font-weight:600; } .rw-use { margin-top:3px; display:block; font-size:var(--fs-12); }
 .rw-unc { margin-top:14px; } .rw-unc-l { columns:2; column-gap:28px; font-size:var(--fs-13); } .rw-unc-l li { break-inside:avoid; margin:2px 0; }
 .rw-prop { font-style:italic; }
 .rw-why, .rw-cites { margin:4px 0 8px; padding-left:18px; } .rw-why li, .rw-cites li { margin:3px 0; }
