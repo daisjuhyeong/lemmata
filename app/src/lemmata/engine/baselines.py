@@ -349,9 +349,11 @@ def known_names(setup):
 
 def build(store, setup):
     """The Baselines page: every baseline of the result files, then the ones the researcher tracks without results yet."""
-    items = {it["id"].split(":", 1)[1]: it for it in (setup or {}).get("items") or [] if it.get("kind") == "method" and it.get("role") in ROLES}
-    exp_names = {x["id"]: x["name"] for x in (setup or {}).get("experiments") or []}
+    from .related import result_name           # S65: scenario ids ('alarm_d0.10', 'early') in the result files are not baselines
     entries, proposed = store["entries"], store.get("proposed") or {}
+    items = {it["id"].split(":", 1)[1]: it for it in (setup or {}).get("items") or [] if it.get("kind") == "method" and it.get("role") in ROLES
+             and (result_name(it.get("name")) or it["id"].split(":", 1)[1] in entries)}
+    exp_names = {x["id"]: x["name"] for x in (setup or {}).get("experiments") or []}
     rows = [row(k, it["name"], it, entries.get(k), proposed.get(k), exp_names) for k, it in items.items()]
     for k in list(entries) + [p for p in proposed if p not in entries]:
         if k not in items:

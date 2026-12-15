@@ -1,4 +1,4 @@
-"""S55 tests: Related works (every work the paper cites or the code runs, as experimented / used / referenced, and why).
+"""S55/S65 tests: Related works (the works the paper cites, the role each plays, the researcher's tags and note, links to the wiki).
 Run: PYTHONPATH=app/src python3 -m unittest discover -s app/tests -p 'test_related*.py'
 
 A small metric-benchmark project: a paper whose citations sit in an introduction, a related-work section, a datasets
@@ -108,14 +108,18 @@ class RelatedTest(unittest.TestCase):
     def row(self, d, wid):
         return next(r for r in d["rows"] if r["id"] == wid)
 
-    def test_paper_rules_sort_each_citation(self):
+    def roles(self, d):
+        return {r["id"]: (r["role"], r["rule"]) for r in d["rows"]}
+
+    def test_method_paper_roles(self):
         d = self.e.related()
-        cat = {r["id"]: (r["category"], r["rule"]) for r in d["rows"]}
-        self.assertEqual(cat["bib:ghorbani2024pate"], ("experimented", "P3"))          # a row of a results table
-        self.assertEqual(cat["bib:su2019robust"], ("experimented", "P4"))              # compared with, in the experiments section
-        self.assertEqual(cat["bib:wu2021current"], ("used", "P5"))                     # a dataset
-        self.assertEqual(cat["bib:tatbul2018range"], ("referenced", "P6"))
-        self.assertEqual(cat["bib:chandola2009survey"], ("referenced", "P6"))
+        self.assertEqual(d["study"], "method")
+        role = self.roles(d)
+        self.assertEqual(role["bib:su2019robust"], ("compared", "P4"))               # compared with, in the experiments section
+        self.assertEqual(role["bib:tuli2022tranad"], ("compared", "C1"))             # run from your code
+        self.assertEqual(role["bib:wu2021current"], ("data", "K3"))                  # a dataset
+        self.assertEqual(role["bib:ghorbani2024pate"][0], "data")                    # a method paper scores with a metric
+        self.assertEqual(role["bib:chandola2009survey"], ("background", "P6"))
         r = self.row(d, "bib:su2019robust")
         self.assertEqual(r["name"], "OmniAnomaly")                                     # the name written before the citation
         c = r["cites"][0]
@@ -124,35 +128,83 @@ class RelatedTest(unittest.TestCase):
         self.assertIn("§3.2 Detectors", r["why_auto"])
         pate = self.row(d, "bib:ghorbani2024pate")
         self.assertEqual((pate["cites"][0]["table"], pate["cites"][0]["row"]), ("Table 1", "PATE"))
-        self.assertEqual(pate["why_auto"], "Cited in Table 1 as the row “PATE”.")
         ch = self.row(d, "bib:chandola2009survey")
-        self.assertEqual((ch["name"], ch["authors"], ch["venue"]), ("Chandola et al. 2009", "Chandola, Banerjee, Kumar et al.", "ACM Computing Surveys"))   # "Anomaly Detection" is a phrase, not a name
+        self.assertEqual((ch["name"], ch["authors"], ch["venue"], ch["kind"]), ("Chandola et al. 2009", "Chandola, Banerjee, Kumar et al.", "ACM Computing Surveys", "survey"))
         self.assertEqual(self.row(d, "bib:audibert2020usad")["link"], "https://doi.org/10.1145/3394486.3403392")
         self.assertEqual(d["counts"]["total"], len(d["rows"]))
-        self.assertEqual([r["category"] for r in d["rows"]], sorted([r["category"] for r in d["rows"]], key=rw.CATS.index))
+        self.assertEqual([r["role"] for r in d["rows"]], sorted([r["role"] for r in d["rows"]], key=rw.ROLES.index))
 
-    def test_code_rules_and_joining(self):
+    def test_metric_paper_roles(self):
+        """alarm-analyzer's shape: existing metrics are the baselines, detectors are run to have something to score."""
+        t = self.e._ensure()
+        G = t["G"]
+        d = rw.build(G.paper, G.bib_entries, t["repos"], t["trees"], None, {"marks": {}}, "benchmark")
+        role = self.roles(d)
+        self.assertEqual(role["bib:ghorbani2024pate"], ("compared", "K1"))
+        self.assertEqual(role["bib:tatbul2018range"], ("compared", "K1"))
+        self.assertEqual(role["bib:su2019robust"], ("run", "K2"))
+        self.assertEqual(role["bib:tuli2022tranad"], ("run", "K2"))
+        self.assertEqual(role["bib:wu2021current"][0], "data")
+        self.assertEqual(role["bib:chandola2009survey"][0], "background")
+        s = rw.build(G.paper, G.bib_entries, t["repos"], t["trees"], None, {"marks": {}}, "survey")
+        self.assertEqual(self.roles(s)["bib:chandola2009survey"][0], "compared")     # an earlier survey
+        self.assertEqual(self.roles(s)["bib:su2019robust"][0], "surveyed")
+
+    def test_only_cited_works_are_related_works(self):
         d = self.e.related()
+        self.assertTrue(all(r["cited"] for r in d["rows"]))
+        un = {u["id"]: u for u in d["uncited"]}
+        self.assertEqual(sorted(un), ["code:dagmm", "code:hbos", "code:iforest", "code:memto"])   # run, but nothing cites them
+        self.assertEqual(un["code:memto"]["link"], "https://github.com/gunny97/MEMTO")
+        self.assertEqual(d["counts"]["uncited"], 4)
         tr = self.row(d, "bib:tuli2022tranad")                                         # the folder joins the .bib key tuli2022tranad
-        self.assertEqual((tr["category"], tr["rule"], tr["name"]), ("experimented", "C1", "TranAD"))
         self.assertEqual([(x["path"], x["url"], x["commit"]) for x in tr["code"]][0], ("models/TranAD (VLDB 2022)/", "https://github.com/imperial-qore/TranAD", "7ffb98d"))
         self.assertTrue(tr["link"].startswith("https://arxiv.org/abs/"))               # the paper link stays the paper's
-        memto = self.row(d, "code:memto")                                              # run, but nothing cites it
-        self.assertEqual((memto["category"], memto["cited"], memto["link"]), ("experimented", False, "https://github.com/gunny97/MEMTO"))
-        hb = self.row(d, "code:hbos")
-        self.assertIsNone(hb["link"])                                                  # a row naming two methods points at a library, not at HBOS's code
-        self.assertGreaterEqual(d["counts"]["not_cited"], 4)
+        d = self.e.mark_related("code:hbos", ignored=True)
+        self.assertEqual((d["counts"]["uncited"], d["counts"]["uncited_ignored"]), (3, 1))
         self.assertEqual(d["sources"]["code_repos"], 1)
 
-    def test_researcher_confirms_and_corrects(self):
-        d = self.e.mark_related("bib:wu2021current", "experimented", "  We re-run   their detectors. ")
+    def test_noise_from_tables_is_not_a_work(self):
+        """S65: result tables, notes and synthetic data in the code are not lists of works."""
+        R = tempfile.mkdtemp()
+        try:
+            files = {"results/BRIEF.md": "| method | score |\n|---|---|\n| realMEMTO | 0.4 |\n| end | 1 |\n",
+                     "datasets/synthetic/README.md": "| family | metric |\n|---|---|\n| pointA, pointB | x |\n",
+                     "docs/NOTES.md": "| model | gap |\n|---|---|\n| 0.453 | x |\n| 24 + 10 | y |\n",
+                     "models/MODELS.md": "| model | source |\n|---|---|\n| IForest | pyod |\n| random | x |\n"}
+            for p, txt in files.items():
+                os.makedirs(os.path.dirname(os.path.join(R, p)), exist_ok=True)
+                Path(R, p).write_text(txt)
+
+            class T:
+                def list_files(self):
+                    return list(files)
+
+                def size(self, f):
+                    return len(files[f])
+
+                def read(self, f):
+                    return files[f].encode()
+            names = [w["name"] for w in rw.code_works([{"id": "c", "role": "code"}], {"c": T()})]
+            self.assertEqual(names, ["IForest"])
+        finally:
+            shutil.rmtree(R, ignore_errors=True)
+        for good in ("IForest", "Range-based PR", "eTaPR", "AutoEncoder", "TSB-AD"):
+            self.assertTrue(rw.looks_like_name(good), good)
+        for bad in ("end", "yes", "0.453", "24 + 10", "realMEMTO", "\u22120.24 \u2026 +0.86 = 1.1"):
+            self.assertFalse(rw.looks_like_name(bad), bad)
+
+    def test_researcher_role_tags_and_note(self):
+        d = self.e.mark_related("bib:wu2021current", "built_on", "  We follow   their flawed-benchmark argument. ", tags=["closest", " reviewer asked ", "closest"])
         r = self.row(d, "bib:wu2021current")
-        self.assertEqual((r["category"], r["proposed"], r["confirmed"], r["corrected"], r["why"]), ("experimented", "used", True, True, "We re-run their detectors."))
-        d = self.e.mark_related("bib:wu2021current", why="")                          # an empty reason clears it; the category stays
+        self.assertEqual((r["role"], r["proposed"], r["confirmed"], r["corrected"], r["note"], r["tags"]),
+                         ("built_on", "data", True, True, "We follow their flawed-benchmark argument.", ["closest", "reviewer asked"]))
+        self.assertEqual(d["tags"], ["closest", "reviewer asked"])
+        d = self.e.mark_related("bib:wu2021current", note="")                         # an empty note clears it; the role stays
         r = self.row(d, "bib:wu2021current")
-        self.assertEqual((r["category"], r["why"]), ("experimented", None))
+        self.assertEqual((r["role"], r["note"]), ("built_on", None))
         d = self.e.mark_related("bib:wu2021current", clear=True)
-        self.assertEqual(self.row(d, "bib:wu2021current")["category"], "used")
+        self.assertEqual(self.row(d, "bib:wu2021current")["role"], "data")
         with self.assertRaises(BadRequest):
             self.e.mark_related("bib:wu2021current", "maybe")
         with self.assertRaises(BadRequest):
@@ -162,10 +214,29 @@ class RelatedTest(unittest.TestCase):
         self.assertEqual(d["counts"]["corrected"], 0)
         self.assertEqual(Engine(self.tmp).related()["counts"]["confirmed"], d["counts"]["total"])     # kept in the hub
 
+    def test_s55_marks_read_on(self):
+        st = {"marks": {"bib:wu2021current": {"category": "experimented", "why": "We re-run it.", "by": "you", "at": "x"}}}
+        t = self.e._ensure()
+        d = rw.build(t["G"].paper, t["G"].bib_entries, t["repos"], t["trees"], None, st, "method")
+        r = self.row(d, "bib:wu2021current")
+        self.assertEqual((r["role"], r["confirmed"], r["note"]), ("data", False, "We re-run it."))   # the old category meant something else
+
+    def test_roots_link_to_claims_and_experiments(self):
+        t = self.e._ensure()
+        pages = [{"path": "claims/q1.md", "type": "claim", "title": "RQ1: point-wise F1 rewards trivial detectors", "body": "PATE and the range-based measures disagree."},
+                 {"path": "experiments/detectors.md", "type": "experiment", "title": "Real detectors", "body": "Runs OmniAnomaly and TranAD on UCR."},
+                 {"path": "methods/x.md", "type": "method", "title": "PATE", "body": "PATE"}]
+        d = rw.build(t["G"].paper, t["G"].bib_entries, t["repos"], t["trees"], None, {"marks": {}}, "benchmark", pages)
+        self.assertEqual([x["path"] for x in self.row(d, "bib:ghorbani2024pate")["links"]], ["claims/q1.md"])
+        self.assertEqual([x["path"] for x in self.row(d, "bib:su2019robust")["links"]], ["experiments/detectors.md"])
+        self.assertEqual(self.row(d, "bib:chandola2009survey")["links"], [])
+        self.assertEqual(d["counts"]["linked"], 4)                                       # PATE, OmniAnomaly, TranAD, and UCR (the name written before its citation)
+
     def test_no_paper_still_reads_the_code(self):
         view = rw.build(None, [], [{"id": "code", "role": "code"}], {"code": self.e._ensure()["trees"]["code"]}, None, {"marks": {}})
         self.assertFalse(view["sources"]["paper"])
         self.assertIn("code:tranad", [r["id"] for r in view["rows"]])
+        self.assertEqual(view["uncited"], [])
 
     def test_short_names(self):
         self.assertEqual(rw.short_name("TranAD: Deep Transformer Networks"), "TranAD")
