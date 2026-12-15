@@ -1973,7 +1973,7 @@ function restoreUI() {
   if (u) {
     Object.assign(S, { leftOpen: u.leftOpen !== false, rightOpen: u.rightOpen !== false, leftW: u.leftW || 260, rightW: u.rightW || 300, treeOpen: u.treeOpen || {} });
     if (u.gf) { Object.assign(S.gf, u.gf); S.hadGf = true; }
-    S.tabs = (u.tabs || []).filter(t => ['changes', 'graph', 'item', 'node', 'checks', 'history', 'digest', 'review', 'claims', 'timeline', 'experiments', 'setup', 'tasks', 'ask', 'faq', 'notation', 'numbers', 'survey', 'ready', 'baselines', 'settings', 'latex', 'reviews', 'wiki'].includes(t.k)); S.active = u.active != null ? u.active : 0;
+    S.tabs = (u.tabs || []).filter(t => ['changes', 'graph', 'item', 'node', 'checks', 'history', 'digest', 'review', 'claims', 'timeline', 'experiments', 'setup', 'tasks', 'ask', 'faq', 'notation', 'numbers', 'survey', 'ready', 'baselines', 'settings', 'latex', 'reviews'].includes(t.k)); S.active = u.active != null ? u.active : 0;
   }
   if (window.LEMMATA_EMBED) { const act = S.tabs[S.active]; S.tabs = S.tabs.filter(t => BENCH_PAGES.includes(t.k)); S.active = Math.max(0, S.tabs.indexOf(act)); }
   if (!S.tabs.length) { S.tabs = [{ k: window.LEMMATA_EMBED ? 'setup' : 'digest' }]; S.active = 0; }
@@ -1999,7 +1999,7 @@ const TAB_GLYPH = { digest: '',  changes: '◔', graph: '◉', checks: '!', hist
    detail of one item or file); every other page opens on the website. This lives here, not in the extension, because the
    hub updates itself and the extension does not. */
 const BENCH_PAGES = ['experiments', 'setup', 'item', 'node'];
-const GO_PAGES = ['digest', 'wiki', 'experiments', 'setup', 'review', 'reviews', 'history', 'claims', 'survey', 'ready', 'baselines', 'numbers', 'changes', 'checks', 'graph', 'timeline', 'notation', 'tasks', 'latex', 'ask', 'settings'];
+const GO_PAGES = ['digest', 'experiments', 'setup', 'review', 'reviews', 'history', 'claims', 'survey', 'ready', 'baselines', 'numbers', 'changes', 'checks', 'graph', 'timeline', 'notation', 'tasks', 'latex', 'ask', 'settings'];
 function openOnSite(k) {
   const site = window.LEMMATA_EMBED && window.LEMMATA_EMBED.site;
   if (!site) { toast('That page is on the Lemmata website.'); return; }
@@ -2114,7 +2114,7 @@ const SIDE = [
   ['roots', 'Roots', [['baselines', 'Related works']], 'prior work'],      // S55 (founder, 2026-12-14: related works are "one of the most important parts in research"): Baselines became Related works, the plant's roots, with the baseline cards inside it
   ['stem', 'Stem & branches', [['experiments', 'Thesis'], ['setup', 'Setup']], 'experiments'],
   ['leaves', 'Leaves & flowers', [['review', 'Review'], ['latex', 'LaTeX']], 'writing'],
-  ['records', 'Growth record', [['history', 'Trail'], ['wiki', 'Research wiki']], 'what changed'],      // S59 (founder, 2026-12-15): the research wiki, what Lemmata knows about the research
+  ['records', 'Growth record', [['history', 'Trail']], 'what changed'],
 ];
 const SIDE_MORE = [['graph', 'Graph'], ['numbers', 'Key numbers'], ['checks', 'Checks'], ['notation', 'Notation'], ['changes', 'Changes'], ['timeline', 'Growth'], ['tasks', 'Tasks'], ['ask', 'Ask']];
 const MERGED_INTO = { numbers: 'review', checks: 'review', notation: 'review', tasks: 'digest', ask: 'digest', graph: 'experiments', timeline: 'history', changes: 'history', survey: 'review' };
@@ -2147,7 +2147,7 @@ function renderLeft() {
   const t = S.tabs[S.active], cur = t ? t.k : null;
   const nb = RX.numbers && RX.numbers.counts ? RX.numbers.counts : null;
   const sv = RX.survey && RX.survey.counts ? RX.survey.counts : null;
-  const n = { survey: sv ? sv.differs + sv.still + sv.check + sv.list : 0, changes: M.todo || 0, checks: ((S.findings && S.findings.findings) || []).length, tasks: RX.tasks && RX.tasks.counts ? RX.tasks.counts.open || 0 : 0, numbers: nb ? nb.mismatch + nb.missing + nb.gap + nb.proposed : 0, baselines: (RX.baselines && RX.baselines.counts ? RX.baselines.counts.proposed : 0) || (RX.related && RX.related.counts ? RX.related.counts.experimented_unconfirmed : 0), latex: RX.latex && RX.latex.counts ? RX.latex.counts.stale + RX.latex.counts.open : 0, reviews: RX.reviews && RX.reviews.counts ? RX.reviews.counts.open + RX.reviews.soundness.counts.open : 0, wiki: RX.wiki && RX.wiki.counts ? RX.wiki.counts.pending + RX.wiki.counts.stale : 0 };
+  const n = { survey: sv ? sv.differs + sv.still + sv.check + sv.list : 0, changes: M.todo || 0, checks: ((S.findings && S.findings.findings) || []).length, tasks: RX.tasks && RX.tasks.counts ? RX.tasks.counts.open || 0 : 0, numbers: nb ? nb.mismatch + nb.missing + nb.gap + nb.proposed : 0, baselines: (RX.baselines && RX.baselines.counts ? RX.baselines.counts.proposed : 0) || (RX.related && RX.related.counts ? RX.related.counts.experimented_unconfirmed : 0), latex: RX.latex && RX.latex.counts ? RX.latex.counts.stale + RX.latex.counts.open : 0, reviews: RX.reviews && RX.reviews.counts ? RX.reviews.counts.open + RX.reviews.soundness.counts.open : 0, digest: RX.wiki && RX.wiki.counts ? RX.wiki.counts.pending : 0 };      // S60-02: wiki pages waiting for you show on Home
   ['digest', 'experiments', 'setup', 'review'].forEach(k => { n[k] = navBadge(k); });
   const go = k => k === 'search' ? quickSwitcher() : openTab(k);
   const onKey = SIDE_KEYS.has(cur) ? cur : MERGED_INTO[cur] || NAV_OF[cur] || null;      // a sub-page (a claim, a file, a merged page) lights the page it belongs to
@@ -2175,10 +2175,10 @@ function renderCrumb() {
   if (!$('#app').classList.contains('gh')) { sub.textContent = S.project.name; return; }
   const P = POT.row;
   sub.append(titleGoesToProjects() ? h('a', { class: 'cr-g', href: '/' }, 'Garden') : h('span', { class: 'cr-g' }, 'Project'), h('span', { class: 'cr-s', 'aria-hidden': 'true' }, '/'),
-    h('span', { class: 'cr-p' }, P && P.color ? h('i', { class: 'cr-dot', style: '--c:' + P.color }) : null, S.project.name));
+    h('a', { class: 'cr-p', href: '#go=digest', title: 'Project home', onclick: ev => { ev.preventDefault(); openTab('digest'); } }, P && P.color ? h('i', { class: 'cr-dot', style: '--c:' + P.color }) : null, S.project.name));
 }
 const POT = { row: null, ctl: null, open: true, mod: null, tries: 0 };
-const STAGE_WORD = { seed: 'Seed', sprouting: 'Sprouting', leafing: 'Leafing', budding: 'Budding', blooming: 'In bloom', fruiting: 'Bearing fruit' };
+const STAGE_WORD = { seed: 'Seed', sprout: 'Sprout', sprouting: 'Sprouting', leafing: 'Leafing', budding: 'Budding', blooming: 'In bloom', fruiting: 'Bearing fruit' };
 async function potLoad() {
   if (!PID || READONLY || window.LEMMATA_EMBED) return;
   POT.open = lsGet('lemmata.pot.open', true) !== false;
@@ -2205,8 +2205,10 @@ function potSpot() {
     if (b) { out.part = 'branch'; out.branch = b.id; out.title = 'The ' + b.label + ' branch'; out.why = (b.leaves || []).length ? plural(b.leaves.length, 'leaf', 'leaves') + ' · ' + plural(b.leaves.length, 'experiment') : 'No leaves yet: no experiment backs it'; }
   }
   if (t.k === 'item' && !out.branch) { out.part = 'stem'; out.title = 'The stem'; out.why = 'Something your claims rest on'; }
+  if (P && P.stage === 'seed' && SEED_WHY[out.part]) { out.title = 'The seed'; out.why = SEED_WHY[out.part]; out.branch = null; }      // ideation: nothing has grown yet
   return out;
 }
+const SEED_WHY = { branch: 'Claims grow here as branches once the idea is fixed', stem: 'The stem grows as experiments start', leaves: 'Leaves come once you start writing', crown: 'It flowers when you submit' };
 const AXIS_OF = { roots: 'design', stem: 'experiments', branch: 'experiments', leaves: 'writing', crown: 'writing' };
 // One due item from hub/garden.py due_soon -> words for the pot's star.
 function dueWhen(x) { return x.overdue ? 'Overdue ' + plural(-x.days, 'day') : x.days === 0 ? 'Due today' : 'Due in ' + plural(x.days, 'day'); }
@@ -2225,7 +2227,7 @@ function potBuild() {
   const cv = h('canvas', { class: 'pot-cv', role: 'img', 'aria-label': 'Your research as a plant. Drag to turn it; click a branch to open its claim.' });
   const mark = h('div', { class: 'pot-mark', 'aria-hidden': 'true' }, h('i'));
   box.append(h('div', { class: 'pot-card', style: '--c:' + P.color },
-    h('div', { class: 'pot-head' }, h('div', { class: 'pot-name' }, h('i', { class: 'cr-dot', style: '--c:' + P.color }), h('span', null, P.short || P.name)),
+    h('div', { class: 'pot-head' }, h('a', { class: 'pot-name', href: '#go=digest', title: 'Project home', onclick: ev => { ev.preventDefault(); openTab('digest'); } }, h('i', { class: 'cr-dot', style: '--c:' + P.color }), h('span', null, P.short || P.name)),
       h('span', { class: 'pot-stage' }, stage), h('button', { class: 'pot-x', title: 'Hide the plant', 'aria-label': 'Hide the plant', onclick: () => toggle(false) }, '×')),
     h('div', { class: 'pot-view' }, cv, mark, h('div', { class: 'pot-fall hidden' }, partIcon('plant')),
       A ? h('div', { class: 'pot-star' + (A.urgent ? ' urgent' : ''), role: 'status', title: A.items.map(dueLine).join('\n') }, h('i', { 'aria-hidden': 'true' }, '★'), h('span', null, dueWhen(A.first) + (A.items.length > 1 ? ' · +' + (A.items.length - 1) + ' more' : '')), h('b', null, A.first.title)) : null),

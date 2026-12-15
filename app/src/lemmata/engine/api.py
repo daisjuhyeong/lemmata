@@ -2374,7 +2374,7 @@ class Engine:
 
     def wiki(self):
         src, warns = self._wiki_sources()
-        return wikimod.view(self.hub, src, warns)
+        return dict(wikimod.view(self.hub, src, warns), ground=self._wiki_ground())
 
     def wiki_page(self, path):
         src, _w = self._wiki_sources()
@@ -2398,11 +2398,61 @@ class Engine:
     def propose_wiki(self, pages, by=None, remove=None):
         src, _w = self._wiki_sources()
         out = wikimod.propose(self.hub, pages, src, by or "agent", remove)
+        self._wiki_sync_map()
         return dict(self.wiki(), result=out)
 
     def wiki_act(self, action, path=None, body=None, by=None):
+        if action == "migrate":
+            return dict(self.wiki(), result=self.wiki_migrate(by or "you"))
         wikimod.act(self.hub, action, path, body, by or "you")
+        self._wiki_sync_map()
         return self.wiki()
+
+    # S60: the wiki is the ground. The project map (and through it the claims Thesis, Setup and the garden use) is read
+    # from the wiki's overview, claim and experiment pages; map.json becomes a cache of it. Rules still verify every entry.
+    def _wiki_ground(self):
+        pages = wikimod.read_pages(self.hub)
+        doc, where = wikimod.map_doc(pages)
+        d = undmod.load(self.hub)
+        return {"active": doc is not None, "map_from_wiki": bool(d.get("wiki_key")) and doc is not None,
+                "claim_pages": sum(1 for k in where if not k.startswith("exp:")), "experiment_pages": sum(1 for k in where if k.startswith("exp:")),
+                "can_migrate": doc is None and bool(d.get("confirmed")), "pages": where, "report": d.get("report") if d.get("wiki_key") else []}
+
+    def _wiki_sync_map(self):
+        pages = wikimod.read_pages(self.hub)
+        doc, where = wikimod.map_doc(pages)
+        if doc is None:
+            return None
+        key = wikimod.ground_key(doc, pages, where)
+        d = undmod.load(self.hub)
+        if d.get("wiki_key") == key:
+            return d
+        try:
+            self._propose(doc, "wiki")
+            if doc["questions"] and doc["experiments"]:
+                self.confirm_map(actor="wiki")
+        except (BadRequest, NotFound):
+            pass                      # what failed stays in the proposal's report; the Thesis page shows it
+        d = undmod.load(self.hub)
+        d["wiki_key"], d["wiki_pages"] = key, where
+        self.hub.write_json("map.json", d)
+        return d
+
+    def wiki_migrate(self, actor="you"):
+        """Bring the confirmed project map into the wiki as overview, claim and experiment pages (once, before any exist)."""
+        s = self._ensure()
+        d = undmod.load(self.hub)
+        m = d.get("confirmed")
+        if not m:
+            raise NotFound("there is no confirmed project map to bring into the wiki")
+        if wikimod.map_doc(wikimod.read_pages(self.hub))[0] is not None:
+            raise BadRequest("the wiki already has claim or experiment pages; it is the ground already")
+        src, _w = self._wiki_sources()
+        files = undmod.result_files(s["G"])
+        res = {x["id"]: [nid for _r, _p, nid, _f in undmod.match_files(x.get("files"), files) if nid in src] for x in m.get("experiments") or []}
+        out = wikimod.apply_confirmed(self.hub, wikimod.migrate_pages(m, src, self.project()["name"], res), src, actor)
+        self._wiki_sync_map()
+        return out
 
     def wiki_lint(self):
         src, _w = self._wiki_sources()
@@ -2422,3 +2472,24 @@ class Engine:
     def remove_wiki_location(self, lid):
         self._wiki_cache = None
         return wikimod.remove_location(self.hub, lid)
+
+
+# S60: claims and Thesis sections say which wiki page they come from (the wiki is the ground)
+_claims_rules = Engine.claims
+
+
+def _claims_with_wiki(self):
+    d = _claims_rules(self)
+    try:
+        m = undmod.load(self.hub)
+        where = m.get("wiki_pages") or {}
+        by_claim = {q.get("claim_id"): where.get(q.get("id")) for q in (m.get("confirmed") or {}).get("questions", []) if m.get("wiki_key")}
+        for c in d.get("claims", []):
+            if by_claim.get(c.get("id")):
+                c["wiki"] = by_claim[c["id"]]
+    except Exception:       # the wiki never breaks the claims
+        pass
+    return d
+
+
+Engine.claims = _claims_with_wiki

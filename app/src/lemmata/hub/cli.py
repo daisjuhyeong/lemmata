@@ -121,7 +121,7 @@ def cmd_install(args):
         raise SystemExit("lemmata: `hub install` writes a macOS LaunchAgent; on this system run `lemmata hub serve` yourself.")
     port = args.port or Config(_data(args)).load()["port"]
     ips, _ = guard.tailscale_info()  # run from the user's shell: remembers the Tailscale names for the service
-    p = launchd.install(args.data, port)
+    p = launchd.install(str(_data(args).root), port)      # --data left out: the default folder (~/Lemmata or $LEMMATA_HOME)
     if ips:
         print("lemmata hub: Tailscale address(es): %s" % ", ".join(sorted(ips)))
     print("lemmata hub: installed %s and started it on port %d" % (p, port))

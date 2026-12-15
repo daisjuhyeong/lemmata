@@ -37,7 +37,7 @@ function fbPlaceName(D, p, pid) {
   const x = all.find(y => y.id === pid);
   return x ? x.name : pid.replace(/^[nlc]:/, '');
 }
-function fbOpenWiki(path) { if (typeof wkOpen === 'function') return wkOpen(path); openTab('wiki'); }
+function fbOpenWiki(path) { if (typeof wkOpen === 'function') return wkOpen(path); goHome(); }
 function fbOpen(x) {
   if (x.kind === 'wiki') return fbOpenWiki(x.wiki);
   if (x.kind === 'claim') return rxOpenTarget({ view: 'claims', sel: x.claim_id });
@@ -181,7 +181,7 @@ function fbWikiState(st) { return st === 'stale' ? plainChip('', 'out of date', 
 function fbPremise(D, p) {
   const W = (p.trace || {}).wiki; if (!W) return null;
   const head = h('div', { class: 'fb-h' }, h('b', null, '0 · Is the premise right?'), h('span', { class: 'muted small' }, ' checked against your research wiki; you decide what to do with it'));
-  if (!W.built) return h('div', { class: 'fb-prem' }, head, h('p', { class: 'muted small' }, 'This project has no research wiki yet. ', h('button', { class: 'linkbtn', onclick: () => openTab('wiki') }, 'Build it on the Research wiki page'), ', then ask Claude to check the premises.'));
+  if (!W.built) return h('div', { class: 'fb-prem' }, head, h('p', { class: 'muted small' }, 'This project has no research wiki yet. ', h('button', { class: 'linkbtn', onclick: () => goHome() }, 'Build it from the wiki card on Home'), ', then ask Claude to check the premises.'));
   const pages = W.pages.map(w => h('div', { class: 'fb-row' }, h('span', { class: 'tag' }, w.type), h('button', { class: 'linkbtn', onclick: () => fbOpenWiki(w.path) }, w.title || w.path), fbWikiState(w.state),
     h('span', { class: 'muted small grow' }, w.summary)));
   const pr = W.premise;

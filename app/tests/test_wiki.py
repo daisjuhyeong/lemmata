@@ -377,3 +377,63 @@ class HubWikiTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GroundTest(unittest.TestCase):
+    """S60: the wiki as the ground. The project map (and the claims built from it) is read from wiki pages."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.R = os.path.join(self.tmp, "proj")
+        make(self.R, os.path.join(self.tmp, "nas"))
+        self.e = Engine(self.R)
+        self.e.scan()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def pages(self):
+        ev = [{"path": "main.tex", "line": 4, "quote": "ToyDet finds anomalies faster"}]
+        return [
+            {"type": "overview", "name": "o", "title": "Toy study", "body": "ToyDet [src:thesis].", "sources": [],
+             "fields": {"method": {"name": "ToyDet", "aliases": [], "evidence": ev}}},
+            {"type": "claim", "name": "q1", "title": "RQ1 ToyDet is better", "body": "Faster than MockNet [src:thesis].", "sources": [],
+             "fields": {"id": "q1", "kind": "question", "label": "RQ1", "text": "ToyDet finds anomalies faster than MockNet.", "evidence": ev}},
+            {"type": "experiment", "name": "main", "title": "Main results", "body": "F1 [src:tex:tab:main] [src:file:code/results/f1.csv].", "sources": [],
+             "fields": {"id": "main", "name": "Main results", "type": "main", "tests": ["q1"], "files": ["results/f1.csv"], "metric": "f1",
+                        "method_column": "method", "paper": ["tab:main"]}},
+        ]
+
+    def test_map_comes_from_the_wiki(self):
+        self.e.propose_wiki(self.pages())
+        g = self.e.wiki()["ground"]
+        self.assertTrue(g["active"])
+        self.assertEqual((g["claim_pages"], g["experiment_pages"]), (0, 1))          # the claim page waits for the researcher
+        self.e.wiki_act("confirm", "claims/q1.md", by="juhyeong")
+        g = self.e.wiki()["ground"]
+        self.assertTrue(g["map_from_wiki"])
+        m = self.e.project_map()
+        self.assertEqual(m["state"], "confirmed", m.get("report"))
+        self.assertEqual([x["id"] for x in m["confirmed"]["experiments"]], ["main"])
+        c = next(c for c in self.e.claims()["claims"] if c.get("wiki"))
+        self.assertEqual(c["wiki"], "claims/q1.md")
+        before = self.e.project_map()["confirmed_at"]
+        self.e.wiki_act("seen", by="juhyeong")                                       # nothing in the map changed: no new confirm
+        self.assertEqual(self.e.project_map()["confirmed_at"], before)
+
+    def test_migrate_a_confirmed_map(self):
+        p = self.pages()
+        doc = {"method": p[0]["fields"]["method"], "questions": [p[1]["fields"]], "experiments": [p[2]["fields"]]}
+        self.e.propose_map(doc, "agent")
+        self.e.confirm_map("juhyeong")
+        self.assertTrue(self.e.wiki()["ground"]["can_migrate"])
+        r = self.e.wiki_act("migrate", by="juhyeong")["result"]
+        self.assertEqual(sorted(r["applied"]), ["claims/q1.md", "experiments/main.md", "overview.md"])
+        g = self.e.wiki()["ground"]
+        self.assertTrue(g["map_from_wiki"])
+        self.assertFalse(g["can_migrate"])
+        meta, body = wiki.parse(Path(self.R, ".lemmata", "wiki", "claims", "q1.md").read_text())
+        self.assertEqual((meta["status"], meta["fields"]["id"]), ("confirmed", "q1"))
+        self.assertEqual([s for s, _h in meta["sources"]], ["thesis"])                 # the abstract holds the quoted line
+        with self.assertRaises(BadRequest):
+            self.e.wiki_migrate("juhyeong")

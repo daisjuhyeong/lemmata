@@ -59,6 +59,18 @@ main#g-root { max-width: 1480px; margin: 0 auto; padding: 28px 24px 64px; }
 .g-chip:hover { background: color-mix(in srgb, var(--c) 28%, var(--bg)); }
 .g-chip[aria-pressed="false"] { opacity: .45; background: var(--bg); }
 .g-chip[aria-current="true"] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 60%, transparent); }
+/* S62: a research's name opens its project page */
+a.g-chip { text-decoration: none; }
+a.g-chip:hover { text-decoration: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 45%, transparent); }
+.g-drawer .d-title { color: inherit; text-decoration: none; }
+.g-drawer .d-title:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.g-drawer .d-go { font-size: .6em; margin-left: 6px; color: var(--muted); vertical-align: .25em; }
+.g-drawer .d-title:hover .d-go { color: var(--accent-dark); }
+a.rs { color: inherit; text-decoration: none; }
+a.rs:hover { text-decoration: underline; }
+.qv-proj { color: inherit; }
+.tb-name a { color: inherit; text-decoration: none; }
+.tb-name a:hover { text-decoration: underline; }
 
 /* --- the garden */
 .g-stage { position: relative; height: clamp(420px, 56vh, 640px); border-radius: 12px; overflow: hidden; background: linear-gradient(180deg, var(--g-sky-1) 0%, var(--g-sky-2) 52%, color-mix(in srgb, var(--garden-soil) 14%, var(--g-sky-2)) 100%); touch-action: none; }
@@ -309,7 +321,6 @@ body.cal-drag-start, body.cal-drag-start *, body.cal-drag-end, body.cal-drag-end
 .tb-name i { flex: none; width: 9px; height: 9px; margin-top: 5px; border-radius: 50%; background: var(--c); }
 .tb-name span { display: grid; }
 .tb-name small { color: var(--muted); font-size: 11.5px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tb-name:hover b { text-decoration: underline; }
 .tb-tag { --c: var(--muted); display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; background: color-mix(in srgb, var(--c) 16%, var(--bg)); color: var(--text); border: 0; font-family: inherit; }
 button.tb-tag { cursor: pointer; }
 .tb-tag i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }

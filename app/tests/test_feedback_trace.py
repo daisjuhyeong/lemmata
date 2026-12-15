@@ -187,3 +187,61 @@ class FeedbackWiki(unittest.TestCase):
         self.assertIn("wiki_decision", kinds)
         self.assertNotIn("decision", kinds)          # the commit-message guess gives way to the wiki's decision page
         self.assertIn("Main metric is point-adjusted F1", next(x["text"] for x in cl if x["kind"] == "wiki_decision"))
+
+
+class FeedbackDigest(unittest.TestCase):
+    """S62: the check, digested: needs-you lines with a why, one card per step, weak word matches folded; nothing dropped."""
+    PLAN = [
+        {"lane": "code", "text": "Add plain F1 next to point-adjusted F1 in the shared scorer", "places": ["l:code:metrics.py:27", "l:code:eval_common.py:1"]},
+        {"lane": "experiments", "text": "Re-run RQ2 with both metrics", "places": ["n:run:code/rq2_main", "n:file:code/results/rq2.csv"]},
+        {"lane": "writing", "text": "Point to the RQ1 threshold sweep from the setup section", "places": ["l:paper:main.tex:27"]}]
+
+    def setUp(self):
+        from lemmata.samples.make_feedback_demo import write_wiki
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = build(Path(self.tmp.name) / "demo")
+        self.e = Engine(self.root)
+        self.e.scan()
+        write_wiki(self.e)
+        self.p = self.e.add_review(PROFESSOR, "Prof. Kim", "professor")["reviews"][0]["points"][0]
+        self.e.set_feedback_plan(self.p["id"], self.PLAN)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check(self):
+        return self.e.reviews()["reviews"][0]["points"][0]["trace"]["check"]
+
+    def test_needs_cards_weak(self):
+        C = self.check()
+        G = C["digest"]
+        kinds = [n["kind"] for n in G["needs"]]
+        self.assertEqual(kinds[:2], ["decision", "shared"])
+        self.assertIn("Table 2 (RQ1)", G["needs"][1]["why"])
+        num = next(n for n in G["needs"] if n["kind"] == "number" and "Table 3" in n["why"])
+        self.assertIn("main.tex:10", num["why"])
+        self.assertEqual(num["fixes"][0]["label"], "Add to step 2")       # the step that re-runs Table 3
+        self.assertEqual([c["n"] for c in G["cards"]], [1, 2, 3])
+        self.assertIn("RQ2", G["cards"][1]["recheck"])
+        weak = {x["id"] for x in G["weak"]}
+        self.assertIn("l:paper:main.tex:21", weak)
+        self.assertNotIn("l:paper:main.tex:10", weak)                    # quotes a number: never folded
+        # nothing dropped: every missed place is folded, in a needs line, or downstream of a step
+        shown = weak | {i for n in G["needs"] for f in n["fixes"] for i in f.get("places") or []} | {r["id"] for c in G["cards"] for r in c["rows"]}
+        for x in C["missed"]:
+            self.assertIn(x["id"], shown, x["name"])
+
+    def test_fixes(self):
+        G = self.check()["digest"]
+        dec = G["needs"][0]
+        self.e.leave_feedback_place(self.p["id"], dec["key"], "added a step")
+        G2 = self.check()["digest"]
+        self.assertNotIn(dec["key"], [n["key"] for n in G2["needs"]])
+        self.assertEqual(G2["resolved"], 1)
+        num = next(n for n in G2["needs"] if n["kind"] == "number" and "Table 3" in n["why"])
+        add = num["fixes"][0]
+        plan = [dict(s) for s in self.PLAN]
+        plan[1] = dict(plan[1], places=plan[1]["places"] + add["places"])
+        self.e.set_feedback_plan(self.p["id"], plan)
+        G3 = self.check()["digest"]
+        self.assertFalse(any(n["kind"] == "number" and "Table 3" in n["why"] for n in G3["needs"]))

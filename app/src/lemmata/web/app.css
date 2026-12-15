@@ -1355,3 +1355,10 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 .fb-full { margin-bottom:10px; }
 .fb-full summary { cursor:pointer; color:var(--accent-dark); }
 .fb-all { padding-top:6px; }
+.wk-ground { margin: 8px 0 12px; }
+.wk-from { padding: 6px 12px 10px; }
+
+/* S60-02: a wiki page opens in a side panel, never as its own page */
+.wk-panel { position:fixed; top:0; right:0; bottom:0; width:min(620px, 94vw); z-index:65; background:var(--bg); border-left:1px solid var(--border); overflow-y:auto; padding:var(--s-3) var(--s-4); }
+.wk-panel-top { justify-content:space-between; position:sticky; top:calc(-1 * var(--s-3)); background:var(--bg); padding:var(--s-2) 0; }
+.wk-all summary { cursor:pointer; margin:var(--s-2) 0; }
