@@ -717,7 +717,7 @@ def check(c, p, places_list):
     if not steps:
         return None
     # 1. not in the plan
-    chosen = [places[i] for s in steps for i in (s.get("places") or []) if i in places]
+    chosen = [x for s in steps for x in (_resolve(c, i, places) for i in (s.get("places") or [])) if x]
     files = {f for s in steps for f in _files_of(c, s, places)}
     missed = []
     for x in places_list:
@@ -743,7 +743,7 @@ def check(c, p, places_list):
             if c.nodes[nid]["kind"] in ("table", "figure"):
                 for path, line, code, found in _quoting_lines(c, nid, _table_numbers(c, nid)):
                     lp = _line_place(c, c.paper_repo, path, line, code, "")
-                    rows.append({"node_id": None, "name": "%s:%d" % (path, line), "kind": "line", "lane": "writing", "because": c.nodes[nid]["name"],
+                    rows.append({"id": lp["id"], "node_id": None, "name": "%s:%d" % (path, line), "kind": "line", "lane": "writing", "because": c.nodes[nid]["name"],
                                  "quote": _clean(code, 140), "layer": 2, "covered": any(_covers(sel, lp, c) for sel in chosen) or lp["id"] in leave_})
         for nid, because in _downstream(c, starts):
             n = c.nodes[nid]
@@ -751,12 +751,12 @@ def check(c, p, places_list):
                 continue
             all_down.add(nid)
             covered = any(_covers(sel, _node_place(c, nid, ""), c) for sel in chosen) or ("n:" + nid) in leave_
-            rows.append({"node_id": nid, "name": n["name"], "kind": n["kind"], "lane": NODE_LANE.get(n["kind"], "code"),
+            rows.append({"id": "n:" + nid, "node_id": nid, "name": n["name"], "kind": n["kind"], "lane": NODE_LANE.get(n["kind"], "code"),
                          "because": c.nodes[because]["name"], "layer": LAYER.get(n["kind"], 3), "covered": covered})
             if n["kind"] in ("table", "figure"):
                 for path, line, code, found in _quoting_lines(c, nid, _table_numbers(c, nid)):
                     lp = _line_place(c, c.paper_repo, path, line, code, "")
-                    rows.append({"node_id": None, "name": "%s:%d" % (path, line), "kind": "line", "lane": "writing", "because": n["name"],
+                    rows.append({"id": lp["id"], "node_id": None, "name": "%s:%d" % (path, line), "kind": "line", "lane": "writing", "because": n["name"],
                                  "quote": _clean(code, 140), "layer": 2, "covered": any(_covers(sel, lp, c) for sel in chosen) or lp["id"] in leave_})
         rows.sort(key=lambda r: -r["layer"])
         moves.append({"step": s["id"], "rows": rows})
@@ -822,7 +822,141 @@ def check(c, p, places_list):
     stale = bool(tc) and tc.get("plan_seen") != plan_key(p)
     for n in tc.get("notes") or []:
         clashes.append({"kind": "claude:" + n["kind"], "step": None, "text": n["text"], "where": n.get("where") or [], "stale": stale})
-    return {"missed": missed, "moves": moves, "clashes": clashes, "left": leave_}
+    out = {"missed": missed, "moves": moves, "clashes": clashes, "left": leave_}
+    out["digest"] = digest(c, p, places_list, out)
+    return out
+
+
+def _resolve(c, pid, places):
+    """A place a step names: one on the map, or a node / paper line from the check (a sentence that quotes a table)."""
+    if pid in places:
+        return places[pid]
+    if pid.startswith("n:") and pid[2:] in c.nodes:
+        return _node_place(c, pid[2:], "")
+    m = re.match(r"l:([^:]+):(.+):(\d+)$", pid)
+    if m:
+        return _line_place(c, m.group(1), m.group(2), int(m.group(3)), "", "")
+    return None
+
+
+# ------------------------------------------------------------------ S62: the check, digested (what needs the researcher, per step, folded)
+WEAK_WHY = re.compile(r"^(Shares words with the comment|Names )")
+
+
+def is_weak(x, downstream_ids=()):
+    """A place is weak when only words tie it to the comment: no graph path, no number, no claim, and no step reaches it.
+    Weak places are folded, never dropped; everything else stays in view."""
+    return (x.get("kind") == "line" and x.get("source") == "rules" and not x.get("depth") and bool(WEAK_WHY.match(x.get("why") or ""))
+            and x["id"] not in downstream_ids)
+
+
+def _key(*parts):
+    return "k:" + ":".join(str(x or "") for x in parts)[:280]
+
+
+def digest(c, p, places_list, chk):
+    """The same findings as the check, sorted for reading: what needs the researcher (each with a one-line why and the fixes),
+    one card per step, and the weak word matches folded. Rules decide what goes where; nothing is dropped."""
+    steps = (p.get("plan") or {}).get("steps") or []
+    idx = {s["id"]: i + 1 for i, s in enumerate(steps)}
+    leave_ = chk["left"]
+    places = {x["id"]: x for x in places_list}
+    down_ids = {r["id"] for m in chk["moves"] for r in m["rows"]}
+    needs, done = [], 0
+
+    def need(key, why, detail, fixes, where=None, kind=""):
+        nonlocal done
+        if key in leave_:
+            done += 1
+            return
+        needs.append({"key": key, "kind": kind, "why": why, "detail": detail, "fixes": fixes, "where": where or []})
+
+    # earlier decisions
+    for x in chk["clashes"]:
+        if x["kind"] in ("wiki_decision", "decision"):
+            n = idx.get(x["step"])
+            title = x.get("wiki") and (c.wiki.get("pages") or {}).get(x["wiki"], {}).get("title")
+            what = ("your decision “%s”" % title) if title else "a decision you made in a commit"
+            if x.get("stale"):
+                what += " (its wiki page is out of date)"
+            need(_key("dec", x["step"], x.get("wiki") or x.get("commit")), "Step %s may go back on %s." % (n, what), x["text"],
+                 [{"do": "add_step", "label": "Keep it: add a step to explain why", "step": {"lane": "writing", "text": "Say in the paper why this change does not undo the decision%s" % (" “%s”" % title if title else "")}},
+                  {"do": "open", "label": "See the decision", "wiki": x.get("wiki"), "where": x.get("where")},
+                  {"do": "leave", "label": "Fine as is"}], x.get("where"), "decision")
+    # shared settings: one line per step
+    by_step = {}
+    for x in chk["clashes"]:
+        if x["kind"] == "shared":
+            by_step.setdefault(x["step"], []).append(x)
+    for sid, xs in by_step.items():
+        names = sorted({t.strip() for x in xs for t in re.search(r"also feeds (.+?), which", x["text"]).group(1).split(",")})
+        tnodes = {k for k, v in c.nodes.items() if v["name"] in names and v["kind"] in ("table", "figure")}
+        rqs = sorted({cl.get("label") or cl["id"] for cl, _ in _claims_on(c, tnodes)})
+        files = [x["where"][0]["path"] for x in xs]
+        tabs = " and ".join(names)
+        need(_key("shared", sid, ",".join(names)), "Step %s also changes %s%s, which the comment isn't about." % (idx.get(sid), tabs, " (%s)" % ", ".join(rqs) if rqs else ""),
+             "%s feed%s %s too, so those numbers move as well." % (" and ".join(files), "s" if len(files) == 1 else "", tabs),
+             [{"do": "add_step", "label": "Add a step to redo %s" % tabs, "step": {"lane": "experiments", "text": "Re-run and re-check %s after the shared change" % tabs}},
+              {"do": "leave", "label": "Fine, intended"}], [x["where"][0] for x in xs], "shared")
+    # sentences that quote a number that will change, not in any step
+    quotes, taken = {}, set()
+    for m in reversed(chk["moves"]):         # the last step that changes a table is where its sentences get fixed
+        for r in m["rows"]:
+            if r["kind"] == "line" and not r["covered"] and r["id"] not in leave_ and r["id"] not in taken:
+                taken.add(r["id"])
+                quotes.setdefault((m["step"], r["because"]), []).append(r)
+    seen_q = set()
+    for (sid, because), rs in sorted(quotes.items(), key=lambda kv: idx.get(kv[0][0], 0)):
+        rs = [r for r in rs if r["id"] not in seen_q]
+        if not rs:
+            continue
+        seen_q.update(r["id"] for r in rs)
+        bnode = next((k for k, v in c.nodes.items() if v["name"] == because), None)
+        nums = sorted({n for r in rs for n in _NUM.findall(r.get("quote") or "")} & (_table_numbers(c, bnode) if bnode else set()))
+        lines = ", ".join(r["name"] for r in rs)
+        need(_key("num", sid, because), "%s repeat%s numbers from %s, which will change, and no step updates %s." % (
+                 lines, "s" if len(rs) == 1 else "", because, "it" if len(rs) == 1 else "them"),
+             "Step %s changes %s; %s quote%s %s from it." % (idx.get(sid), because, "this sentence" if len(rs) == 1 else "these sentences",
+                                                         "s" if len(rs) == 1 else "", ", ".join(nums) or "numbers"),
+             [{"do": "add_places", "label": "Add to step %s" % idx.get(sid), "step_id": sid, "places": [r["id"] for r in rs]},
+              {"do": "leave", "label": "Leave as is", "places": [r["id"] for r in rs]}],
+             [{"repo": c.paper_repo, "path": r["name"].rsplit(":", 1)[0], "line": int(r["name"].rsplit(":", 1)[1]), "quote": r.get("quote")} for r in rs], "number")
+    for x in chk["clashes"]:
+        if x["kind"] == "number":
+            need(_key("key", x["text"]), x["text"], "", [{"do": "leave", "label": "Seen"}], [], "number")
+    # places the comment points to that no step changes and no step reaches (strong ones only)
+    strong = [x for x in chk["missed"] if not is_weak(x, down_ids) and x["id"] not in down_ids]
+    weak = [x for x in chk["missed"] if is_weak(x, down_ids)]
+    if strong:
+        names = ", ".join(x["name"] for x in strong[:4]) + (" and %d more" % (len(strong) - 4) if len(strong) > 4 else "")
+        need(_key("miss", ",".join(sorted(x["id"] for x in strong))), "No step changes %s, which %s tied to the comment." % (names, "is" if len(strong) == 1 else "are"),
+             "Add each to a step, or leave it as is.", [{"do": "places", "places": [x["id"] for x in strong]}], [], "missed")
+    # what Claude noted
+    for x in chk["clashes"]:
+        if x["kind"].startswith("claude:"):
+            need(_key("cl", x["text"][:80]), "Claude: " + _clean(x["text"], 140) + (" (written before your last change)" if x.get("stale") else ""), x["text"],
+                 [{"do": "leave", "label": "Seen"}], x.get("where"), "claude")
+    # one card per step
+    cards = []
+    for s in steps:
+        m = next((m for m in chk["moves"] if m["step"] == s["id"]), {"rows": []})
+        rows = [r for r in m["rows"] if r["kind"] != "line"]
+        lines = [r for r in m["rows"] if r["kind"] == "line"]
+        count = {}
+        for r in rows:
+            k = {"run": "run", "result": "result", "table": "table", "figure": "figure"}.get(r["kind"], "code file")
+            count[k] = count.get(k, 0) + 1
+        if lines:
+            count["paper line"] = len(lines)
+        nids = {r["node_id"] for r in rows if r.get("node_id")}
+        rech = [(cl.get("label") or cl.get("short") or cl["id"]) for cl, _ in _claims_on(c, nids)]
+        watch = [n["why"] for n in needs if n["key"].split(":")[2:3] == [s["id"]]]
+        cards.append({"step": s["id"], "n": idx[s["id"]], "text": s["text"],
+                      "changes": [(_resolve(c, i, places) or {}).get("name") or i for i in s.get("places") or []] + list(s.get("files") or []),
+                      "moves": count, "rows": m["rows"], "todo": [r for r in rows if not r["covered"] and r["kind"] in ("table", "figure")],
+                      "recheck": sorted(set(rech)), "watch": len(watch)})
+    return {"needs": needs, "resolved": done, "cards": cards, "weak": weak, "total": len(places_list),
+            "files": len({f for s in steps for f in _files_of(c, s, places)})}
 
 
 # ------------------------------------------------------------------ accepting the plan and following it

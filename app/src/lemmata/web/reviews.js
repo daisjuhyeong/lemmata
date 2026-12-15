@@ -89,7 +89,67 @@ function fbPlan(D, p) {
     rows.length ? rows : h('p', { class: 'muted small' }, 'No plan yet. Write what you will do, one step at a time: change code, re-run, change a table, rewrite a paragraph, or answer in words.'),
     READONLY || acc ? null : h('div', { class: 'btnrow fb-new' }, nl, nt, h('button', { class: 'btn sm', onclick: add }, 'Add step')));
 }
+/* S62: the check, digested. One sentence, then each thing that needs the researcher as one line saying why, which opens to
+   its fixes; one card per step; word-only matches folded. The engine decides what goes where by rules; the full lists stay
+   one click away, so nothing Lemmata found is hidden. */
+async function fbLeaveKeys(p, keys, note) { for (const k of keys.slice(0, -1)) await rxPost('/api/reviews/leave', { id: p.id, place: k, note: note || '' }); return rvPost('/api/reviews/leave', { id: p.id, place: keys[keys.length - 1], note: note || '' }, 'Noted.'); }
+async function fbFix(D, p, n, f) {
+  const steps = fbSteps(p);
+  if (f.do === 'add_step') { steps.push({ lane: f.step.lane, text: f.step.text, places: [], files: [] }); await rxPost('/api/reviews/plan', { id: p.id, steps }); return fbLeaveKeys(p, [n.key], 'added a step'); }
+  if (f.do === 'add_places') { const st = steps.find(s => s.id === f.step_id); if (!st) return; f.places.forEach(x => { if (!st.places.includes(x)) st.places.push(x); }); return fbSave(p, steps, 'Added to step ' + (steps.indexOf(st) + 1) + '.'); }
+  if (f.do === 'leave') return fbLeaveKeys(p, (f.places || []).concat([n.key]));
+  if (f.do === 'open') { if (f.wiki) return fbOpenWiki(f.wiki); const w = (f.where || [])[0]; if (w && w.path) return rxShowLines(w.repo || 'code', { path: w.path, line: w.line || 1 }); }
+}
+function fbNeed(D, p, n, T) {
+  RX.fbNeed = RX.fbNeed || {};
+  const id = p.id + n.key, open = !!RX.fbNeed[id], ro = READONLY || (p.plan || {}).accepted;
+  const all = Object.fromEntries(((T.lanes || []).flatMap(l => l.places)).concat(T.check.digest.weak).map(x => [x.id, x]));
+  const row = h('button', { class: 'fb-nr' + (open ? ' open' : ''), 'aria-expanded': open ? 'true' : 'false', onclick: () => { RX.fbNeed[id] = !open; renderPage(true); } },
+    h('span', { class: 'fb-nd ' + (n.kind === 'claude' ? 'warn' : ''), 'aria-hidden': 'true' }), h('span', { class: 'fb-nw' }, n.why), h('span', { class: 'fb-go' }, open ? 'Close' : 'Fix ›'));
+  if (!open) return row;
+  const body = [n.detail && n.detail !== n.why ? h('div', { class: 'fb-nx' }, n.detail) : null, rvWhere(n.where).length ? h('div', { class: 'fb-nx' }, rvWhere(n.where)) : null];
+  const places = n.fixes.find(f => f.do === 'places');
+  if (places) body.push(h('div', { class: 'fb-np' }, places.places.map(pid => { const x = all[pid]; if (!x) return null;
+    return h('div', { class: 'fb-row' }, h('button', { class: 'linkbtn', onclick: () => fbOpen(x) }, x.name), h('span', { class: 'muted small grow' }, x.why), ro ? null : fbAddTo(D, p, x),
+      ro ? null : h('button', { class: 'btn sm', onclick: () => rvPost('/api/reviews/leave', { id: p.id, place: x.id }, 'Left as is.') }, 'Leave as is')); })));
+  const btns = n.fixes.filter(f => f.do !== 'places' && !(ro && f.do !== 'open'));
+  if (btns.length) body.push(h('div', { class: 'btnrow fb-nb' }, btns.map((f, i) => h('button', { class: 'btn sm' + (i === 0 && f.do !== 'open' ? ' primary' : ''), onclick: ev => { ev.currentTarget.disabled = true; fbFix(D, p, n, f); } }, f.label))));
+  return h('div', { class: 'fb-nopen' }, row, h('div', { class: 'fb-nbody' }, body));
+}
+function fbCard(D, p, c) {
+  const words = Object.entries(c.moves).map(([k, v]) => v + ' ' + k + (v === 1 ? '' : 's'));
+  const chips = c.todo.map(r => h('span', { class: 'fb-ln todo', title: 'Not in your plan; moves because of ' + r.because }, r.name));
+  const ro = READONLY || (p.plan || {}).accepted;
+  return h('div', { class: 'fb-card' }, h('div', { class: 'fb-ch' }, h('b', null, 'Step ' + c.n), h('span', { class: 'muted' }, ' · ' + trunc(c.text, 90))),
+    h('div', { class: 'fb-cr' }, h('span', { class: 'fb-ck2' }, 'Changes'), h('span', null, c.changes.length ? c.changes.map(x => h('span', { class: 'fb-ln ok' }, x)) : h('span', { class: 'muted' }, 'nothing named yet'))),
+    h('div', { class: 'fb-cr' }, h('span', { class: 'fb-ck2' }, 'Also moves'), h('span', null, words.length ? words.join(', ') : h('span', { class: 'muted' }, 'nothing downstream'),
+      c.rows.length ? h('details', { class: 'fb-cmore' }, h('summary', null, 'show'), h('div', { class: 'fb-chain' }, c.rows.map(r => h('span', { class: 'fb-ln ' + (r.covered ? 'ok' : 'todo'), title: 'Moves because of ' + r.because + (r.quote ? ': ' + r.quote : '') }, (r.covered ? '✓ ' : '! ') + r.name)))) : null)),
+    chips.length ? h('div', { class: 'fb-cr' }, h('span', { class: 'fb-ck2' }, 'Not in plan'), h('span', null, chips, ro ? null : h('button', { class: 'btn sm', onclick: () => { const steps = fbSteps(p), st = steps.find(s => s.id === c.step); c.todo.forEach(r => { if (!st.places.includes(r.id)) st.places.push(r.id); }); fbSave(p, steps, 'Added to step ' + c.n + '.'); } }, 'Add to step ' + c.n))) : null,
+    c.watch ? h('div', { class: 'fb-cr' }, h('span', { class: 'fb-ck2' }, 'Watch out'), h('span', null, c.watch + ' of the things above')) : null,
+    c.recheck.length ? h('div', { class: 'fb-cr' }, h('span', { class: 'fb-ck2' }, 'Re-check'), h('span', null, c.recheck.join(', ') + ' after the change')) : null);
+}
 function fbCheck(D, p, T) {
+  const C = T.check; if (!C) return null;
+  const G = C.digest, ro = READONLY || (p.plan || {}).accepted, nn = G.needs.length;
+  const lead = h('p', { class: 'fb-lead' }, 'Your plan has ' + G.cards.length + ' step' + (G.cards.length === 1 ? '' : 's') + ' and changes ' + G.files + ' file' + (G.files === 1 ? '' : 's') + '. ',
+    h('b', null, nn ? nn + (nn === 1 ? ' thing needs' : ' things need') + ' you before you accept it.' : 'Nothing in the research so far needs you before you accept it.'));
+  const left = Object.keys(C.left || {});
+  const needs = h('div', { class: 'fb-needs' }, h('div', { class: 'fb-ckh' }, 'Needs you', h('span', { class: 'hm-n' }, String(nn))),
+    nn ? G.needs.map(n => fbNeed(D, p, n, T)) : h('div', { class: 'muted small' }, 'All clear.'),
+    left.length ? h('details', { class: 'fb-done small' }, h('summary', null, left.length + ' handled'), left.map(k => h('div', { class: 'fb-row' }, h('span', { class: 'hm-sd ok', 'aria-hidden': 'true' }),
+      h('span', { class: 'grow' }, k.startsWith('k:') ? k.split(':').slice(1, 2)[0].replace('dec', 'earlier decision').replace('num', 'quoted numbers').replace('miss', 'places outside the plan') + ((C.left[k] || {}).note ? ' · ' + C.left[k].note : '') : fbPlaceName(D, p, k) + ' left as is'),
+      READONLY ? null : h('button', { class: 'linkbtn small', onclick: () => rvPost('/api/reviews/leave', { id: p.id, place: k, undo: true }) }, 'Undo')))) : null);
+  const cards = h('div', { class: 'fb-cards' }, G.cards.map(c => fbCard(D, p, c)));
+  const weak = G.weak.length ? h('details', { class: 'fb-weak' }, h('summary', null, h('b', null, G.weak.length + ' weaker match' + (G.weak.length === 1 ? '' : 'es') + ' folded'),
+    ': they only share words with the comment (' + G.weak.map(x => x.name).join(', ') + '). None is on a path from your steps, quotes a number, or carries a claim.'),
+    G.weak.map(x => h('div', { class: 'fb-row' }, h('button', { class: 'linkbtn', onclick: () => fbOpen(x) }, x.name), h('span', { class: 'muted small grow' }, x.why), ro ? null : fbAddTo(D, p, x),
+      ro ? null : h('button', { class: 'btn sm', onclick: () => rvPost('/api/reviews/leave', { id: p.id, place: x.id }, 'Left as is.') }, 'Leave as is')))) : null;
+  const full = h('details', { class: 'fb-full small' }, h('summary', null, 'Show everything Lemmata found (' + G.total + ' places, ' + C.clashes.length + ' clashes)'), fbCheckAll(D, p, T));
+  return h('div', { class: 'fb-check' }, h('div', { class: 'fb-h' }, h('b', null, '3 · Lemmata checks your plan')), lead, needs, cards, weak, full,
+    ro ? null : h('div', { class: 'btnrow' }, h('button', { class: 'btn primary', onclick: ev => { ev.currentTarget.disabled = true; rvPost('/api/reviews/accept', { id: p.id }, 'Plan accepted: each step is a task now.'); } }, 'Accept plan: make each step a task'),
+      h('span', { class: 'muted small' }, nn ? nn + ' still need' + (nn === 1 ? 's' : '') + ' you; you can accept anyway.' : 'Ready.')));
+}
+function fbCheckAll(D, p, T) {
   const C = T.check; if (!C) return null;
   const steps = fbSteps(p), idx = Object.fromEntries(steps.map((s, i) => [s.id, i + 1]));
   const missed = C.missed.map(x => h('div', { class: 'fb-row' }, h('span', { class: 'hm-sd err', 'aria-hidden': 'true' }), h('span', { class: 'fb-lg small', title: D.lanes[x.lane] }, FB_LANE_GLYPH[x.lane]),
@@ -104,15 +164,13 @@ function fbCheck(D, p, T) {
     h('span', { class: 'tag' }, FB_CLASH[x.kind] || x.kind), x.step ? h('span', { class: 'muted small' }, 'step ' + idx[x.step]) : null,
     h('span', { class: 'small grow' }, x.text, x.stale ? h('span', { class: 'muted' }, ' (written before your last change to the plan)') : null),
     (x.where || []).filter(w => w.path && w.line).map(w => rxWhere(w, w.repo))));
-  return h('div', { class: 'fb-check' }, h('div', { class: 'fb-h' }, h('b', null, '3 · Lemmata checks your plan against the research so far')),
+  return h('div', { class: 'fb-all' },
     h('div', { class: 'fb-ck' }, h('div', { class: 'fb-ckh' }, 'Not in your plan', h('span', { class: 'hm-n' }, String(C.missed.length))),
       missed.length ? missed : h('div', { class: 'muted small' }, 'Every place on the map is in a step, or left as is.'), left),
     h('div', { class: 'fb-ck' }, h('div', { class: 'fb-ckh' }, 'What else moves, in the order you would redo it'),
       moves.length ? moves : h('div', { class: 'muted small' }, 'Nothing downstream of these steps.')),
     h('div', { class: 'fb-ck' }, h('div', { class: 'fb-ckh' }, 'Clashes with the research so far', h('span', { class: 'hm-n' }, String(C.clashes.length))),
-      clashes.length ? clashes : h('div', { class: 'muted small' }, 'None found.')),
-    READONLY || (p.plan || {}).accepted ? null : h('div', { class: 'btnrow' }, h('button', { class: 'btn primary', onclick: ev => { ev.currentTarget.disabled = true; rvPost('/api/reviews/accept', { id: p.id }, 'Plan accepted: each step is a task now.'); } }, 'Accept plan: make each step a task'),
-      h('span', { class: 'muted small' }, C.missed.length ? C.missed.length + ' place' + (C.missed.length === 1 ? ' is' : 's are') + ' still outside the plan.' : 'The plan covers the map.')));
+      clashes.length ? clashes : h('div', { class: 'muted small' }, 'None found.')));
 }
 /* S61: step 0, is the premise right? From the research wiki (S59): the pages the point touches, and your Claude's verdict on
    what the comment takes for granted. A verdict counts only with a wiki page and a quote from the files behind it; a page out
