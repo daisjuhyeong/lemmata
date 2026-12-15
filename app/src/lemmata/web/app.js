@@ -2175,7 +2175,7 @@ function renderCrumb() {
   if (!$('#app').classList.contains('gh')) { sub.textContent = S.project.name; return; }
   const P = POT.row;
   sub.append(titleGoesToProjects() ? h('a', { class: 'cr-g', href: '/' }, 'Garden') : h('span', { class: 'cr-g' }, 'Project'), h('span', { class: 'cr-s', 'aria-hidden': 'true' }, '/'),
-    h('span', { class: 'cr-p' }, P && P.color ? h('i', { class: 'cr-dot', style: '--c:' + P.color }) : null, S.project.name));
+    h('a', { class: 'cr-p', href: '#go=digest', title: 'Project home', onclick: ev => { ev.preventDefault(); openTab('digest'); } }, P && P.color ? h('i', { class: 'cr-dot', style: '--c:' + P.color }) : null, S.project.name));
 }
 const POT = { row: null, ctl: null, open: true, mod: null, tries: 0 };
 const STAGE_WORD = { seed: 'Seed', sprouting: 'Sprouting', leafing: 'Leafing', budding: 'Budding', blooming: 'In bloom', fruiting: 'Bearing fruit' };
@@ -2225,7 +2225,7 @@ function potBuild() {
   const cv = h('canvas', { class: 'pot-cv', role: 'img', 'aria-label': 'Your research as a plant. Drag to turn it; click a branch to open its claim.' });
   const mark = h('div', { class: 'pot-mark', 'aria-hidden': 'true' }, h('i'));
   box.append(h('div', { class: 'pot-card', style: '--c:' + P.color },
-    h('div', { class: 'pot-head' }, h('div', { class: 'pot-name' }, h('i', { class: 'cr-dot', style: '--c:' + P.color }), h('span', null, P.short || P.name)),
+    h('div', { class: 'pot-head' }, h('a', { class: 'pot-name', href: '#go=digest', title: 'Project home', onclick: ev => { ev.preventDefault(); openTab('digest'); } }, h('i', { class: 'cr-dot', style: '--c:' + P.color }), h('span', null, P.short || P.name)),
       h('span', { class: 'pot-stage' }, stage), h('button', { class: 'pot-x', title: 'Hide the plant', 'aria-label': 'Hide the plant', onclick: () => toggle(false) }, '×')),
     h('div', { class: 'pot-view' }, cv, mark, h('div', { class: 'pot-fall hidden' }, partIcon('plant')),
       A ? h('div', { class: 'pot-star' + (A.urgent ? ' urgent' : ''), role: 'status', title: A.items.map(dueLine).join('\n') }, h('i', { 'aria-hidden': 'true' }, '★'), h('span', null, dueWhen(A.first) + (A.items.length > 1 ? ' · +' + (A.items.length - 1) + ' more' : '')), h('b', null, A.first.title)) : null),

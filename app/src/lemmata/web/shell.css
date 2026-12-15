@@ -189,3 +189,7 @@
 .rec-leaf.stale { background: color-mix(in srgb, var(--garden-stale) 16%, var(--bg)); border-color: var(--garden-stale); }
 .rec-warn { margin: 10px 0 0; color: var(--text); }
 @container app (max-width: 700px) { .rec-lane, .rec-slide { grid-template-columns: 92px minmax(0, 1fr); } .rec-axis, .rec-now { margin-left: 92px; } }
+
+/* S62: the project's name goes to its home page */
+#app.gh a.cr-p, #pot a.pot-name { color: var(--text); text-decoration: none; }
+#app.gh a.cr-p:hover, #pot a.pot-name:hover { text-decoration: underline; text-underline-offset: 3px; }
