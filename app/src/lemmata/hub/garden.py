@@ -275,6 +275,8 @@ def phase(row, chosen=None):
         auto, why = "ideation", "The motivation and the core idea are still open (%d of 4 motivation questions answered)." % motive
     p = chosen if chosen in PHASES else auto
     row.update(phase=p, phase_word=PHASE_WORDS[p], phase_auto=auto, phase_why=why if p == auto else "Set by you (Lemmata reads: %s)." % PHASE_WORDS[auto])
+    if p == "ideation":      # the very beginning is a seed on the dirt, not a plant (founder, 2026-12-15), whatever the checklist score
+        row.update(stage="seed", ready=False)
     return row
 
 

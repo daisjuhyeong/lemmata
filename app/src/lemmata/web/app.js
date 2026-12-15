@@ -2178,7 +2178,7 @@ function renderCrumb() {
     h('a', { class: 'cr-p', href: '#go=digest', title: 'Project home', onclick: ev => { ev.preventDefault(); openTab('digest'); } }, P && P.color ? h('i', { class: 'cr-dot', style: '--c:' + P.color }) : null, S.project.name));
 }
 const POT = { row: null, ctl: null, open: true, mod: null, tries: 0 };
-const STAGE_WORD = { seed: 'Seed', sprouting: 'Sprouting', leafing: 'Leafing', budding: 'Budding', blooming: 'In bloom', fruiting: 'Bearing fruit' };
+const STAGE_WORD = { seed: 'Seed', sprout: 'Sprout', sprouting: 'Sprouting', leafing: 'Leafing', budding: 'Budding', blooming: 'In bloom', fruiting: 'Bearing fruit' };
 async function potLoad() {
   if (!PID || READONLY || window.LEMMATA_EMBED) return;
   POT.open = lsGet('lemmata.pot.open', true) !== false;
@@ -2205,8 +2205,10 @@ function potSpot() {
     if (b) { out.part = 'branch'; out.branch = b.id; out.title = 'The ' + b.label + ' branch'; out.why = (b.leaves || []).length ? plural(b.leaves.length, 'leaf', 'leaves') + ' · ' + plural(b.leaves.length, 'experiment') : 'No leaves yet: no experiment backs it'; }
   }
   if (t.k === 'item' && !out.branch) { out.part = 'stem'; out.title = 'The stem'; out.why = 'Something your claims rest on'; }
+  if (P && P.stage === 'seed' && SEED_WHY[out.part]) { out.title = 'The seed'; out.why = SEED_WHY[out.part]; out.branch = null; }      // ideation: nothing has grown yet
   return out;
 }
+const SEED_WHY = { branch: 'Claims grow here as branches once the idea is fixed', stem: 'The stem grows as experiments start', leaves: 'Leaves come once you start writing', crown: 'It flowers when you submit' };
 const AXIS_OF = { roots: 'design', stem: 'experiments', branch: 'experiments', leaves: 'writing', crown: 'writing' };
 // One due item from hub/garden.py due_soon -> words for the pot's star.
 function dueWhen(x) { return x.overdue ? 'Overdue ' + plural(-x.days, 'day') : x.days === 0 ? 'Due today' : 'Due in ' + plural(x.days, 'day'); }
