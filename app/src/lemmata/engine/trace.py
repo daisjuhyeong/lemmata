@@ -76,6 +76,15 @@ Do not write a plan, a fix or a solution; the researcher plans. Then call propos
                            "why": "<one or two sentences>", "pages": ["<wiki page path, e.g. claims/rq2.md>"],
                            "where": [{"path": "...", "line": 12, "quote": "..."}]}]}]}
 
+Before all that, name the issues. A reviewer often asks one thing in a weakness and again in a question ("W2 ... Q3, Q4").
+Group the parts of each review (labels W1, Q2 ... as listed under "parts") into issues, one per thing the reviewer wants, and
+for each give a short title (a question, at most 12 words), "ask": one or two plain sentences on what exactly they want the
+authors to do or show, and a kind: "justify" | "experiment" | "correctness" | "clarify" | "fix". Add to propose_trace:
+"issues": [{"review": "<review id>", "groups": [{"parts": ["W2", "Q3", "Q4"], "title": "...", "ask": "...", "kind": "experiment"}]}]
+Every part of the review goes in exactly one group. Lemmata regroups the points; the researcher can move parts afterwards.
+Point ids change when parts are regrouped, so send issues in one call and the per-point places and premises in the next call,
+after reading feedback_trace page 1 again.
+
 Rules Lemmata enforces: the point id must exist; every quote must really be in that file at or near that line (otherwise the
 place is dropped); a note needs a place that passes unless it is a "gap". Report only what you are sure of.
 """
@@ -879,8 +888,8 @@ def digest(c, p, places_list, chk):
             what = ("your decision “%s”" % title) if title else "a decision you made in a commit"
             if x.get("stale"):
                 what += " (its wiki page is out of date)"
-            need(_key("dec", x["step"], x.get("wiki") or x.get("commit")), "Step %s may go back on %s." % (n, what), x["text"],
-                 [{"do": "add_step", "label": "Keep it: add a step to explain why", "step": {"lane": "writing", "text": "Say in the paper why this change does not undo the decision%s" % (" “%s”" % title if title else "")}},
+            need(_key("dec", x["step"], x.get("wiki") or x.get("commit")), "To-do %s may go back on %s." % (n, what), x["text"],
+                 [{"do": "add_step", "label": "Keep it: add a to-do to explain why", "step": {"lane": "writing", "text": "Say in the paper why this change does not undo the decision%s" % (" “%s”" % title if title else "")}},
                   {"do": "open", "label": "See the decision", "wiki": x.get("wiki"), "where": x.get("where")},
                   {"do": "leave", "label": "Fine as is"}], x.get("where"), "decision")
     # shared settings: one line per step
@@ -894,9 +903,9 @@ def digest(c, p, places_list, chk):
         rqs = sorted({cl.get("label") or cl["id"] for cl, _ in _claims_on(c, tnodes)})
         files = [x["where"][0]["path"] for x in xs]
         tabs = " and ".join(names)
-        need(_key("shared", sid, ",".join(names)), "Step %s also changes %s%s, which the comment isn't about." % (idx.get(sid), tabs, " (%s)" % ", ".join(rqs) if rqs else ""),
+        need(_key("shared", sid, ",".join(names)), "To-do %s also changes %s%s, which the comment isn't about." % (idx.get(sid), tabs, " (%s)" % ", ".join(rqs) if rqs else ""),
              "%s feed%s %s too, so those numbers move as well." % (" and ".join(files), "s" if len(files) == 1 else "", tabs),
-             [{"do": "add_step", "label": "Add a step to redo %s" % tabs, "step": {"lane": "experiments", "text": "Re-run and re-check %s after the shared change" % tabs}},
+             [{"do": "add_step", "label": "Add a to-do to redo %s" % tabs, "step": {"lane": "experiments", "text": "Re-run and re-check %s after the shared change" % tabs}},
               {"do": "leave", "label": "Fine, intended"}], [x["where"][0] for x in xs], "shared")
     # sentences that quote a number that will change, not in any step
     quotes, taken = {}, set()
@@ -914,11 +923,11 @@ def digest(c, p, places_list, chk):
         bnode = next((k for k, v in c.nodes.items() if v["name"] == because), None)
         nums = sorted({n for r in rs for n in _NUM.findall(r.get("quote") or "")} & (_table_numbers(c, bnode) if bnode else set()))
         lines = ", ".join(r["name"] for r in rs)
-        need(_key("num", sid, because), "%s repeat%s numbers from %s, which will change, and no step updates %s." % (
+        need(_key("num", sid, because), "%s repeat%s numbers from %s, which will change, and no to-do updates %s." % (
                  lines, "s" if len(rs) == 1 else "", because, "it" if len(rs) == 1 else "them"),
-             "Step %s changes %s; %s quote%s %s from it." % (idx.get(sid), because, "this sentence" if len(rs) == 1 else "these sentences",
+             "To-do %s changes %s; %s quote%s %s from it." % (idx.get(sid), because, "this sentence" if len(rs) == 1 else "these sentences",
                                                          "s" if len(rs) == 1 else "", ", ".join(nums) or "numbers"),
-             [{"do": "add_places", "label": "Add to step %s" % idx.get(sid), "step_id": sid, "places": [r["id"] for r in rs]},
+             [{"do": "add_places", "label": "Add to to-do %s" % idx.get(sid), "step_id": sid, "places": [r["id"] for r in rs]},
               {"do": "leave", "label": "Leave as is", "places": [r["id"] for r in rs]}],
              [{"repo": c.paper_repo, "path": r["name"].rsplit(":", 1)[0], "line": int(r["name"].rsplit(":", 1)[1]), "quote": r.get("quote")} for r in rs], "number")
     for x in chk["clashes"]:
@@ -929,8 +938,8 @@ def digest(c, p, places_list, chk):
     weak = [x for x in chk["missed"] if is_weak(x, down_ids)]
     if strong:
         names = ", ".join(x["name"] for x in strong[:4]) + (" and %d more" % (len(strong) - 4) if len(strong) > 4 else "")
-        need(_key("miss", ",".join(sorted(x["id"] for x in strong))), "No step changes %s, which %s tied to the comment." % (names, "is" if len(strong) == 1 else "are"),
-             "Add each to a step, or leave it as is.", [{"do": "places", "places": [x["id"] for x in strong]}], [], "missed")
+        need(_key("miss", ",".join(sorted(x["id"] for x in strong))), "No to-do changes %s, which %s tied to the comment." % (names, "is" if len(strong) == 1 else "are"),
+             "Add each to a to-do, or leave it as is.", [{"do": "places", "places": [x["id"] for x in strong]}], [], "missed")
     # what Claude noted
     for x in chk["clashes"]:
         if x["kind"].startswith("claude:"):
@@ -1031,9 +1040,63 @@ def view_point(c, p, tstate):
     ids = {x["id"] for x in rules}
     places = rules + [x for x in tc.get("places") or [] if x["id"] not in ids]
     lanes = [{"id": k, "label": w, "places": [x for x in places if x["lane"] == k]} for k, w in LANES]
+    wpages, prem = wiki_pages_for(c, p, places), premise_view(c, p)
     return {"lanes": lanes, "count": len(places), "check": check(c, p, places), "progress": progress(c, p, tstate),
             "claude_at": tc.get("at"), "plan_key": plan_key(p),
-            "wiki": {"built": bool((c.wiki or {}).get("pages")), "pages": wiki_pages_for(c, p, places), "premise": premise_view(c, p)}}
+            "wiki": {"built": bool((c.wiki or {}).get("pages")), "pages": wpages, "premise": prem},
+            "evidence": evidence(c, places, wpages, prem)}
+
+
+# ------------------------------------------------------------------ S63: evidence to write an answer with
+def _src_of(c, x):
+    if x.get("kind") == "wiki":
+        return "wiki"
+    if x.get("lane") == "claims":
+        return "claim"
+    if x.get("repo") == c.paper_repo:
+        return "paper"
+    return "result" if x.get("lane") == "experiments" else "code"
+
+
+def evidence(c, places, wpages, prem):
+    """What the researcher can cite in an answer, strongest first: the quotes Claude's premise verdicts rest on (checked), places
+    the rules can prove (named, on a path, quoting a number, a claim), the wiki pages about the point, then word-only matches.
+    Each has a short name to cite it by: [@name] in the answer."""
+    out, seen, names = [], set(), set()
+
+    def add(e):
+        if e["id"] in seen:
+            return
+        seen.add(e["id"])
+        base, k = e["name"], 2
+        while e["name"] in names:
+            e["name"], k = "%s (%d)" % (base, k), k + 1
+        names.add(e["name"])
+        out.append(e)
+    for it in (prem or {}).get("items") or []:
+        if it.get("verdict") in ("stale", "unknown"):
+            continue
+        for w in it.get("where") or []:
+            if not w.get("path") or not w.get("line"):
+                continue
+            repo = w.get("repo") or c.paper_repo
+            add({"id": "l:%s:%s:%d" % (repo, w["path"], w["line"]), "name": "%s:%d" % (w["path"].rsplit("/", 1)[-1], w["line"]),
+                 "src": "paper" if repo == c.paper_repo else "code", "repo": repo, "path": w["path"], "line": w["line"],
+                 "quote": _clean(w.get("quote"), 200), "why": "Claude checked it for: “%s”" % _clean(it.get("premise"), 120), "strong": True})
+    weak = []
+    for x in places:
+        if x.get("kind") == "wiki":
+            continue
+        e = {"id": x["id"], "name": x["name"], "src": _src_of(c, x), "repo": x.get("repo"), "path": x.get("path"), "line": x.get("line"),
+             "node_id": x.get("node_id"), "claim_id": x.get("claim_id"), "quote": _clean(x.get("quote"), 200), "why": x.get("why"),
+             "strong": not is_weak(x)}
+        (add if e["strong"] else weak.append)(e)
+    for pg in wpages:
+        add({"id": "w:" + pg["path"], "name": pg.get("title") or pg["path"], "src": "wiki", "wiki": pg["path"], "type": pg.get("type"),
+             "quote": _clean(pg.get("summary"), 220), "why": pg.get("why"), "state": pg.get("state"), "strong": True})
+    for e in weak:
+        add(e)
+    return out[:40]
 
 
 def brief(store, c, page=1, per=24000):
@@ -1044,7 +1107,8 @@ def brief(store, c, page=1, per=24000):
             if p["state"] == "dismissed" or p["part"] in ("summary", "strength"):
                 continue
             pl = where_it_lands(c, p)
-            pts.append({"id": p["id"], "from": next((r["reviewer"] for r in store["reviews"] if r["id"] == p["review"]), ""), "text": p["text"],
+            pts.append({"id": p["id"], "review": p["review"], "from": next((r["reviewer"] for r in store["reviews"] if r["id"] == p["review"]), ""), "text": p["text"],
+                        "parts": [{"label": x["label"], "text": x["text"]} for x in rv.point_parts(p)], "title": p.get("title"), "issue_by": p.get("issue_by"),
                         "rules_found": ["%s: %s%s" % (LANE_WORD[x["lane"]], x["name"], (" (%s)" % x["why"]) if x["why"] else "") for x in pl],
                         "plan": [{"lane": s["lane"], "text": s["text"]} for s in (p.get("plan") or {}).get("steps") or []],
                         "wiki_pages": [{"path": w["path"], "type": w["type"], "title": w["title"], "summary": w["summary"], "state": w["state"]}

@@ -28,7 +28,7 @@ PART_RE = [
     ("limitation", re.compile(r"^limitations?\b|^ethic", re.I)),
     ("other", re.compile(r"^(?:other\s+)?comments?\b|^suggestions?\b|^typos?\b|^minor\b|^presentation\b|^clarity\b|^soundness\b|^contribution\b|^originality\b|^significance\b|^quality\b", re.I)),
 ]
-META_RE = re.compile(r"^\s*(rating|overall|score|recommendation|confidence|soundness|presentation|contribution)\s*[:=]\s*(.{1,80})$", re.I)
+META_RE = re.compile(r"^\s*(rating|overall|score|recommendation|confidence|soundness|presentation|contribution|(?:reviewer\s+)?attestation|code of conduct)\s*[:=]\s*(.{1,200})$", re.I)
 KINDS = ("weakness", "question", "experiment", "typo", "misreading", "praise")
 KIND_WORD = {"weakness": "Weakness", "question": "Question", "experiment": "Asks for an experiment", "typo": "Typo or wording",
              "misreading": "Misreading", "praise": "Praise"}
@@ -108,7 +108,7 @@ def split_review(text):
             flush()
             continue
         m = META_RE.match(line)
-        if m and len(line) < 100:
+        if m and len(line) < 240:
             flush()
             meta[m.group(1).lower()] = m.group(2).strip()
             continue
@@ -127,6 +127,8 @@ def split_review(text):
             para.append(b.group(1).strip())
         else:
             para.append(line)
+        if part not in ("summary",) and len(line) >= 30 and re.search(r"[.?!。)]$", line):
+            flush()                 # S63: one concern per line, as reviewers write them without bullets
     flush()
     return meta, out[:80]
 
@@ -142,6 +144,199 @@ def _default_kind(part, text):
     if re.search(r"\b(ablation|experiment|baseline|compare (?:with|to|against)|evaluate on|more datasets?|additional datasets?|seeds?)\b", low):
         return "experiment"
     return "weakness" if part in ("weakness", "limitation") else None
+
+
+# ------------------------------------------------------------------ S63: issues (what the reviewer asks), answers, to-dos
+IKINDS = ("justify", "experiment", "correctness", "clarify", "fix", "praise")
+IKIND_WORD = {"justify": "Justify a choice", "experiment": "Needs an experiment", "correctness": "Correctness", "clarify": "Explain or clarify",
+              "fix": "Fix the paper", "praise": "Praise"}
+SHORT = {"weakness": "W", "question": "Q", "limitation": "L", "strength": "S", "summary": "Summary", "other": "C"}
+
+
+def _label(part, n):
+    return SHORT.get(part, "C") + ("" if part == "summary" else str(n))
+
+
+def issue_defaults(part, text):
+    """A title and a kind by rules, until the researcher's Claude (or the researcher) names the issue better."""
+    first = re.split(r"(?<=[.?!])\s+", text.strip(), maxsplit=1)[0]
+    title = first if len(first) <= 120 else first[:117].rsplit(" ", 1)[0] + "…"
+    low = text.lower()
+    if part in ("strength",):
+        k = "praise"
+    elif part == "summary":
+        k = None
+    elif re.search(r"counterexample|contradict|incorrect|wrong|proof|proposition|theorem|lemma|does not hold|error in", low):
+        k = "correctness"
+    elif re.search(r"\b(experiment|ablation|test(?:ed)?|still hold|other (?:reasonable )?\w+|different \w+ (?:are|is) used|baseline|datasets?|rule out|validat)", low):
+        k = "experiment"
+    elif re.search(r"\b(justif|why|rationale|motivat|practical)", low):
+        k = "justify"
+    elif re.search(r"\b(typo|grammar|unclear|notation|define|missing reference)", low):
+        k = "fix"
+    else:
+        k = "clarify"
+    return title, k
+
+
+def point_parts(p):
+    return p.get("parts") or [{"label": p.get("label") or _label(p["part"], p["n"]), "part": p["part"], "text": p["text"]}]
+
+
+def group(store, rid, groups, nodes, claims_doc, P=None, by="you", at=None):
+    """Regroup a review's points into issues. Each group names parts by label (W2, Q3) or whole points by id. A point whose parts
+    all go into one group keeps its id, plan and answer; parts that move leave their old point (which disappears when empty).
+    Title, ask and kind may come with the group (from the researcher's Claude or the researcher)."""
+    if not isinstance(groups, list) or not groups or len(groups) > 40:
+        raise BadRequest("groups must be a non-empty list")
+    pts = [p for p in store["points"] if p["review"] == rid and p["part"] not in ("summary", "strength")]
+    if not pts and not any(r["id"] == rid for r in store["reviews"]):
+        raise NotFound("unknown review %r" % rid)
+    owner, part = {}, {}
+    for p in pts:
+        for x in point_parts(p):
+            owner[x["label"]], part[x["label"]] = p, x
+    used, plan = set(), []
+    for g in groups:
+        if not isinstance(g, dict):
+            raise BadRequest("each group must be an object")
+        labels = []
+        for ref in g.get("parts") or g.get("points") or []:
+            if not isinstance(ref, str):
+                continue
+            hit = next((q for q in pts if q["id"] == ref), None)
+            labels += [x["label"] for x in point_parts(hit)] if hit else [ref.strip().upper()]
+        labels = list(dict.fromkeys(labels))
+        bad = [x for x in labels if x not in part]
+        if bad:
+            raise BadRequest("unknown part %s (use labels like W1, Q2 or point ids)" % ", ".join(bad))
+        if not labels:
+            raise BadRequest("each group needs at least one part")
+        twice = [x for x in labels if x in used]
+        if twice:
+            raise BadRequest("part %s is in two groups" % ", ".join(twice))
+        used |= set(labels)
+        kind = g.get("kind")
+        if kind is not None and kind not in IKINDS:
+            raise BadRequest("kind must be one of " + ", ".join(IKINDS))
+        plan.append((labels, _clean(g.get("title"), 140), _clean(g.get("ask"), 700), kind))
+    n0 = 1 + max([int(p["id"][1:]) for p in store["points"]] or [0])
+    for labels, title, ask, kind in plan:
+        whole = [p for p in dict.fromkeys(owner[x]["id"] for x in labels) for p in [next(q for q in pts if q["id"] == p)]
+                 if all(y["label"] in labels for y in point_parts(p))]
+        whole.sort(key=lambda p: (not (p.get("plan") or {}).get("steps"), not (p.get("answer") or {}).get("text"), -len(point_parts(p))))
+        if whole:
+            keep = whole[0]
+        else:
+            first = owner[labels[0]]
+            keep = {k: v for k, v in first.items()}
+            keep.update({"id": "p%d" % n0, "proposal": None, "state": "open", "task": None, "decided": None, "reply": "", "reply_ok": False,
+                         "plan": None, "answer": None, "trace_claude": None, "premise": None})
+            n0 += 1
+            store["points"].insert(store["points"].index(first) + 1, keep)
+            pts.append(keep)
+        for lab in labels:                       # take the parts away from the points they were in
+            o = owner[lab]
+            if o is keep:
+                continue
+            o["parts"] = [x for x in point_parts(o) if x["label"] != lab]
+        keep["parts"] = [part[x] for x in labels]
+        for lab in labels:
+            owner[lab] = keep
+        _refresh(keep, nodes, claims_doc, P)
+        dt, dk = issue_defaults(keep["parts"][0]["part"], keep["parts"][0]["text"])
+        keep["title"] = title or (keep.get("title") if keep.get("issue_by") != "rules" else None) or dt
+        keep["ask"] = ask or keep.get("ask") or ""
+        keep["ikind"] = kind or keep.get("ikind") or dk
+        keep["issue_by"] = by if (title or ask or kind) else keep.get("issue_by") or "rules"
+    # points left without parts disappear; the others are refreshed
+    for p in list(pts):
+        if p.get("parts") is not None and not p["parts"]:
+            store["points"].remove(p)
+        elif p.get("parts"):
+            _refresh(p, nodes, claims_doc, P)
+    return [p["id"] for p in store["points"] if p["review"] == rid]
+
+
+def _refresh(p, nodes, claims_doc, P):
+    parts = point_parts(p)
+    p["parts"] = parts
+    p["label"] = " · ".join(x["label"] for x in parts)
+    p["part"] = parts[0]["part"]
+    p["text"] = "\n\n".join(x["text"] for x in parts)[:6000]
+    p["targets"], p["claims"] = processmod.match_targets(p["text"], nodes, claims_doc)
+    p["lines"] = closest_lines(P, p["text"]) if P is not None else p.get("lines") or []
+
+
+CITE_RE = re.compile(r"\[@([^\]\n]{1,160})\]")
+
+
+def set_answer(store, pid, text, ev, at, reply=False):
+    """The researcher's answer to an issue, in their words. [@name] cites a piece of evidence Lemmata found for this issue; a
+    citation that names no evidence is kept as text and flagged. With reply=True the answer (citations as plain names) becomes the
+    confirmed reply for the rebuttal."""
+    p = next((x for x in store["points"] if x["id"] == pid), None)
+    if p is None:
+        raise NotFound("unknown point %r" % pid)
+    if not isinstance(text, str) or len(text) > 8000:
+        raise BadRequest("the answer must be at most 8000 characters")
+    by = {e["name"]: e for e in ev}
+    cites, unknown = [], []
+    for m in CITE_RE.finditer(text):
+        e = by.get(m.group(1).strip())
+        if e is None:
+            unknown.append(m.group(1).strip())
+            continue
+        if not any(c["id"] == e["id"] for c in cites):
+            cites.append({k: e.get(k) for k in ("id", "name", "src", "repo", "path", "line", "quote", "wiki", "node_id", "claim_id")})
+    p["answer"] = {"text": text.strip(), "cites": cites, "unknown": unknown, "at": at}
+    if reply:
+        plain = CITE_RE.sub(lambda m: "(%s)" % m.group(1).strip(), text.strip())
+        if not plain:
+            raise BadRequest("write an answer before using it as the reply")
+        p["reply"], p["reply_ok"] = plain[:3000], True
+        if p["state"] == "open":
+            p["state"], p["action"], p["decided"] = "accepted", p.get("action") or "clarify", at
+    return p
+
+
+WILL_RE = re.compile(r"\b(we will|we'll|will (?:add|run|re-?run|report|include|clarify|explain|revise|rewrite|fix|move|show|test|sweep|compare|discuss|state|cite)|"
+                     r"we plan to|we are (?:adding|running)|to do:|todo:)", re.I)
+
+
+def _step_lane(t):
+    low = t.lower()
+    if re.search(r"\b(re-?run|run|sweep|experiment|ablation|train|evaluate|test (?:whether|if|on))\b", low):
+        return "experiments"
+    if re.search(r"\b(code|script|scorer|implement\w*|function|config\w*|setting|package|\w+\.py)\b", low):
+        return "code"
+    if re.search(r"\b(table|figure|fig\.|plot)\b", low):
+        return "tables"
+    if re.search(r"\b(rebuttal|reply|respond|answer the reviewer)\b", low):
+        return "reply"
+    return "writing"
+
+
+def todos_from_answer(p):
+    """Rules only: each sentence of the researcher's answer that says what they will do becomes a step, with the evidence cited in
+    that sentence as its places. Lemmata does not invent steps; the researcher edits them after."""
+    a = p.get("answer") or {}
+    text = a.get("text") or ""
+    by = {c["name"]: c for c in a.get("cites") or []}
+    have = {s["text"] for s in ((p.get("plan") or {}).get("steps") or [])}
+    out = []
+    for sent in re.split(r"(?<=[.!?;])\s+|\n+", text):
+        if not WILL_RE.search(sent):
+            continue
+        places = [by[m.group(1).strip()]["id"] for m in CITE_RE.finditer(sent) if m.group(1).strip() in by and not by[m.group(1).strip()]["id"].startswith("w:")]
+        clean = _clean(re.sub(r"^\(?[a-z0-9]\)\s*", "", CITE_RE.sub("", sent)).strip(" ;"), 300)
+        clean = re.sub(r"\s+([.,;:])", r"\1", clean)
+        clean = re.sub(r"^(?:and\s+)?we(?:'ll| will| plan to)\s+", "", clean, flags=re.I)
+        clean = clean[:1].upper() + clean[1:]
+        if len(clean) < 8 or clean in have:
+            continue
+        out.append({"lane": _step_lane(clean), "text": clean, "places": places})
+    return out
 
 
 def add_review(store, reviewer, text, nodes, edges, claims_doc, now, P=None, source=None):
@@ -162,7 +357,11 @@ def add_review(store, reviewer, text, nodes, edges, claims_doc, now, P=None, sou
     for i, (part, t) in enumerate(parts):
         targets, cl = processmod.match_targets(t, nodes, claims_doc)
         per[part] = per.get(part, 0) + 1          # W1, W2, Q1: numbered within each part, as reviewers number them
+        label = _label(part, per[part])
+        title, ikind = issue_defaults(part, t)
         store["points"].append({"id": "p%d" % (n0 + i), "review": rid, "n": per[part], "part": part, "text": t[:3000],
+                                "label": label, "parts": [{"label": label, "part": part, "text": t[:3000]}],
+                                "title": title, "ask": "", "ikind": ikind, "issue_by": "rules",
                                 "kind": _default_kind(part, t), "targets": targets, "claims": cl, "proposal": None,
                                 "lines": closest_lines(P, t) if part not in ("summary", "strength") else [],
                                 "state": "dismissed" if part in ("summary", "strength") else "open",
@@ -342,7 +541,7 @@ def view(store, tasks, nodes):
                        "proposed": sum(bool(p["proposal"]) and p["state"] == "open" for p in allp),
                        "accepted": sum(p["state"] == "accepted" for p in allp), "done": sum(p["done"] for p in allp),
                        "replies": sum(r["counts"]["replies"] for r in reviews), "to_reply": sum(r["counts"]["to_reply"] for r in reviews)},
-            "kinds": KIND_WORD, "actions": ACTION_WORD, "parts": dict(PARTS)}
+            "kinds": KIND_WORD, "actions": ACTION_WORD, "parts": dict(PARTS), "ikinds": IKIND_WORD}
 
 
 def brief(store, P, page=1, per=24000):

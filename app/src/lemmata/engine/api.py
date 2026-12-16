@@ -2248,14 +2248,63 @@ class Engine:
         self.hub.write_json(reviewsmod.STORE, st)
         return self.reviews()
 
+    # S63: issues, answers, to-dos
+    def group_review(self, review_id, groups, by="you"):
+        s = self._ensure()
+        st = reviewsmod.load(self.hub)
+        reviewsmod.group(st, review_id, groups, s["G"].nodes, self.claims(), s["G"].paper, by, now_iso())
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
+    def _evidence(self, st, point_id):
+        p = next((x for x in st["points"] if x["id"] == point_id), None)
+        if p is None:
+            raise NotFound("unknown point %r" % point_id)
+        try:
+            return tracemod.view_point(self._trace_ctx(), p, {}).get("evidence") or []
+        except Exception:
+            return []
+
+    def set_feedback_answer(self, point_id, text, reply=False):
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        reviewsmod.set_answer(st, point_id, text, self._evidence(st, point_id), now_iso(), reply)
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
+    def feedback_todos(self, point_id):
+        """Steps from the 'we will' sentences of the researcher's answer, added after the plan's own steps."""
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        p = next((x for x in st["points"] if x["id"] == point_id), None)
+        if p is None:
+            raise NotFound("unknown point %r" % point_id)
+        new = reviewsmod.todos_from_answer(p)
+        if not new:
+            raise BadRequest("no sentence in your answer says what you will do (e.g. “We will add …”); add to-dos by hand")
+        old = [dict(x) for x in ((p.get("plan") or {}).get("steps") or [])]
+        tracemod.set_plan(st, point_id, old + new, now_iso())
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
     def trace_brief(self, page=1):
         self._ensure()
         return tracemod.brief(reviewsmod.load(self.hub), self._trace_ctx(), page)
 
-    def propose_trace(self, points, by="agent"):
-        self._ensure()
+    def propose_trace(self, points, by="agent", issues=None):
+        s = self._ensure()
         st = reviewsmod.load(self.hub)
-        notes = tracemod.propose(st, self._trace_ctx(), points, by, now_iso())
+        notes = []
+        for g in (issues or [])[:20]:       # S63: Claude names the issues: which weaknesses and questions go together, and what they ask
+            try:
+                if not isinstance(g, dict) or not g.get("review") or not isinstance(g.get("groups"), list):
+                    raise BadRequest("each issues entry needs review and groups")
+                reviewsmod.group(st, g["review"], g["groups"], s["G"].nodes, self.claims(), s["G"].paper, "Claude", now_iso())
+                notes.append("issues kept for review %s: %d" % (g["review"], len(g["groups"])))
+            except (BadRequest, NotFound) as e:
+                notes.append("issues dropped for review %s: %s" % ((g or {}).get("review") if isinstance(g, dict) else g, e))
+        if points:
+            notes += tracemod.propose(st, self._trace_ctx(), points, by, now_iso())
         self.hub.write_json(reviewsmod.STORE, st)
         return {"notes": notes}
 

@@ -322,7 +322,8 @@ def _p_sound(a):
 
 
 def _p_trace(a):
-    return ("Call feedback_trace with page=1 and read every page until next_page is empty; open the code and settings files it lists "
+    return ("First group each review's parts into issues (see the guide's last section) and send them with propose_trace's 'issues'; "
+            "then call feedback_trace with page=1 again (point ids change) and read every page until next_page is empty; open the code and settings files it lists "
             "and the paper files themselves, and read the research wiki pages listed under each point with wiki_page. Then, following "
             "its guide, call propose_trace with a verdict on each point's premises (from the wiki and the files behind it), the places the rules missed for each "
             "point and, where the researcher wrote a plan, notes on where that plan falls short. Do not write a plan or a fix. Fix "

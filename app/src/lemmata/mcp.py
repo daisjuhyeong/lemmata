@@ -877,10 +877,10 @@ def t_feedback_trace(ctx, args):
 
 def t_propose_trace(ctx, args):
     pid, eng = _project(ctx, args)
-    if not isinstance(args.get("points"), list):
-        raise _Fail("Argument 'points' must be a list. Call feedback_trace for the format.")
+    if not isinstance(args.get("points"), list) and not isinstance(args.get("issues"), list):
+        raise _Fail("Argument 'points' (and/or 'issues') must be a list. Call feedback_trace for the format.")
     with getattr(ctx, "write_lock", None) or threading.RLock():
-        d = eng.propose_trace(args["points"])
+        d = eng.propose_trace(args.get("points") or [], issues=args.get("issues") if isinstance(args.get("issues"), list) else None)
     return "\n".join(d["notes"]) + "\nStored. The researcher sees these places and notes on the Feedback page; nothing changes in the plan until they edit it.", d, "Nothing to narrow."
 
 
@@ -1631,7 +1631,8 @@ TOOLS = [
      "description": "Per feedback point: places the rules missed (exact quotes from the paper or a code file) and notes on the researcher's "
                     "plan (gap, already_there, risk). Never a plan or a fix. Lemmata drops places whose quote it cannot find. Only call it "
                     "when the user asked for this.",
-     "inputSchema": _schema({"project": _PROJECT_PROP, "points": {"type": "array", "items": {"type": "object"}, "description": "One entry per point; see feedback_trace."}}, ["project", "points"]),
+     "inputSchema": _schema({"project": _PROJECT_PROP, "points": {"type": "array", "items": {"type": "object"}, "description": "One entry per point; see feedback_trace."},
+                                                          "issues": {"type": "array", "items": {"type": "object"}, "description": "Optional: per review, which weaknesses and questions make one issue, with a title, what they ask, and a kind; see feedback_trace."}}, ["project"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
     {"name": "soundness_brief", "fn": t_soundness_brief, "title": "Brief for checking contradictions and flow", "max_text": 60000,
      "description": "For the Reviews page's soundness checklist: how to report statements that contradict each other and places where the "
