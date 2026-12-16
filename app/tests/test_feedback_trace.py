@@ -305,3 +305,26 @@ class FeedbackIssues(unittest.TestCase):
         p = next(x for x in self.e.set_feedback_answer(p["id"], txt, reply=True)["reviews"][0]["points"] if x["id"] == p["id"])
         self.assertTrue(p["reply_ok"])
         self.assertIn("(Table 3)", p["reply"])
+
+
+class FeedbackResplit(unittest.TestCase):
+    """S63: a review split by the old rules (three weaknesses in one point, the confidence line as a question) is split again."""
+
+    def test_old_split_is_redone(self):
+        from lemmata.engine import reviews as rv
+        tmp = tempfile.TemporaryDirectory()
+        root = build(Path(tmp.name) / "demo")
+        e = Engine(root)
+        e.scan()
+        from lemmata.samples.make_feedback_demo import REVIEW
+        e.add_review(REVIEW, "Reviewer 1", "reviewer")
+        st = rv.load(e.hub)
+        r = st["reviews"][0]
+        del r["split"]                       # as stored by the old rules
+        st["points"] = [
+            dict(st["points"][2], id="p90", text="Weak one. Weak two.", label="W1", parts=None),
+            dict(st["points"][2], id="p91", part="question", text="Confidence: 3: fairly confident", label="Q1", parts=None)]
+        e.hub.write_json(rv.STORE, st)
+        labels = [p["label"] for p in e.reviews()["reviews"][0]["points"]]
+        self.assertEqual(labels, ["S1", "S2", "W1", "W2", "Q1", "Q2"])
+        tmp.cleanup()

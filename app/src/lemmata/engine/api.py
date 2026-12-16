@@ -2179,6 +2179,8 @@ class Engine:
     def reviews(self):
         s = self._ensure()
         st = reviewsmod.load(self.hub)
+        if reviewsmod.resplit_stale(st, s["G"].nodes, self.claims(), s["G"].paper):     # S63: reviews split by the old rules
+            self.hub.write_json(reviewsmod.STORE, st)
         tasks = processmod.load_tasks(self.hub)
         d = reviewsmod.view(st, tasks, s["G"].nodes)
         d["soundness"] = self.soundness(st)

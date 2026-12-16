@@ -351,7 +351,39 @@ def add_review(store, reviewer, text, nodes, edges, claims_doc, now, P=None, sou
     name = _clean(reviewer, 80) or "Reviewer %d" % (1 + len(store["reviews"]))
     if source is not None and source not in ("professor", "lab", "coauthor", "reviewer", "self"):
         raise BadRequest("source must be professor, lab, coauthor, reviewer or self")
-    store["reviews"].append({"id": rid, "reviewer": name, "created": now, "text": text.strip(), "meta": meta, "source": source or "reviewer"})
+    store["reviews"].append({"id": rid, "reviewer": name, "created": now, "text": text.strip(), "meta": meta, "source": source or "reviewer",
+                             "split": SPLIT_VERSION})
+    _make_points(store, rid, parts, nodes, claims_doc, P)
+    return rid
+
+
+SPLIT_VERSION = 2
+
+
+def resplit_stale(store, nodes, claims_doc, P):
+    """S63: a review split by the older rules (one lump per paragraph, rating lines as points) is split again, but only while
+    the researcher has not worked on it (no answer, plan, task or decision). Claude's earlier reading is dropped: it was made on
+    the old points, and asking Claude again also names the issues. Returns True if anything changed."""
+    changed = False
+    for r in store["reviews"]:
+        if r.get("split") == SPLIT_VERSION:
+            continue
+        pts = [p for p in store["points"] if p["review"] == r["id"]]
+        worked = any(p.get("answer") or (p.get("plan") or {}).get("steps") or p.get("task") or p.get("decided") for p in pts)
+        r["split"] = SPLIT_VERSION
+        changed = True
+        if worked:
+            continue
+        meta, parts = split_review(r.get("text") or "")
+        if not parts:
+            continue
+        r["meta"] = meta
+        store["points"] = [p for p in store["points"] if p["review"] != r["id"]]
+        _make_points(store, r["id"], parts, nodes, claims_doc, P)
+    return changed
+
+
+def _make_points(store, rid, parts, nodes, claims_doc, P):
     n0 = 1 + max([int(p["id"][1:]) for p in store["points"]] or [0])
     per = {}
     for i, (part, t) in enumerate(parts):
@@ -366,7 +398,6 @@ def add_review(store, reviewer, text, nodes, edges, claims_doc, now, P=None, sou
                                 "lines": closest_lines(P, t) if part not in ("summary", "strength") else [],
                                 "state": "dismissed" if part in ("summary", "strength") else "open",
                                 "action": None, "reply": "", "reply_ok": False, "task": None, "note": "", "decided": None})
-    return rid
 
 
 def remove_review(store, rid):
@@ -521,7 +552,7 @@ def view(store, tasks, nodes):
     for r in store["reviews"]:
         pts = []
         for p in store["points"]:
-            if p["review"] != r["id"]:
+            if p["review"] != r["id"] or META_RE.match(p.get("text") or ""):      # a rating or confidence line is not a point
                 continue
             v = dict(p)
             v["targets"] = [x for x in p["targets"] if x["node_id"] in nodes]
