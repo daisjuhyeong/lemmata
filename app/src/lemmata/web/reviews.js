@@ -120,11 +120,11 @@ function fbCard(D, p, c) {
   const words = Object.entries(c.moves).map(([k, v]) => v + ' ' + k + (v === 1 ? '' : 's'));
   const chips = c.todo.map(r => h('span', { class: 'fb-ln todo', title: 'Not in your plan; moves because of ' + r.because }, r.name));
   const ro = READONLY || (p.plan || {}).accepted;
-  return h('div', { class: 'fb-card' }, h('div', { class: 'fb-ch' }, h('b', null, 'Step ' + c.n), h('span', { class: 'muted' }, ' · ' + trunc(c.text, 90))),
+  return h('div', { class: 'fb-card' }, h('div', { class: 'fb-ch' }, h('b', null, 'To-do ' + c.n), h('span', { class: 'muted' }, ' · ' + trunc(c.text, 90))),
     h('div', { class: 'fb-cr' }, h('span', { class: 'fb-ck2' }, 'Changes'), h('span', null, c.changes.length ? c.changes.map(x => h('span', { class: 'fb-ln ok' }, x)) : h('span', { class: 'muted' }, 'nothing named yet'))),
     h('div', { class: 'fb-cr' }, h('span', { class: 'fb-ck2' }, 'Also moves'), h('span', null, words.length ? words.join(', ') : h('span', { class: 'muted' }, 'nothing downstream'),
       c.rows.length ? h('details', { class: 'fb-cmore' }, h('summary', null, 'show'), h('div', { class: 'fb-chain' }, c.rows.map(r => h('span', { class: 'fb-ln ' + (r.covered ? 'ok' : 'todo'), title: 'Moves because of ' + r.because + (r.quote ? ': ' + r.quote : '') }, (r.covered ? '✓ ' : '! ') + r.name)))) : null)),
-    chips.length ? h('div', { class: 'fb-cr' }, h('span', { class: 'fb-ck2' }, 'Not in plan'), h('span', null, chips, ro ? null : h('button', { class: 'btn sm', onclick: () => { const steps = fbSteps(p), st = steps.find(s => s.id === c.step); c.todo.forEach(r => { if (!st.places.includes(r.id)) st.places.push(r.id); }); fbSave(p, steps, 'Added to step ' + c.n + '.'); } }, 'Add to step ' + c.n))) : null,
+    chips.length ? h('div', { class: 'fb-cr' }, h('span', { class: 'fb-ck2' }, 'Not in plan'), h('span', null, chips, ro ? null : h('button', { class: 'btn sm', onclick: () => { const steps = fbSteps(p), st = steps.find(s => s.id === c.step); c.todo.forEach(r => { if (!st.places.includes(r.id)) st.places.push(r.id); }); fbSave(p, steps, 'Added to step ' + c.n + '.'); } }, 'Add to to-do ' + c.n))) : null,
     c.watch ? h('div', { class: 'fb-cr' }, h('span', { class: 'fb-ck2' }, 'Watch out'), h('span', null, c.watch + ' of the things above')) : null,
     c.recheck.length ? h('div', { class: 'fb-cr' }, h('span', { class: 'fb-ck2' }, 'Re-check'), h('span', null, c.recheck.join(', ') + ' after the change')) : null);
 }
@@ -244,14 +244,168 @@ function rvActionSelect(D, p, first) {
   s.addEventListener('change', () => { if (s.value) rvPost('/api/reviews/point', first ? { id: p.id, state: 'accepted', action: s.value } : { id: p.id, action: s.value }); });
   return s;
 }
+/* S63: Feedback, redesigned around three stages for each issue: 1 what they ask (issues = the weaknesses and questions that
+   ask one thing, a plain "they ask" sentence, whether the criticism holds), 2 your answer (your words, citing the evidence
+   Lemmata found with [@name]), 3 to-dos (from the "we will" sentences of your answer, edited by you) with Lemmata's check. */
+const FB_IKIND_CLS = { justify: '', experiment: 'exp', correctness: 'fix', clarify: '', fix: 'fix', praise: '' };
+const FB_TODO = { experiments: ['experiment', 'exp'], tables: ['table or figure', 'exp2'], writing: ['fix paper', 'fix'], code: ['code', ''], reply: ['explain', 'exp2'] };
+const FB_SRC = { paper: 'paper', code: 'code', result: 'result', wiki: 'wiki', claim: 'claim' };
+function fbIssues(r) { return r.points.filter(p => p.part !== 'summary' && p.part !== 'strength'); }
+function fbStageOf(p) {
+  RX.fbStage = RX.fbStage || {};
+  if (RX.fbStage[p.id]) return RX.fbStage[p.id];
+  if ((p.plan || {}).steps && p.plan.steps.length) return 3;
+  if ((p.answer || {}).text) return 2;
+  return 1;
+}
+function fbGo(p, n) { RX.fbStage = RX.fbStage || {}; RX.fbStage[p.id] = n; renderPage(true); const el = document.getElementById('fb-top-' + p.review); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); }
+function fbStepper(p) {
+  const st = fbStageOf(p), done = [true, !!(p.answer || {}).text, !!((p.plan || {}).steps || []).length];
+  return h('div', { class: 'fb-stepper', role: 'tablist', 'aria-label': 'Stages' }, [['What they ask', 1], ['Your answer', 2], ['To-dos', 3]].map(([w, n]) =>
+    h('button', { role: 'tab', class: 'fb-stp' + (st === n ? ' on' : done[n - 1] && n < st ? ' done' : ''), 'aria-selected': st === n ? 'true' : 'false', onclick: () => fbGo(p, n) },
+      h('b', null, String(n)), w + (st !== n && done[n - 1] && n < st ? ' ✓' : ''))));
+}
+function fbNavItem(r, p, sel) {
+  const steps = ((p.plan || {}).steps || []).length, ans = !!(p.answer || {}).text;
+  const st = p.done ? 'done' : (p.plan || {}).accepted ? 'to-dos accepted' : steps ? steps + ' to-do' + (steps === 1 ? '' : 's') : ans ? 'answer written' : 'not started';
+  return h('button', { class: 'fb-it' + (sel ? ' sel' : '') + (p.state === 'dismissed' ? ' dim' : ''), onclick: () => { RX.fbSel = RX.fbSel || {}; RX.fbSel[r.id] = p.id; renderPage(true); } },
+    h('div', { class: 'fb-itt' }, p.title || trunc(p.text, 90)),
+    h('div', { class: 'fb-itm' }, p.ikind ? h('span', { class: 'fb-tag ' + (FB_IKIND_CLS[p.ikind] || '') }, ((RX.reviews || {}).ikinds || {})[p.ikind] || p.ikind) : null,
+      h('span', { class: 'fb-tag' }, p.label || ''), h('span', { class: 'fb-its' }, st)));
+}
+function fbMoveSel(r, p, part) {
+  const others = fbIssues(r).filter(q => q.id !== p.id);
+  if (READONLY || (p.parts || []).length < 2 && !others.length) return null;
+  const s = h('select', { class: 'rv2-sel fb-mv', 'aria-label': 'Move ' + part.label + ' to another issue' }, h('option', { value: '' }, 'Move to…'),
+    others.map(q => h('option', { value: q.id }, (q.label || '') + ' · ' + trunc(q.title || q.text, 40))), (p.parts || []).length > 1 ? h('option', { value: '_own' }, 'Its own issue') : null);
+  s.addEventListener('change', () => {
+    if (!s.value) return;
+    const g = s.value === '_own' ? [{ parts: [part.label] }] : [{ parts: (others.find(q => q.id === s.value).parts || []).map(x => x.label).concat([part.label]) }];
+    rvPost('/api/reviews/group', { review: r.id, groups: g }, 'Moved.');
+  });
+  return s;
+}
+function fbEditIssue(r, p) {
+  const t = h('input', { type: 'text', class: 'fb-in', value: p.title || '', 'aria-label': 'Issue title' });
+  const a = h('textarea', { class: 'rx-ta fb-ina', rows: '3', 'aria-label': 'What they ask' }, p.ask || '');
+  const k = h('select', { class: 'rv2-sel', 'aria-label': 'Kind of issue' }, Object.keys(RX.reviews.ikinds || {}).filter(x => x !== 'praise').map(x => h('option', { value: x, selected: p.ikind === x ? '' : null }, RX.reviews.ikinds[x])));
+  return h('div', { class: 'fb-edit' }, t, a, h('div', { class: 'btnrow' }, k, h('span', { class: 'grow' }), h('button', { class: 'btn sm', onclick: () => { RX.fbEdit = null; renderPage(true); } }, 'Cancel'),
+    h('button', { class: 'btn sm primary', onclick: () => { RX.fbEdit = null; rvPost('/api/reviews/group', { review: r.id, groups: [{ parts: (p.parts || []).map(x => x.label), title: t.value, ask: a.value, kind: k.value }] }, 'Saved.'); } }, 'Save')));
+}
+const FB_VERD = { holds: ['g', 'The criticism holds.'], addressed: ['o', 'Partly or already addressed.'], conflicts: ['r', 'Your research says otherwise.'], unknown: ['n', 'Not sure.'], stale: ['n', 'Wiki page out of date: not used.'] };
+function fbVerdicts(D, p) {
+  const W = (p.trace || {}).wiki || {}, pr = W.premise;
+  if (!W.built) return h('p', { class: 'muted small' }, 'Lemmata checks the criticism against your research wiki. This project has none yet: ', h('button', { class: 'linkbtn', onclick: () => goHome() }, 'build it from the wiki card on Home'), '.');
+  if (!pr || !pr.items.length) return h('p', { class: 'muted small' }, 'Not checked yet. Press “Ask Claude to read the review” above: it checks each criticism against your wiki and the files behind it, with quotes Lemmata verifies.');
+  return pr.items.map(it => { const v = FB_VERD[it.verdict] || FB_VERD.unknown;
+    return h('div', { class: 'fb-verd' }, h('span', { class: 'fb-dot ' + v[0], 'aria-hidden': 'true' }), h('div', null,
+      h('div', null, h('b', null, v[1] + ' '), it.why || ''), h('div', { class: 'muted small' }, '“' + it.premise + '”'),
+      h('div', { class: 'fb-vw small' }, (it.where || []).map(w => h('span', { class: 'rv2-q' }, rxWhere(w, w.repo), w.quote ? h('q', null, trunc(w.quote, 70)) : null)),
+        it.pages.map(x => h('button', { class: 'linkbtn', onclick: () => fbOpenWiki(x) }, 'wiki: ' + x))))); });
+}
+function fbStage1(D, r, p, i, n) {
+  const ro = READONLY;
+  return h('div', { class: 'fb-main' }, h('div', { class: 'muted small' }, 'Issue ' + (i + 1) + ' of ' + n + (p.issue_by && p.issue_by !== 'rules' ? ' · named by ' + p.issue_by : '')),
+    RX.fbEdit === p.id ? fbEditIssue(r, p) : [h('h2', { class: 'fb-h2' }, p.title || trunc(p.text, 120), ro ? null : h('button', { class: 'linkbtn small fb-ed', onclick: () => { RX.fbEdit = p.id; renderPage(true); } }, 'Edit')),
+      p.ask ? h('div', { class: 'fb-ask' }, p.ask) : h('div', { class: 'fb-ask empty muted' }, 'In plain words, what do they want? Ask Claude to read the review, or write it yourself with Edit.')],
+    h('div', { class: 'fb-lbl' }, 'What the reviewer wrote'),
+    (p.parts || [{ label: p.label, text: p.text }]).map(x => h('div', { class: 'fb-quote' }, h('span', { class: 'fb-src' }, x.label), h('span', { class: 'grow' }, rxMathText(x.text)), fbMoveSel(r, p, x))),
+    h('div', { class: 'fb-lbl' }, 'Is the criticism right? ', h('span', { class: 'fb-lbls' }, 'checked against your research')), fbVerdicts(D, p),
+    h('div', { class: 'fb-foot' }, ro || p.state === 'dismissed' ? (p.state === 'dismissed' && !ro ? h('button', { class: 'btn sm', onclick: () => rvPost('/api/reviews/point', { id: p.id, state: 'open' }) }, 'Reopen') : h('span')) :
+      h('button', { class: 'btn sm', title: 'Nothing to answer or do for this issue', onclick: () => rvPost('/api/reviews/point', { id: p.id, state: 'dismissed' }) }, 'Nothing to do'),
+      h('button', { class: 'btn primary', onclick: () => fbGo(p, 2) }, 'Write my answer ›')));
+}
+function fbInsert(ta, tok) {
+  const a = ta.selectionStart != null ? ta.selectionStart : ta.value.length, b = ta.selectionEnd != null ? ta.selectionEnd : a;
+  const pre = ta.value.slice(0, a), sp = pre && !/\s$/.test(pre) ? ' ' : '';
+  ta.value = pre + sp + tok + ta.value.slice(b); ta.focus(); const c = a + sp.length + tok.length; try { ta.setSelectionRange(c, c); } catch (e) { /* old browsers */ }
+  ta.dispatchEvent(new Event('input'));
+}
+function fbAnswerView(text, ev) {
+  const by = Object.fromEntries((ev || []).map(e => [e.name, e]));
+  return String(text || '').split(/(\[@[^\]\n]{1,160}\])/).map(sg => { const m = sg.match(/^\[@(.+)\]$/); if (!m) return sg;
+    const e = by[m[1].trim()]; return h('button', { class: 'fb-cite' + (e ? '' : ' bad'), title: e ? (e.quote || e.why || '') : 'Lemmata has no evidence by this name', onclick: () => e && fbOpenEv(e) }, m[1]); });
+}
+function fbOpenEv(e) {
+  if (e.wiki) return fbOpenWiki(e.wiki);
+  if (e.claim_id) return rxOpenTarget({ view: 'claims', sel: e.claim_id });
+  if (e.path) return rxShowLines(e.repo || 'paper', { path: e.path, line: e.line || 1 });
+  if (e.node_id) return openNode(e.node_id);
+}
+function fbEvCard(e, ta, used) {
+  return h('div', { class: 'fb-ev' + (used ? ' used' : '') }, h('div', { class: 'fb-evh' }, h('span', null, h('span', { class: 'fb-evk' }, (FB_SRC[e.src] || e.src) + (e.type ? ' · ' + e.type : '') + (e.state === 'stale' ? ' · out of date' : '')),
+    h('button', { class: 'linkbtn fb-evn', onclick: () => fbOpenEv(e) }, e.name)), READONLY ? null : used ? h('span', { class: 'fb-used' }, '✓ used') : h('button', { class: 'btn sm', onclick: () => fbInsert(ta, '[@' + e.name + ']') }, 'Use')),
+    e.quote ? h('div', { class: 'fb-evq' }, rxMathText(trunc(e.quote, 180))) : null, e.why ? h('div', { class: 'fb-evw' }, e.why) : null);
+}
+function fbStage2(D, r, p) {
+  const ev = (p.trace || {}).evidence || [], a = p.answer || {}, isRev = (r.source || 'reviewer') === 'reviewer';
+  const ta = h('textarea', { class: 'rx-ta fb-ta', rows: '12', 'aria-label': 'Your answer', placeholder: 'Your idea, in your words. What do you agree with, what is already in the paper, and what will you do?\nSay what you will do as “We will …”: each such sentence becomes a to-do in the next stage.\nPress “Use” on a piece of evidence to cite it where the cursor is.', disabled: READONLY ? '' : null }, RX.fbDraft && RX.fbDraft[p.id] != null ? RX.fbDraft[p.id] : (a.text || ''));
+  const prev = h('div', { class: 'fb-prev' }, fbAnswerView(ta.value, ev));
+  const evBox = h('div', { class: 'fb-evs' });
+  const drawEv = () => { clear(evBox); const strong = ev.filter(e => e.strong), weak = ev.filter(e => !e.strong);
+    evBox.append(h('div', { class: 'fb-lbl' }, 'Evidence Lemmata found ', h('span', { class: 'fb-lbls' }, String(strong.length))),
+      strong.length ? strong.slice(0, 8).map(e => fbEvCard(e, ta, ta.value.includes('[@' + e.name + ']'))) : h('p', { class: 'muted small' }, 'Nothing yet. Ask Claude to read the review: it adds places the rules missed.'),
+      strong.length > 8 ? h('details', { class: 'fb-weak' }, h('summary', null, (strong.length - 8) + ' more'), strong.slice(8).map(e => fbEvCard(e, ta, ta.value.includes('[@' + e.name + ']')))) : null,
+      weak.length ? h('details', { class: 'fb-weak' }, h('summary', null, weak.length + ' weaker match' + (weak.length === 1 ? '' : 'es') + ' (shared words only)'), weak.map(e => fbEvCard(e, ta, ta.value.includes('[@' + e.name + ']')))) : null); };
+  ta.addEventListener('input', () => { RX.fbDraft = RX.fbDraft || {}; RX.fbDraft[p.id] = ta.value; clear(prev); prev.append(...[].concat(fbAnswerView(ta.value, ev))); drawEv(); });
+  drawEv();
+  const save = async (extra, msg) => { const r2 = await rvPost('/api/reviews/answer', Object.assign({ id: p.id, text: ta.value }, extra || {}), msg); if (r2 && RX.fbDraft) delete RX.fbDraft[p.id]; return r2; };
+  return h('div', { class: 'fb-main' }, h('div', { class: 'fb-ask' }, p.ask || p.title || trunc(p.text, 200)),
+    h('div', { class: 'fb-cols' }, h('div', null, h('div', { class: 'fb-lbl' }, 'Your idea, in your words'), ta,
+      h('div', { class: 'fb-lbl' }, 'How it reads ', h('span', { class: 'fb-lbls' }, 'citations open the file')), prev,
+      a.unknown && a.unknown.length ? h('p', { class: 'small fb-warn' }, 'These citations name no evidence: ' + a.unknown.join(', ')) : null,
+      READONLY ? null : h('div', { class: 'btnrow' }, h('button', { class: 'btn sm', onclick: () => save(null, 'Saved.') }, 'Save'),
+        isRev ? h('button', { class: 'btn sm', title: 'Your answer, with citations as plain names, goes into the rebuttal draft', onclick: () => save({ reply: true }, 'In the rebuttal draft.') }, p.reply_ok ? 'Update my reply in the rebuttal' : 'Use as my reply in the rebuttal') : null,
+        p.reply_ok ? plainChip('✓', 'In the rebuttal', 'fine') : null)),
+    evBox),
+    h('div', { class: 'fb-foot' }, h('button', { class: 'btn sm', onclick: () => fbGo(p, 1) }, '‹ What they ask'),
+      READONLY ? null : h('button', { class: 'btn primary', onclick: async ev2 => { ev2.currentTarget.disabled = true; const ok = await save(); if (ok) { const t = await rxPost('/api/reviews/todos', { id: p.id }); if (t) { RX.reviews = t; } } fbGo(p, 3); } }, 'Turn my answer into to-dos ›')));
+}
+function fbTodoRow(D, p, st, i, steps, acc, prog) {
+  const pr = prog.find(y => y.step === st.id), chip = pr ? FB_STATE_CHIP[pr.state] : null, k = FB_TODO[st.lane] || [st.lane, ''];
+  const kind = h('select', { class: 'rv2-sel fb-tk ' + k[1], 'aria-label': 'Kind of to-do ' + (i + 1), disabled: READONLY || acc ? '' : null }, Object.keys(FB_TODO).map(x => h('option', { value: x, selected: st.lane === x ? '' : null }, FB_TODO[x][0])));
+  kind.addEventListener('change', () => { st.lane = kind.value; fbSave(p, steps); });
+  const txt = h('input', { type: 'text', class: 'fb-tt', value: st.text, 'aria-label': 'To-do ' + (i + 1), disabled: READONLY || acc ? '' : null });
+  txt.addEventListener('change', () => { if (txt.value.trim()) { st.text = txt.value.trim(); fbSave(p, steps); } });
+  return h('div', { class: 'fb-todo' }, kind, h('div', null, txt, h('div', { class: 'fb-tf' }, st.places.length ? st.places.map(pid => h('span', { class: 'fb-chip' }, fbPlaceName(D, p, pid),
+    READONLY || acc ? null : h('button', { class: 'linkbtn', 'aria-label': 'Take it out of this to-do', onclick: () => { st.places = st.places.filter(y => y !== pid); fbSave(p, steps); } }, '×'))) :
+    h('span', { class: 'muted' }, st.lane === 'reply' ? 'changes no file' : 'no place yet: add one from “Where it lands” below'), pr && pr.changed.length ? h('span', { class: 'muted' }, ' · changed: ' + pr.changed.join(', ')) : null)),
+    chip ? plainChip(chip[0], chip[1], chip[2]) : READONLY || acc ? h('span') : h('button', { class: 'linkbtn small', onclick: () => fbSave(p, steps.filter(y => y !== st)) }, 'Remove'));
+}
+function fbStage3(D, r, p) {
+  const T = p.trace || {}, steps = fbSteps(p), acc = !!(p.plan || {}).accepted, prog = T.progress || [];
+  const nl = h('select', { class: 'rv2-sel', 'aria-label': 'Kind of new to-do' }, Object.keys(FB_TODO).map(x => h('option', { value: x }, FB_TODO[x][0])));
+  const nt = h('input', { type: 'text', class: 'fb-tt', placeholder: 'Another to-do, in your words', 'aria-label': 'New to-do' });
+  const add = () => { if (!nt.value.trim()) return; steps.push({ lane: nl.value, text: nt.value.trim(), places: [], files: [] }); fbSave(p, steps); };
+  nt.addEventListener('keydown', ev => { if (ev.key === 'Enter') add(); });
+  const C = T.check, G = C && C.digest, planned = new Set(steps.flatMap(s => s.places));
+  return h('div', { class: 'fb-main' }, h('div', { class: 'fb-lbl', style: 'margin-top:0' }, acc ? 'Your to-dos, accepted ' + dmon(p.plan.accepted) + ' (each is a task)' : 'Your to-dos for this issue ', acc ? null : h('span', { class: 'fb-lbls' }, 'from your answer; edit freely')),
+    steps.length ? steps.map((st, i) => fbTodoRow(D, p, st, i, steps, acc, prog)) : h('p', { class: 'muted small' }, 'No to-dos yet. Write “We will …” sentences in your answer and turn them into to-dos, or add them here.'),
+    READONLY || acc ? null : h('div', { class: 'btnrow fb-new' }, nl, nt, h('button', { class: 'btn sm', onclick: add }, 'Add')),
+    G ? [h('div', { class: 'fb-lbl' }, 'Lemmata checks these to-dos ', h('span', { class: 'fb-lbls' }, G.needs.length ? G.needs.length + ' need' + (G.needs.length === 1 ? 's' : '') + ' you' : 'nothing needs you')),
+      h('div', { class: 'fb-needs' }, G.needs.length ? G.needs.map(n => fbNeed(D, p, n, T)) : h('div', { class: 'muted small' }, 'All clear.'))] : null,
+    T.lanes ? h('details', { class: 'fb-full small' }, h('summary', null, 'Where it lands, per to-do, and everything Lemmata found'), fbMap(D, p, T, planned), G ? h('div', { class: 'fb-cards' }, G.cards.map(c => fbCard(D, p, c))) : null, C ? fbCheckAll(D, p, T) : null) : null,
+    h('div', { class: 'fb-foot' }, h('button', { class: 'btn sm', onclick: () => fbGo(p, 2) }, '‹ Your answer'),
+      READONLY || acc || !steps.length ? h('span') : h('button', { class: 'btn primary', onclick: ev => { ev.currentTarget.disabled = true; rvPost('/api/reviews/accept', { id: p.id }, 'Each to-do is a task now.'); } }, 'Accept: add ' + steps.length + ' to-do' + (steps.length === 1 ? '' : 's') + ' to Tasks')));
+}
 function rvReview(D, r) {
-  const c = r.counts, meta = Object.keys(r.meta || {}).map(k => h('span', { class: 'tag', title: k }, k + ': ' + r.meta[k]));
-  const hideDone = RX.rvHideDone !== false, pts = r.points.filter(p => !(hideDone && p.done)), hidden = r.points.length - pts.length;
-  return h('section', { class: 'dsec rv2-rev' }, h('h3', null, r.reviewer, h('span', { class: 'tag' }, (D.sources || {})[r.source] || 'Reviewer'), h('span', { class: 'hm-n' }, c.open + ' open'), meta,
-    h('span', { class: 'grow' }), READONLY ? null : h('button', { class: 'linkbtn small', title: 'Remove this review and its points (their tasks stay)', onclick: () => rvPost('/api/reviews/remove', { id: r.id }, 'Removed.') }, 'Remove')),
-  h('p', { class: 'muted small' }, c.points + ' point' + (c.points === 1 ? '' : 's') + ' · ' + c.accepted + ' accepted' + ((r.source || 'reviewer') === 'reviewer' ? ' · ' + c.replies + ' of ' + c.to_reply + ' replies confirmed' : '') + ' · pasted ' + dmon(r.created)),
-  pts.map(p => rvPoint(D, p, r.source)),
-  hidden ? h('button', { class: 'linkbtn small', onclick: () => { RX.rvHideDone = false; renderPage(true); } }, 'Show ' + hidden + ' done or dismissed') : null);
+  const iss = fbIssues(r), strengths = r.points.filter(p => p.part === 'strength'), m = r.meta || {};
+  RX.fbSel = RX.fbSel || {};
+  const order = iss.filter(p => p.state !== 'dismissed').concat(iss.filter(p => p.state === 'dismissed'));
+  const sel = order.find(p => p.id === RX.fbSel[r.id]) || order[0];
+  const short = v => String(v || '').split(':')[0].trim();
+  const meta = [m.rating ? 'rating ' + short(m.rating) : '', m.confidence ? 'confidence ' + short(m.confidence) : '', 'pasted ' + dmon(r.created)].filter(Boolean).join(' · ');
+  const done = iss.filter(p => p.done || (p.plan || {}).accepted).length;
+  const head = h('div', { class: 'fb-top', id: 'fb-top-' + r.id }, h('h2', { class: 'fb-rt' }, r.reviewer), h('span', { class: 'fb-tag' }, (D.sources || {})[r.source] || 'Reviewer'), h('span', { class: 'muted small' }, meta),
+    h('span', { class: 'grow' }), h('span', { class: 'muted small' }, done + ' of ' + iss.length + ' issues done'),
+    READONLY ? null : h('button', { class: 'linkbtn small', title: 'Remove this review and its points (their tasks stay)', onclick: () => rvPost('/api/reviews/remove', { id: r.id }, 'Removed.') }, 'Remove'));
+  if (!sel) return h('section', { class: 'dsec fb-rev' }, head, h('p', { class: 'muted' }, 'Nothing to answer in this feedback.'));
+  const i = order.indexOf(sel), st = fbStageOf(sel);
+  const nav = h('div', { class: 'fb-nav' }, h('div', { class: 'muted small fb-navh' }, iss.length + ' issue' + (iss.length === 1 ? '' : 's') + ', from ' + iss.reduce((a, p) => a + (p.parts || [1]).length, 0) + ' weaknesses and questions'),
+    order.map(p => fbNavItem(r, p, p === sel)),
+    strengths.length ? h('div', { class: 'muted small fb-str' }, 'Strengths they named: ' + strengths.map(p => trunc(p.text, 80)).join(' · ')) : null);
+  return h('section', { class: 'dsec fb-rev' }, head, fbStepper(sel),
+    h('div', { class: 'fb-grid' }, nav, st === 1 ? fbStage1(D, r, sel, i, order.length) : st === 2 ? fbStage2(D, r, sel) : fbStage3(D, r, sel)));
 }
 function rvPaste() {
   const ta = h('textarea', { rows: '8', class: 'rx-ta', id: 'rv-text', 'aria-label': 'The review', placeholder: 'Paste the feedback as it was given: a professor\'s comment, lab-meeting notes, or a review with its headings, e.g.\nWeaknesses:\n1. Eq. (3) uses x for two things.\n2. Section 4 claims more than Table 2 shows.\nQuestions:\n- How is the threshold chosen?\nRating: 4' });
@@ -262,9 +416,9 @@ function rvPaste() {
     ev.currentTarget.disabled = true;
     const btn = ev.currentTarget;
     RX.rvPasteOpen = false;
-    const r = await rvPost('/api/reviews', { text: ta.value, reviewer: who.value.trim() || null, source: src.value }, 'Split into points.');
+    const r = await rvPost('/api/reviews', { text: ta.value, reviewer: who.value.trim() || null, source: src.value }, 'Split into issues.');
     if (!r) btn.disabled = false;
-  } }, 'Split into points')), h('p', { class: 'muted small' }, 'Lemmata splits it into points and, for each, finds where it lands: the writing, tables and figures, experiments, code and settings, and claims. You write the plan; Lemmata checks it. Nothing becomes a task until you accept it.'));
+  } }, 'Split into issues')), h('p', { class: 'muted small' }, 'Lemmata splits it into issues. For each: what they ask, your answer with the evidence Lemmata finds, then your to-dos, which Lemmata checks against the research. Nothing becomes a task until you accept it.'));
 }
 function rvIssue(it) {
   const st = it.state;
@@ -301,9 +455,9 @@ function pageReviews() {
   const D = RX.reviews;
   if (D.error) return doc(h('h1', { class: 'ptitle' }, 'Feedback'), emptyState('!', 'Not available', D.error, [h('button', { class: 'btn', onclick: async () => { RX.reviews = null; await rvLoad(true); renderPage(true); } }, 'Try again')]));
   const c = D.counts, S2 = D.soundness;
-  const ans = [c.points ? [rxB(c.open), c.open === 1 ? ' point waits for your plan, ' : ' points wait for your plan, ', rxB(c.accepted), ' accepted. ', c.to_reply ? [rxB(c.replies), ' of ', rxB(c.to_reply), ' reviewer replies confirmed. '] : ''] : 'No feedback yet. ',
+  const ans = [c.points ? [rxB(c.open), c.open === 1 ? ' issue waits for your answer, ' : ' issues wait for your answer, ', rxB(c.accepted), ' accepted. ', c.to_reply ? [rxB(c.replies), ' of ', rxB(c.to_reply), ' reviewer replies confirmed. '] : ''] : 'No feedback yet. ',
     S2.counts.open ? [rxB(S2.counts.open), S2.counts.open === 1 ? ' soundness issue is open.' : ' soundness issues are open.'] : 'No soundness issue is open.'];
-  const root = doc(rxPageHead('Where does the feedback land, and does your plan cover it?', ans), rxBehindNote());
+  const root = doc(rxPageHead('What does the feedback ask, and how will you answer it?', ans), rxBehindNote());
   root.classList.add('wide');
   if (!READONLY) {
     if (!c.points || RX.rvPasteOpen) root.append(rvPaste());
@@ -311,8 +465,8 @@ function pageReviews() {
   }
   if (c.points && !READONLY) {
     const run = D.reviews.some(r => (r.source || 'reviewer') === 'reviewer') ? agRun('reviews', {}, c.proposed ? 'Ask Claude again for reviewer replies' : 'Ask Claude for reviewer replies') : null;
-    const tr = agRun('trace', {}, 'Ask Claude to read the code and check your plans');
-    root.append(h('div', { class: 'btnrow rv2-claude' }, tr, run, h('span', { class: 'muted small' }, c.proposed ? c.proposed + ' open point' + (c.proposed === 1 ? ' has' : 's have') + ' a suggestion from Claude. ' : '', 'Claude adds places the rules missed and says where a plan falls short, with quotes Lemmata checks. It never writes your plan.')));
+    const tr = agRun('trace', {}, 'Ask Claude to read the review');
+    root.append(h('div', { class: 'btnrow rv2-claude' }, tr, run, h('span', { class: 'muted small' }, c.proposed ? c.proposed + ' open point' + (c.proposed === 1 ? ' has' : 's have') + ' a suggestion from Claude. ' : '', 'Claude groups the review into issues, says in plain words what each asks, checks the criticism against your research, and adds evidence the rules missed, with quotes Lemmata checks. It never writes your answer or your to-dos.')));
   }
   D.reviews.slice().reverse().forEach(r => root.append(rvReview(D, r)));
   root.append(rvSound(S2));
@@ -321,7 +475,7 @@ function pageReviews() {
 }
 RX_PAGES.reviews = pageReviews;
 RX_TABS.reviews = ['↩', 'Feedback'];
-RX_Q.reviews = 'Where does the feedback land, and does your plan cover it?';
+RX_Q.reviews = 'What does the feedback ask, and how will you answer it?';
 RX_SHORT.reviews = 'Feedback';
 // the sidebar's count needs the data before the page is opened: load it with the other research views
 const rvBaseLoad = rxLoad;

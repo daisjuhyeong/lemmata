@@ -17,6 +17,24 @@ from lemmata.samples.make_sample import MARKER, commit, git
 PROFESSOR = ("RQ2's conclusion rests on point-adjusted F1. Does the ranking of the detectors still hold without point "
              "adjustment? And why is the threshold fixed at 0.5?")
 
+# S63: the same concerns as a conference review, with headings, to show issues (a weakness and its question together)
+REVIEW = """Strengths:
+The paper asks a practical question: do detector rankings survive the choice of metric.
+Five detectors on five public benchmarks is a reasonable scope.
+Weaknesses:
+The main conclusion rests on point-adjusted F1 only, which is known to inflate scores of detectors that fire once per anomaly.
+The fixed threshold of 0.5 is not justified, and its influence on the ranking is not ruled out.
+Questions For The Authors:
+Does the ranking of the detectors in Table 3 still hold under plain F1 without point adjustment?
+Why is the threshold fixed at 0.5, and how sensitive are the conclusions to it?
+Rating: 4: Ok but not good enough - rejection
+Confidence: 3: The reviewer is fairly confident that the evaluation is correct
+"""
+ISSUES = [{"parts": ["W1", "Q1"], "kind": "experiment", "title": "Does the ranking hold without point adjustment?",
+           "ask": "Re-run the RQ2 ranking under plain F1 (no point adjustment) and show whether Table 3's order still holds."},
+          {"parts": ["W2", "Q2"], "kind": "justify", "title": "Why a fixed threshold of 0.5?",
+           "ask": "Justify the 0.5 threshold and show the conclusions do not depend on it."}]
+
 MAIN_TEX = r"""\documentclass{article}
 \usepackage{graphicx}
 \begin{document}

@@ -220,7 +220,7 @@ class FeedbackDigest(unittest.TestCase):
         self.assertIn("Table 2 (RQ1)", G["needs"][1]["why"])
         num = next(n for n in G["needs"] if n["kind"] == "number" and "Table 3" in n["why"])
         self.assertIn("main.tex:10", num["why"])
-        self.assertEqual(num["fixes"][0]["label"], "Add to step 2")       # the step that re-runs Table 3
+        self.assertEqual(num["fixes"][0]["label"], "Add to to-do 2")       # the step that re-runs Table 3
         self.assertEqual([c["n"] for c in G["cards"]], [1, 2, 3])
         self.assertIn("RQ2", G["cards"][1]["recheck"])
         weak = {x["id"] for x in G["weak"]}
@@ -245,3 +245,63 @@ class FeedbackDigest(unittest.TestCase):
         self.e.set_feedback_plan(self.p["id"], plan)
         G3 = self.check()["digest"]
         self.assertFalse(any(n["kind"] == "number" and "Table 3" in n["why"] for n in G3["needs"]))
+
+
+class FeedbackIssues(unittest.TestCase):
+    """S63: a review becomes issues (a weakness and the questions that ask the same), answered in the researcher's words with
+    cited evidence, and the 'we will' sentences become to-dos."""
+
+    def setUp(self):
+        from lemmata.samples.make_feedback_demo import REVIEW, write_wiki
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = build(Path(self.tmp.name) / "demo")
+        self.e = Engine(self.root)
+        self.e.scan()
+        write_wiki(self.e)
+        self.r = self.e.add_review(REVIEW, "Reviewer 1", "reviewer")["reviews"][0]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def pts(self):
+        return {p["label"]: p for p in self.e.reviews()["reviews"][0]["points"]}
+
+    def test_split_one_concern_per_line(self):
+        labels = [p["label"] for p in self.r["points"]]
+        self.assertEqual(labels, ["S1", "S2", "W1", "W2", "Q1", "Q2"])
+        self.assertEqual(self.r["meta"]["confidence"].split(":")[0], "3")
+
+    def test_group_answer_todos(self):
+        from lemmata.samples.make_feedback_demo import ISSUES
+        notes = self.e.propose_trace([], issues=[{"review": self.r["id"], "groups": ISSUES}])["notes"]
+        self.assertIn("issues kept", notes[0])
+        P = self.pts()
+        self.assertEqual(sorted(k for k in P if not k.startswith("S")), ["W1 · Q1", "W2 · Q2"])
+        p = P["W1 · Q1"]
+        self.assertEqual(p["ikind"], "experiment")
+        self.assertEqual([x["label"] for x in p["parts"]], ["W1", "Q1"])
+        ev = {x["name"]: x for x in p["trace"]["evidence"]}
+        self.assertIn("Table 3", ev)
+        self.assertIn("Main metric is point-adjusted F1", ev)          # the wiki decision page
+        # move Q1 to its own issue and back
+        self.e.group_review(self.r["id"], [{"parts": ["Q1"]}])
+        self.assertIn("Q1", self.pts())
+        self.e.group_review(self.r["id"], [{"parts": ["W1", "Q1"]}])
+        p = self.pts()["W1 · Q1"]
+        self.assertEqual(p["title"], ISSUES[0]["title"])                # the name survives a move
+        with self.assertRaises(Exception):
+            self.e.group_review(self.r["id"], [{"parts": ["W1"]}, {"parts": ["W1", "Q2"]}])
+        txt = ("Point-adjusted F1 was deliberate [@Main metric is point-adjusted F1]. We will add plain F1 to the shared scorer [@eval_common.py]. "
+               "We will re-run RQ2 with both metrics and report both in Table 3 [@Table 3]. See [@nothing here].")
+        p = next(x for x in self.e.set_feedback_answer(p["id"], txt)["reviews"][0]["points"] if x["id"] == p["id"])
+        self.assertEqual([c["name"] for c in p["answer"]["cites"]], ["Main metric is point-adjusted F1", "eval_common.py", "Table 3"])
+        self.assertEqual(p["answer"]["unknown"], ["nothing here"])
+        p = next(x for x in self.e.feedback_todos(p["id"])["reviews"][0]["points"] if x["id"] == p["id"])
+        steps = p["plan"]["steps"]
+        self.assertEqual([s["lane"] for s in steps], ["code", "experiments"])
+        self.assertEqual(steps[0]["text"], "Add plain F1 to the shared scorer.")
+        self.assertEqual(steps[1]["places"], ["n:tex:tab:rq2"])
+        self.assertTrue(p["trace"]["check"]["digest"]["needs"])        # Lemmata checks the to-dos
+        p = next(x for x in self.e.set_feedback_answer(p["id"], txt, reply=True)["reviews"][0]["points"] if x["id"] == p["id"])
+        self.assertTrue(p["reply_ok"])
+        self.assertIn("(Table 3)", p["reply"])
