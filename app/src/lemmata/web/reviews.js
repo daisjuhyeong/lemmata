@@ -309,7 +309,7 @@ function fbStage1(D, r, p, i, n) {
     RX.fbEdit === p.id ? fbEditIssue(r, p) : [h('h2', { class: 'fb-h2' }, p.title || trunc(p.text, 120), ro ? null : h('button', { class: 'linkbtn small fb-ed', onclick: () => { RX.fbEdit = p.id; renderPage(true); } }, 'Edit')),
       p.ask ? h('div', { class: 'fb-ask' }, p.ask) : h('div', { class: 'fb-ask empty muted' }, 'In plain words, what do they want? Ask Claude to read the review, or write it yourself with Edit.')],
     h('div', { class: 'fb-lbl' }, 'What the reviewer wrote'),
-    (p.parts || [{ label: p.label, text: p.text }]).map(x => h('div', { class: 'fb-quote' }, h('span', { class: 'fb-src' }, x.label), h('span', { class: 'grow' }, rxMathText(x.text)), fbMoveSel(r, p, x))),
+    (p.parts || [{ label: p.label, text: p.text }]).map(x => h('div', { class: 'fb-quote' }, h('span', { class: 'fb-src' }, x.label), h('div', { class: 'fb-qt' }, h('div', null, rxMathText(x.text)), fbMoveSel(r, p, x)))),
     h('div', { class: 'fb-lbl' }, 'Is the criticism right? ', h('span', { class: 'fb-lbls' }, 'checked against your research')), fbVerdicts(D, p),
     h('div', { class: 'fb-foot' }, ro || p.state === 'dismissed' ? (p.state === 'dismissed' && !ro ? h('button', { class: 'btn sm', onclick: () => rvPost('/api/reviews/point', { id: p.id, state: 'open' }) }, 'Reopen') : h('span')) :
       h('button', { class: 'btn sm', title: 'Nothing to answer or do for this issue', onclick: () => rvPost('/api/reviews/point', { id: p.id, state: 'dismissed' }) }, 'Nothing to do'),

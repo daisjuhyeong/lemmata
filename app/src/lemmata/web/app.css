@@ -1428,3 +1428,6 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 .fb-tf { font-size:var(--fs-13); margin-top:4px; display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
 .fb-new { display:flex; gap:6px; align-items:center; flex-wrap:nowrap; }
 .fb-new .fb-tt { flex:1; width:auto; }
+.fb-qt { flex:1; min-width:0; }
+.fb-qt .fb-mv { display:block; width:auto; max-width:260px; margin-top:4px; font-size:var(--fs-13); color:var(--muted); }
+.fb-qt .fb-mv { padding:1px 4px; height:auto; min-height:0; border-color:var(--border); font-family:var(--font-sans); }
