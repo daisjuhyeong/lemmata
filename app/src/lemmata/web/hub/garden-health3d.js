@@ -222,7 +222,7 @@ function stake(grp, r, st, b, picks, base, R) {
   const tag = add(new THREE.Mesh(new THREE.ShapeGeometry(ts, 4), PAPER), true);
   tag.position.copy(hang).add(new THREE.Vector3(0, -0.018, 0));
   tag.userData = Object.assign({ part: 'tag' }, u); tag.lookAt(tag.position.clone().add(out)); tag.rotateZ((R() - 0.5) * 0.3); tag.rotateY((R() - 0.5) * 0.5);
-  const band = add(new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.018), new THREE.MeshStandardMaterial({ color: new THREE.Color(r.color || '#999'), side: THREE.DoubleSide, roughness: 0.8 })));
+  const band = add(new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.018), new THREE.MeshStandardMaterial({ color: new THREE.Color(r.color || 'gray'), side: THREE.DoubleSide, roughness: 0.8 })));
   band.position.set(0, -0.08, 0.0008); tag.add(band);
   for (let k = 0; k < 3; k++) {      // "handwriting": three faint pencil lines
     const l = add(new THREE.Mesh(new THREE.PlaneGeometry(0.07 - 0.015 * k, 0.003), new THREE.MeshStandardMaterial({ color: 0x8b8478, side: THREE.DoubleSide })));
