@@ -135,7 +135,7 @@ function mudTexture(lv, dry, seed) {
     if (w > 0.0004 && edge < w) { const k = 1 - edge / w; c.lerp(gap, 0.6 + 0.4 * k); hgt = 0.1; }
     else if (w > 0.0004 && edge < w + lip) { const k = 1 - (edge - w) / lip; c.lerp(rimC, 0.4 * k * k * Math.min(1, reach * 1.5)); hgt += 0.35 * k * k; }      // a rim that curls up catches the light
     else hgt -= 0.15 * Math.min(1, edge / 0.06);      // plates sag a little in the middle
-    const alpha = Math.min(1, Math.max(0, (1.06 - t) / 0.28)) ** 1.5;
+    const alpha = Math.min(1, Math.max(0, (1.08 - t) / 0.22)) ** 1.3;
     px[o] = c.r * 255; px[o + 1] = c.g * 255; px[o + 2] = c.b * 255; px[o + 3] = alpha * 255;
     const hb = Math.max(0, Math.min(1, hgt)) * 255; bp[o] = bp[o + 1] = bp[o + 2] = hb; bp[o + 3] = 255;
   }
@@ -146,7 +146,7 @@ function mudTexture(lv, dry, seed) {
   return (_mud[key] = { map, bump: bm });
 }
 function drySoil(grp, r, h, picks, base, R) {
-  const y = base + 0.012, pot = base > 0.1, rad = pot ? 0.43 : 0.6 + 0.1 * h.level, lv = h.level;
+  const y = base + 0.024, pot = base > 0.1, rad = pot ? 0.43 : 0.72 + 0.1 * h.level, lv = h.level;      // just above the pot's own soil
   const tx = mudTexture(lv, h.dry, hashStr(r.id));
   const mud = new THREE.Mesh(new THREE.CircleGeometry(rad / 0.84 * (pot ? 0.84 : 1), 64), new THREE.MeshStandardMaterial({ map: tx.map, bumpMap: tx.bump, bumpScale: 1.6, roughness: 1, transparent: true, depthWrite: false }));
   mud.rotation.x = -Math.PI / 2; mud.position.y = y; mud.receiveShadow = true; mud.renderOrder = 1; mud.userData = { type: 'dry', rid: r.id }; grp.add(mud); picks.push(mud);
