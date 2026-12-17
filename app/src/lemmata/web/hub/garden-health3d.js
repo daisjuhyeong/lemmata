@@ -65,9 +65,10 @@ export function leafGeometry(kind, dry) {      // kind: 'leaf' | 'frond' | 'bite
 
 /* Things drawn beside the plant. `at` = {branchId: {curve, off, branch}} (branch curves in plant space, `off` = plant
    position), `leafAt` = {branchId: [Matrix4]} (where its leaves were placed). */
-export function decorate(grp, r, h, at, leafAt, picks, base) {
+export function decorate(grp, r, h, at, leafAt, picks, base, top) {
   const R = mulberry(hashStr(r.id + ':health'));
-  if (h.level) drySoil(grp, r, h, picks, base, R);
+  const falling = [];
+  if (h.level) { drySoil(grp, r, h, picks, base, R); fallingLeaves(grp, h, base, top || 1.6, R, falling); }
   for (const st of h.stakes) if (at[st.branch]) stake(grp, r, st, at[st.branch], picks, base, R);
   for (const p of h.pests) {
     const ls = leafAt[p.branch] || [];
@@ -76,47 +77,103 @@ export function decorate(grp, r, h, at, leafAt, picks, base) {
     if (p.kind === 'check') blight(grp, ls, u, picks, R);
     else if (at[p.branch]) beetle(grp, at[p.branch], u, picks);
   }
+  return falling;
 }
 
-// --- sunlight: pale soil split into plates by a network of cracks, curled leaves lying on it
-function drySoil(grp, r, h, picks, base, R) {
-  const y = base + 0.014, pot = base > 0.1, rad = pot ? 0.43 : 0.5 + 0.1 * h.level;
-  const soilMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0x8d6c4a).lerp(new THREE.Color(0xc9ad84), 0.35 + 0.5 * h.dry), roughness: 1 });
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(rad, 48), soilMat);
-  disc.rotation.x = -Math.PI / 2; disc.position.y = y; disc.receiveShadow = true; disc.userData = { type: 'dry', rid: r.id }; grp.add(disc); picks.push(disc);
-  // plates: jittered points; each joins its nearest neighbours with a crack, which reads as dried mud
-  const pts = [], step = 0.13 - 0.015 * h.level;
-  for (let x = -rad; x <= rad; x += step) for (let z = -rad; z <= rad; z += step) {
-    const p = new THREE.Vector2(x + (R() - 0.5) * step * 0.8, z + (R() - 0.5) * step * 0.8);
-    if (p.length() < rad * 0.95 && p.length() > 0.05) pts.push(p);
+// leaves letting go of a dry plant and drifting down, turning as they fall (moved by stepFalling while the garden moves)
+function fallingLeaves(grp, h, base, top, R, out) {
+  const n = [0, 5, 7, 9][h.level];
+  for (let k = 0; k < n; k++) {
+    const m = new THREE.Mesh(leafGeometry('leaf', 0.4 + 0.4 * R()), new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.9, vertexColors: true, color: dryColor(0x7fb889, 0.35 + 0.5 * R() + 0.05 * h.level) }));
+    m.castShadow = true; m.userData.keep = true;
+    const a = R() * TAU, d = 0.15 + 0.4 * R();
+    m.userData.fall = { x: Math.cos(a) * d, z: Math.sin(a) * d, y0: base + top * (0.55 + 0.4 * R()), y1: base + 0.02, phase: R(), speed: 0.05 + 0.04 * R(), spin: (R() - 0.5) * 4, drift: 0.12 + 0.1 * R() };
+    grp.add(m); out.push(m);
+    stepFalling(out.slice(-1), 0);
   }
-  const crack = new THREE.MeshStandardMaterial({ color: 0x4e3620, roughness: 1 });
-  const lip = new THREE.MeshStandardMaterial({ color: new THREE.Color(0xdcc49c), roughness: 1 });
-  const done = new Set();
-  pts.forEach((a, i) => {
-    const near = pts.map((b, j) => [a.distanceTo(b), j]).filter(([d, j]) => j !== i && d < step * 1.6).sort((p, q) => p[0] - q[0]).slice(0, 3);
-    for (const [d, j] of near) {
-      const key = i < j ? i + ':' + j : j + ':' + i;
-      if (done.has(key) || R() < 0.25 - 0.06 * h.level) continue;
-      done.add(key);
-      const b = pts[j], w = (0.003 + 0.0025 * h.level) * (0.6 + 0.8 * R());
-      const ang = -Math.atan2(b.y - a.y, b.x - a.x);
-      for (const [m, ww, dy] of [[lip, w * 2.6, 0.0015], [crack, w, 0.003]]) {      // a pale lifted lip either side of the dark gap
-        const s = new THREE.Mesh(new THREE.PlaneGeometry(d * 1.04, ww), m);
-        s.rotation.x = -Math.PI / 2; s.rotation.z = ang; s.position.set((a.x + b.x) / 2, y + dy, (a.y + b.y) / 2); grp.add(s);
-      }
+}
+export function stepFalling(leaves, t) {
+  for (const m of leaves) {
+    const f = m.userData.fall, k = (f.phase + t * f.speed) % 1;
+    m.position.set(f.x + Math.sin(k * 9 + f.phase * 6) * f.drift, f.y0 + (f.y1 - f.y0) * k, f.z + Math.cos(k * 7 + f.phase * 5) * f.drift * 0.6);
+    m.rotation.set(Math.sin(k * 8) * 0.9, f.spin * k * 3, Math.cos(k * 6) * 0.7);
+    m.scale.setScalar(k > 0.92 ? Math.max(0.01, (1 - k) / 0.08) : k < 0.05 ? k / 0.05 : 1);      // fades into the soil, appears at the top
+  }
+}
+
+// --- sunlight: the soil dries into mud plates, painted per pixel into a texture (sharp hairline cracks need more detail
+// than a mesh can carry): each plate a Voronoi cell, a little lighter where its rim curls up, dark gaps between plates,
+// hairline and only near the stem when thirsty, wide everywhere when wilting. The patch fades into the soil around it.
+const _mud = {};
+function mudTexture(lv, dry, seed) {
+  const key = lv + ':' + seed;
+  if (_mud[key]) return _mud[key];
+  const R = mulberry(seed), S = 384, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const ctx = cv.getContext('2d'), img = ctx.createImageData(S, S), px = img.data, bump = ctx.createImageData(S, S), bp = bump.data;
+  const cells = [10, 9, 11, 13][lv], seeds = [];
+  for (let i = 0; i < cells; i++) for (let j = 0; j < cells; j++) seeds.push([(i + 0.15 + 0.7 * R()) / cells, (j + 0.15 + 0.7 * R()) / cells, R()]);
+  const crackW = [0, 0.0035, 0.0065, 0.011][lv], lip = 0.022;
+  const dryC = new THREE.Color(0xc0a277).lerp(new THREE.Color(0xd6bf97), dry), damp = new THREE.Color(0x86704f), gap = new THREE.Color(0x3a2614), rimC = new THREE.Color(0xe6d3ae);
+  const c = new THREE.Color(), wob = [R() * TAU, R() * TAU, R() * TAU];
+  const grid = cells, buckets = {};      // seeds by cell, so each pixel looks at its 3x3 neighbourhood only
+  seeds.forEach(sd => { const k = Math.floor(sd[0] * grid) + ',' + Math.floor(sd[1] * grid); (buckets[k] = buckets[k] || []).push(sd); });
+  for (let py = 0; py < S; py++) for (let qx = 0; qx < S; qx++) {
+    const u = qx / S, v = py / S, x = u * 2 - 1, z = v * 2 - 1, rr = Math.hypot(x, z), th = Math.atan2(z, x);
+    const edgeR = 0.84 * (1 + 0.045 * Math.sin(3 * th + wob[0]) + 0.035 * Math.sin(7 * th + wob[1]) + 0.02 * Math.sin(13 * th + wob[2]));
+    const t = rr / edgeR, o = (py * S + qx) * 4;
+    let d1 = 9, d2 = 9, s1 = 0;
+    const gx = Math.floor(u * grid), gz = Math.floor(v * grid);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const sd of buckets[(gx + a) + ',' + (gz + b)] || []) {
+      const d = (sd[0] - u) ** 2 + (sd[1] - v) ** 2; if (d < d1) { d2 = d1; d1 = d; s1 = sd[2]; } else if (d < d2) d2 = d;
     }
-  });
-  const fallen = [0, 3, 7, 12][h.level];
-  if (!fallen) return;
-  const im = new THREE.InstancedMesh(leafGeometry('leaf', 0.5), new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.95, vertexColors: true }), fallen);
-  for (let k = 0; k < fallen; k++) {
-    const a = R() * TAU, d = pot ? 0.6 + 0.4 * R() : 0.22 + (rad - 0.15) * R();
-    const m = new THREE.Matrix4().compose(new THREE.Vector3(Math.cos(a) * d, (pot ? 0 : y) + 0.012, Math.sin(a) * d),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler((R() - 0.5) * 0.25, R() * TAU, (R() - 0.5) * 0.25)), new THREE.Vector3(0.85, 0.6, 0.85));
-    im.setMatrixAt(k, m); im.setColorAt(k, dryColor(0x7fb889, 0.6 + 0.4 * R()));
+    const edge = Math.sqrt(d2) - Math.sqrt(d1);
+    const reach = lv === 1 ? Math.max(0, 1 - t * 1.15) : Math.max(0, 1 - Math.max(0, t - 0.75) * 3);
+    const w = crackW * (0.55 + 0.9 * s1) * Math.min(1, reach * 1.6);
+    const grain = (R() - 0.5) * 0.07 + 0.03 * Math.sin(u * 90 + Math.sin(v * 40)) * Math.sin(v * 70);
+    c.copy(dryC).lerp(damp, Math.min(1, Math.max(0, t - 0.6) * 2)).offsetHSL(0, 0, (s1 - 0.5) * 0.05 + grain);
+    let hgt = 0.6 + grain;
+    if (w > 0.0004 && edge < w) { const k = 1 - edge / w; c.lerp(gap, 0.6 + 0.4 * k); hgt = 0.1; }
+    else if (w > 0.0004 && edge < w + lip) { const k = 1 - (edge - w) / lip; c.lerp(rimC, 0.4 * k * k * Math.min(1, reach * 1.5)); hgt += 0.35 * k * k; }      // a rim that curls up catches the light
+    else hgt -= 0.15 * Math.min(1, edge / 0.06);      // plates sag a little in the middle
+    const alpha = Math.min(1, Math.max(0, (1.06 - t) / 0.28)) ** 1.5;
+    px[o] = c.r * 255; px[o + 1] = c.g * 255; px[o + 2] = c.b * 255; px[o + 3] = alpha * 255;
+    const hb = Math.max(0, Math.min(1, hgt)) * 255; bp[o] = bp[o + 1] = bp[o + 2] = hb; bp[o + 3] = 255;
   }
-  im.castShadow = true; im.userData = { type: 'dry', rid: r.id }; grp.add(im); picks.push(im);
+  ctx.putImageData(img, 0, 0);
+  const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+  const cb = document.createElement('canvas'); cb.width = cb.height = S; cb.getContext('2d').putImageData(bump, 0, 0);
+  const bm = new THREE.CanvasTexture(cb);
+  return (_mud[key] = { map, bump: bm });
+}
+function drySoil(grp, r, h, picks, base, R) {
+  const y = base + 0.012, pot = base > 0.1, rad = pot ? 0.43 : 0.6 + 0.1 * h.level, lv = h.level;
+  const tx = mudTexture(lv, h.dry, hashStr(r.id));
+  const mud = new THREE.Mesh(new THREE.CircleGeometry(rad / 0.84 * (pot ? 0.84 : 1), 64), new THREE.MeshStandardMaterial({ map: tx.map, bumpMap: tx.bump, bumpScale: 1.6, roughness: 1, transparent: true, depthWrite: false }));
+  mud.rotation.x = -Math.PI / 2; mud.position.y = y; mud.receiveShadow = true; mud.renderOrder = 1; mud.userData = { type: 'dry', rid: r.id }; grp.add(mud); picks.push(mud);
+  // crumbs of dry earth
+  const crumbs = 10 + 6 * lv, cg = new THREE.SphereGeometry(1, 5, 4);
+  const cim = new THREE.InstancedMesh(cg, new THREE.MeshStandardMaterial({ color: 0xc4a77c, roughness: 1, flatShading: true }), crumbs);
+  for (let k = 0; k < crumbs; k++) {
+    const a = R() * TAU, d = (0.1 + 0.85 * R()) * rad, s = 0.006 + 0.012 * R();
+    cim.setMatrixAt(k, new THREE.Matrix4().compose(new THREE.Vector3(Math.cos(a) * d, y + s * 0.4, Math.sin(a) * d), new THREE.Quaternion().setFromEuler(new THREE.Euler(R() * 3, R() * 3, R() * 3)), new THREE.Vector3(s * (0.8 + 0.5 * R()), s * 0.6, s)));
+    cim.setColorAt(k, new THREE.Color(0xc9ad84).offsetHSL(0, 0, (R() - 0.5) * 0.12));
+  }
+  cim.castShadow = true; cim.receiveShadow = true; grp.add(cim);
+  // fallen leaves: from just-yellowed (thirsty) to brown and curled, some lying on the grass around
+  const fallen = [0, 20, 24, 30][lv];
+  for (const [part, curl] of [[0, 0.35], [1, 0.85]]) {
+    const n = Math.round(fallen * (part ? 0.35 + 0.15 * lv : 0.65 - 0.15 * lv));
+    if (!n) continue;
+    const im = new THREE.InstancedMesh(leafGeometry('leaf', curl), new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.9, vertexColors: true }), n);
+    for (let k = 0; k < n; k++) {
+      const a = R() * TAU, d = pot ? 0.55 + 0.5 * R() : 0.12 + (rad + 0.25) * Math.sqrt(R());
+      const onSoil = pot || d < rad;
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(Math.cos(a) * d, (pot ? 0 : onSoil ? y : base) + 0.012 + k * 0.0004, Math.sin(a) * d),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler((R() - 0.5) * 0.35, R() * TAU, (R() - 0.5) * 0.35)), new THREE.Vector3(0.8 + 0.2 * R(), 0.6, 0.8 + 0.2 * R()));
+      im.setMatrixAt(k, m); im.setColorAt(k, dryColor(0x7fb889, part ? 0.75 + 0.25 * R() : 0.3 + 0.35 * R() + 0.1 * lv));
+    }
+    im.castShadow = true; im.userData = { type: 'dry', rid: r.id }; grp.add(im); picks.push(im);
+  }
 }
 
 // --- staking: a bamboo cane beside a weak claim, tied to it with twine, a paper tag on a string

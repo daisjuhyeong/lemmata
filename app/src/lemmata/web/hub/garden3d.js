@@ -10,7 +10,7 @@
    Everything is seeded by the research id, so a plant keeps its shape between visits. */
 import * as THREE from '../vendor/three-garden.min.js';
 import { setOn, on as look, ground as groundLook, plantBase, ownRoots, sharedRoots, wateringCan } from './garden-roots.js';
-import { healthOf, dryColor, leafGeometry, decorate, BLIGHT } from './garden-health3d.js';
+import { healthOf, dryColor, leafGeometry, decorate, stepFalling, BLIGHT } from './garden-health3d.js';
 
 const TAU = Math.PI * 2;
 const GOLD = 2.399963229728653;      // golden angle
@@ -128,7 +128,11 @@ export function growPlant(r, opts) {
     leafSpecs.push({ m, color, info, bite });
     if (bid) (leafAt[bid] = leafAt[bid] || []).push(m);
   };
-  const leafColor = lf => dryColor(lf && lf.stale ? PAL.withered : lf && lf.state === 'loose' ? PAL.leafPale : (R() < 0.5 ? PAL.leaf : PAL.leafHi), hp.dry).getHex();
+  const leafColor = lf => {
+    const c = lf && lf.stale ? PAL.withered : lf && lf.state === 'loose' ? PAL.leafPale : (R() < 0.5 ? PAL.leaf : PAL.leafHi);
+    if (hp.level && R() < 0.1 + 0.12 * hp.level) return dryColor(c, Math.min(1, 0.55 + 0.25 * hp.level * R())).getHex();      // S69: some leaves turn first
+    return dryColor(c, hp.dry).getHex();
+  };
 
   // the crown: a bud while drafting, a flower once submitted (and through review and rebuttal), fruit once accepted
   const crownAt = at => {
@@ -312,7 +316,7 @@ export function growPlant(r, opts) {
     grp.add(fg);
   }
 
-  decorate(grp, r, hp, at, leafAt, picks, look() ? 0 : 0.38);
+  const falling = decorate(grp, r, hp, at, leafAt, picks, look() ? 0 : 0.38, kind === 'fern' ? 1.1 : kind === 'cactus' ? 1.8 : 2.0);
 
   // the plant's own roots: depth and spread grow with the design score
   if (look()) ownRoots(grp, r, des);
@@ -330,7 +334,7 @@ export function growPlant(r, opts) {
 
   const scale = 0.85 + 0.25 * clamp((r.score || 0) / 100, 0, 1);
   grp.scale.setScalar(scale);
-  return { group: grp, picks, tips, sway, health: hp, height: (kind === 'fern' ? 1.6 : kind === 'cactus' ? 2.2 : 2.6) * scale };
+  return { group: grp, picks, tips, sway, health: hp, falling, height: (kind === 'fern' ? 1.6 : kind === 'cactus' ? 2.2 : 2.6) * scale };
 }
 
 /* A research at the very beginning (ideation) is a seed lying on the dirt: no stem, branches or leaves yet (founder,
@@ -781,6 +785,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     for (const p of plants) {
       const s = ease(grow) * (0.85 + 0.25 * clamp((p.r.score || 0) / 100, 0, 1));
       p.group.scale.setScalar(Math.max(0.001, s));
+      if (!reduce && p.falling && p.falling.length) stepFalling(p.falling, t);
       if (!reduce) for (const w of p.sway) { w.g.rotation.z = Math.sin(t * 1.1 + w.phase) * w.amp * amp; w.g.rotation.x = Math.cos(t * 0.9 + w.phase) * w.amp * 0.6 * amp; }
       const dim = focus && focus !== p.r.id;
       p.group.traverse(o => { if (o.isMesh && o.material && o.material.opacity !== undefined && !o.userData.keep) { o.material.transparent = true; o.material.opacity = dim ? 0.28 : (o.material.userData.base ?? (o.material.userData.base = o.material.opacity)); } });
@@ -880,7 +885,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     const c = new THREE.Vector3(), w = new THREE.Vector3();
     for (const o of hits) c.add(o.getWorldPosition(w));
     c.multiplyScalar(1 / hits.length);
-    goal.target.copy(c); goal.dist = type === 'dry' ? 2.6 : type === 'stake' ? 1.9 : 1.45; goal.el = type === 'dry' ? 0.55 : 0.25;
+    goal.target.copy(c); if (type === 'dry') goal.target.y += 0.55; goal.dist = type === 'dry' ? 3.4 : type === 'stake' ? 1.9 : 1.45; goal.el = type === 'dry' ? 0.38 : 0.25;
     wake(true);
   }
 
