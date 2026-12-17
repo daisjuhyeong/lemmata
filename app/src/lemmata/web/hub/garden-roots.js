@@ -22,6 +22,20 @@ let ON = false;
 export function setOn(b) { ON = !!b; }
 export const on = () => ON;
 
+/* S69 styles (founder, 2026-12-17: "make several options as well for me to check"). The same detailed garden under
+   different light and growth; a Style menu on the garden switches between them.
+     light  hemi [sky, ground, intensity], sun [colour, intensity, position], fill, exposure, fog [colour, near, far]
+     grass  [hue, saturation, lightness, height]; foliage and fronds multiply leaf counts; flowers on the lawn */
+export const STYLES = [
+  { id: 0, name: 'Daylight', hemi: [0xf4f8ff, 0x6b5a45, 1.15], sun: [0xfff4e0, 1.9, [5, 9, 6]], fill: 0.45, exposure: 1.05, fog: null, grass: [0.25, 0.42, 0.4, 1], foliage: 1, flowers: 0 },
+  { id: 1, name: 'Golden hour', hemi: [0xffe6c7, 0x5a4030, 0.85], sun: [0xffd6a0, 2.0, [9, 3.8, 5]], fill: 0.35, exposure: 1.0, fog: [0xf3e2cc, 24, 70], grass: [0.22, 0.45, 0.4, 1], foliage: 1, flowers: 0 },
+  { id: 2, name: 'Lush', hemi: [0xeef7ff, 0x5d5a3c, 1.2], sun: [0xfff6e6, 1.8, [5, 9, 6]], fill: 0.5, exposure: 1.05, fog: null, grass: [0.27, 0.5, 0.36, 1.35], foliage: 1.7, flowers: 1 },
+  { id: 3, name: 'Overcast', hemi: [0xe8edf2, 0x6a6458, 1.75], sun: [0xf2f4f7, 0.55, [3, 10, 4]], fill: 0.35, exposure: 1.0, fog: [0xe7ebee, 18, 60], grass: [0.26, 0.3, 0.38, 1], foliage: 1, flowers: 0 },
+];
+let STYLE = 0;
+export function setStyle(n) { STYLE = clamp(+n || 0, 0, STYLES.length - 1); }
+export const style = () => STYLES[STYLE];
+
 /* ------------------------------------------------------------------ geometry helpers */
 const css = n => new THREE.Color(n).getStyle();      // a canvas colour from a palette number (colours as numbers, like garden3d.js)
 // a tapered tube whose colour runs from dark (thick) to pale (thin), so a root looks old at the crown and young at the tip
@@ -197,6 +211,40 @@ export function ground(grp, w, d, wallZ) {
     m.compose(new THREE.Vector3((R() - 0.5) * w, 0, d / 2 - R() * 0.25), q, new THREE.Vector3(1, 0.6 + 0.9 * R(), 1)); im.setMatrixAt(i, m);
   }
   grp.add(im);
+  // S69: grass over the whole lawn, in clumps of slightly different greens, thinning where pots stand (keep())
+  const SG = STYLES[STYLE].grass, gh = 0.12 * SG[3];
+  const gb = new THREE.PlaneGeometry(0.035, gh, 1, 3); gb.translate(0, gh / 2, 0);
+  { const q2 = gb.attributes.position; for (let i = 0; i < q2.count; i++) { const y = q2.getY(i), t = y / gh; q2.setX(i, q2.getX(i) * (1 - t * 0.9)); q2.setZ(i, t * t * 0.05); } gb.computeVertexNormals(); }
+  const nG = Math.min(26000, Math.round(w * d * 150));
+  const grass = new THREE.InstancedMesh(gb, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide }), nG);
+  const gc = new THREE.Color(), tufts = Array.from({ length: Math.round(w * d * 1.2) }, () => [(R() - 0.5) * w, (R() - 0.5) * d, 0.4 + R() * 0.9]);
+  let ng = 0;
+  for (let i = 0; i < nG; i++) {
+    const tf = tufts[Math.floor(R() * tufts.length)], rr = Math.sqrt(R()) * tf[2];
+    const a = R() * TAU, x = tf[0] + Math.cos(a) * rr, z = tf[1] + Math.sin(a) * rr;
+    if (Math.abs(x) > w / 2 - 0.02 || Math.abs(z) > d / 2 - 0.02) continue;
+    if (grp.userData.keepOut && grp.userData.keepOut.some(k => Math.hypot(k[0] - x, k[1] - z) < 0.56)) continue;
+    e.set((R() - 0.5) * 0.6, R() * TAU, (R() - 0.5) * 0.6); q.setFromEuler(e);
+    const sc = 0.55 + R() * 0.9 * (1 - rr / tf[2] * 0.5);
+    m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(1, sc, 1)); grass.setMatrixAt(ng, m);
+    gc.setHSL(SG[0] + (R() - 0.5) * 0.04, SG[1] + (R() - 0.5) * 0.12, SG[2] + (R() - 0.5) * 0.1); grass.setColorAt(ng, gc); ng++;
+  }
+  grass.count = ng; grass.instanceMatrix.needsUpdate = true; if (grass.instanceColor) grass.instanceColor.needsUpdate = true;
+  grp.add(grass);
+  if (STYLES[STYLE].flowers) {      // clover and small wildflowers in the lawn
+    const fl = new THREE.SphereGeometry(0.034, 7, 5); fl.scale(1, 0.55, 1);
+    const nf = Math.round(w * d * 9);
+    const fm = new THREE.InstancedMesh(fl, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }), nf);
+    const fc = [0xfbfaf2, 0xf6e27a, 0xe9b7d0, 0xc9d8f5];
+    let nn = 0;
+    for (let i = 0; i < nf; i++) {
+      const x = (R() - 0.5) * (w - 0.1), z = (R() - 0.5) * (d - 0.1);
+      if (grp.userData.keepOut && grp.userData.keepOut.some(k => Math.hypot(k[0] - x, k[1] - z) < 0.6)) continue;
+      m.compose(new THREE.Vector3(x, gh * (0.7 + 0.5 * R()), z), q.identity(), new THREE.Vector3(1, 1, 1)); fm.setMatrixAt(nn, m);
+      fm.setColorAt(nn, gc.set(fc[Math.floor(R() * fc.length)])); nn++;
+    }
+    fm.count = nn; grp.add(fm);
+  }
   const shadowCatch = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.ShadowMaterial({ opacity: 0.22 }));
   shadowCatch.rotation.x = -Math.PI / 2; shadowCatch.position.y = 0.003; shadowCatch.receiveShadow = true; grp.add(shadowCatch);
   const glass = new THREE.Mesh(new THREE.PlaneGeometry(w, depth + slabH), new THREE.MeshStandardMaterial({ color: 0xdfefff, transparent: true, opacity: 0.08, roughness: 0.05, metalness: 0.1, depthWrite: false }));
@@ -211,8 +259,29 @@ export function plantBase(grp, r, tint, picks) {
   const pts = [[0, 0], [0.3, 0], [0.33, 0.04], [0.42, 0.5], [0.47, 0.52], [0.48, 0.6], [0.43, 0.62], [0.41, 0.58], [0, 0.58]].map(p => new THREE.Vector2(p[0], p[1]));
   const potMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(PAL.clay).lerp(tint, 0.4), roughness: 0.8, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
   const pot = new THREE.Mesh(new THREE.LatheGeometry(pts, 40), potMat); pot.position.y = -0.6; pot.userData = { type: 'plant', rid: r.id }; grp.add(pot); picks.push(pot);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.455, 0.03, 8, 48), new THREE.MeshStandardMaterial({ color: tint, roughness: 0.5 })); rim.rotation.x = Math.PI / 2; rim.userData = { type: 'plant', rid: r.id }; grp.add(rim); picks.push(rim);
-  const soil = new THREE.Mesh(new THREE.CircleGeometry(0.43, 32), new THREE.MeshStandardMaterial({ color: 0x3d2b1d, roughness: 1 })); soil.rotation.x = -Math.PI / 2; soil.position.y = 0.006; soil.userData = { type: 'plant', rid: r.id }; grp.add(soil); picks.push(soil);
+  // S69: the clay rim that shows above the lawn: a rolled lip with real thickness, a thin glaze band in the research colour
+  const lipPts = [[0.405, -0.07], [0.41, 0.0], [0.425, 0.035], [0.455, 0.05], [0.49, 0.045], [0.505, 0.02], [0.5, -0.04], [0.49, -0.07]].map(q => new THREE.Vector2(q[0], q[1]));
+  const clay = new THREE.MeshStandardMaterial({ color: new THREE.Color(PAL.clay).lerp(tint, 0.18), roughness: 0.88 });
+  const rim = new THREE.Mesh(new THREE.LatheGeometry(lipPts, 56), clay); rim.castShadow = true; rim.receiveShadow = true;
+  rim.userData = { type: 'plant', rid: r.id }; grp.add(rim); picks.push(rim);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.503, 0.011, 8, 64), new THREE.MeshStandardMaterial({ color: tint, roughness: 0.35, metalness: 0.05 }));
+  band.rotation.x = Math.PI / 2; band.position.y = 0.005; grp.add(band);
+  // potting soil: a slightly domed top with crumbs and a few bits of bark
+  const soilG = new THREE.CircleGeometry(0.41, 40, 0, TAU); const sp = soilG.attributes.position;
+  const Rs = rng(hash(r.id + ':soil'));
+  for (let i = 0; i < sp.count; i++) { const x = sp.getX(i), y = sp.getY(i), d = Math.hypot(x, y); sp.setZ(i, 0.025 * (1 - d / 0.41) + (Rs() - 0.5) * 0.008); }
+  soilG.computeVertexNormals();
+  const soil = new THREE.Mesh(soilG, new THREE.MeshStandardMaterial({ color: 0x3a2819, roughness: 1 })); soil.rotation.x = -Math.PI / 2; soil.position.y = 0.012; soil.receiveShadow = true;
+  soil.userData = { type: 'plant', rid: r.id }; grp.add(soil); picks.push(soil);
+  const crumb = new THREE.IcosahedronGeometry(0.014, 0);
+  const cm = new THREE.InstancedMesh(crumb, new THREE.MeshStandardMaterial({ color: 0x2c1e13, roughness: 1 }), 46);
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion();
+  for (let i = 0; i < 46; i++) {
+    const a = Rs() * TAU, d = Math.sqrt(Rs()) * 0.38, k = 0.6 + Rs() * 1.2;
+    Q.setFromEuler(new THREE.Euler(Rs() * 3, Rs() * 3, Rs() * 3));
+    M.compose(new THREE.Vector3(Math.cos(a) * d, 0.016 + 0.025 * (1 - d / 0.41), Math.sin(a) * d), Q, new THREE.Vector3(k, k * 0.7, k)); cm.setMatrixAt(i, M);
+  }
+  grp.add(cm);
   return 0.0;
 }
 
@@ -267,6 +336,44 @@ export function sharedRoots(world, all, pos, plants, picks) {
     }
   }
   return nodes;
+}
+
+/* ------------------------------------------------------------------ plants: leaves and bark (S69) */
+/* Founder, 2026-12-17: "focus more on the 3D design and make them look more realistic while maintaining the style".
+   A leaf with a midrib: folded along its middle, drooping toward the tip, slightly wavy, darker at the stalk and paler
+   at the tip (the colour is multiplied by each leaf's own colour). Lies along +z, faces up, like the flat leaf. */
+export function realLeaf(len, wid, droop) {
+  const U = 10, V = 4, pos = [], col = [], idx = [];
+  for (let i = 0; i <= U; i++) {
+    const u = i / U, w = wid * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.08)), 0.9) * (1 - 0.15 * u);
+    for (let j = 0; j <= V; j++) {
+      const v = j / V * 2 - 1;
+      const x = v * w, z = u * len;
+      const y = Math.abs(v) * w * 0.42 - droop * u * u * len + 0.006 * Math.sin(u * 19 + v * 3) * (Math.abs(v) > 0.5 ? 1 : 0);
+      pos.push(x, y, z);
+      const k = 0.72 + 0.32 * u + (j === V / 2 ? 0.12 : 0) - 0.06 * Math.abs(v);
+      col.push(k, k, k * 0.96);
+    }
+  }
+  for (let i = 0; i < U; i++) for (let j = 0; j < V; j++) { const a = i * (V + 1) + j, b = a + V + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+// bark: shallow ridges running up the trunk and a flare where it meets the soil. seg/radial as the tube was made.
+export function barkify(mesh, seg, radial, r0, r1, seed) {
+  const g = mesh.geometry, p = g.attributes.position, n = g.attributes.normal, R = rng(seed || 1), ph = R() * 9;
+  for (let i = 0; i <= seg; i++) {
+    const t = i / seg, r = lerp(r0, r1, t), flare = 1 + 0.75 * Math.exp(-t * 22);
+    for (let j = 0; j <= radial; j++) {
+      const k = i * (radial + 1) + j, a = j / radial * TAU;
+      const f = (flare * (1 + 0.07 * Math.sin(a * 6 + t * 5 + ph) + 0.035 * Math.sin(a * 13 - t * 9)) - 1) * r;
+      p.setXYZ(k, p.getX(k) + n.getX(k) * f, p.getY(k) + n.getY(k) * f, p.getZ(k) + n.getZ(k) * f);
+    }
+  }
+  p.needsUpdate = true; g.computeVertexNormals();
+  return mesh;
 }
 
 /* ------------------------------------------------------------------ the watering can */

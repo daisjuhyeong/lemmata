@@ -171,6 +171,25 @@ function focusOn(rid) {
 }
 
 /* ---------- garden ---------- */
+// S69: garden styles (light and growth) to compare: ?style=N or the Style menu, kept in this browser. 0 is daylight.
+function gardenStyle() {
+  const q = new URLSearchParams(location.search).get('style');
+  if (q != null) { try { localStorage.setItem('lemmata.garden.style', q); } catch (e) { /* private mode */ } return +q || 0; }
+  try { return +(localStorage.getItem('lemmata.garden.style') || 0) || 0; } catch (e) { return 0; }
+}
+function styleMenu() {
+  const sel = $('g-style');
+  if (!sel) return;
+  sel.value = String(gardenStyle());
+  sel.addEventListener('change', () => {
+    try { localStorage.setItem('lemmata.garden.style', sel.value); } catch (e) { /* private mode */ }
+    const u = new URL(location.href); u.searchParams.delete('style'); history.replaceState(null, '', u);
+    if (S.garden) { S.garden.destroy(); S.garden = null; }
+    const c = $('g-canvas'), fresh = c.cloneNode(false); c.replaceWith(fresh);      // a new WebGL context for the new light
+    if (S.data) renderGarden();
+  });
+}
+styleMenu();
 function renderGarden(quiet) {
   $('g-loading').hidden = true;
   if (!S.garden) {
@@ -184,7 +203,7 @@ function renderGarden(quiet) {
       onCanClick: () => openWater(),
       onWater: rid => waterPlant(rid),
       onCarry: (rid, ev) => carryTip(rid, ev),
-    });
+    }, { style: gardenStyle() });
     if (!S.garden) return fallback();
   }
   S.garden.build(S.data, { quiet });
