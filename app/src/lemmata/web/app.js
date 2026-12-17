@@ -2014,6 +2014,10 @@ function goFromLink() {
   const m = /^#go=([a-z]+)(?:&sel=(.{1,400}))?$/.exec(hash); if (!m) return;
   const sel = m[2] || null;
   try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the page still opens */ }
+  if (m[1] === 'todo') {      // S68: the garden's watering can: project Home with the to-do list open
+    if (typeof RX !== 'undefined') RX.hmTodo = true;
+    openTab('digest'); return;
+  }
   if (!GO_PAGES.includes(m[1])) return;
   if (sel && /^[qxic]:/.test(sel) && typeof rxGoto === 'function') rxGoto(m[1], sel); else openTab(m[1]);
 }

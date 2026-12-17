@@ -171,26 +171,6 @@ function focusOn(rid) {
 }
 
 /* ---------- garden ---------- */
-// S68: garden looks (ground, plant base and roots), to compare options on real data: ?look=N or the Look menu, kept in
-// this browser. 0 is the garden as it was.
-function gardenLook() {
-  const q = new URLSearchParams(location.search).get('look');
-  if (q != null) { try { localStorage.setItem('lemmata.garden.look', q); } catch (e) { /* private mode */ } return +q || 0; }
-  try { return +(localStorage.getItem('lemmata.garden.look') || 0) || 0; } catch (e) { return 0; }
-}
-function lookMenu() {
-  const sel = $('g-look');
-  if (!sel) return;
-  sel.value = String(gardenLook());
-  sel.addEventListener('change', () => {
-    try { localStorage.setItem('lemmata.garden.look', sel.value); } catch (e) { /* private mode */ }
-    const u = new URL(location.href); u.searchParams.delete('look'); history.replaceState(null, '', u);
-    if (S.garden) { S.garden.destroy(); S.garden = null; }
-    const c = $('g-canvas'), fresh = c.cloneNode(false); c.replaceWith(fresh);      // a new WebGL context for the new look
-    if (S.data) renderGarden();
-  });
-}
-lookMenu();
 function renderGarden(quiet) {
   $('g-loading').hidden = true;
   if (!S.garden) {
@@ -201,7 +181,10 @@ function renderGarden(quiet) {
       onRoot: root => { openRoots(root.id); pointAt({ roots: [root.id] }); },
       onHover: (u, ev) => tip(u, ev),
       onInteract: () => { $('g-hint').style.opacity = 0; },
-    }, { look: gardenLook() });
+      onCanClick: () => openWater(),
+      onWater: rid => waterPlant(rid),
+      onCarry: (rid, ev) => carryTip(rid, ev),
+    });
     if (!S.garden) return fallback();
   }
   S.garden.build(S.data, { quiet });
@@ -233,6 +216,7 @@ function tip(u, ev) {
   let head = '', body = '';
   if (u.type === 'leaf') { head = u.leaf.name; body = (u.branch ? (u.branch.label + ' · ') : '') + (u.leaf.stale ? 'Older than a change it depends on' : u.leaf.state === 'loose' ? 'Not traced to a file yet' : u.leaf.kind === 'model' ? 'Surveyed model' : 'Experiment'); }
   else if (u.type === 'branch' && u.branch) { head = (u.branch.label ? u.branch.label + ': ' : '') + (u.branch.text || ''); body = stageWord(u.branch.stage) + ' · ' + (u.branch.leaves || []).length + ' ' + (r && r.kind === 'survey' ? 'models' : 'experiments'); }
+  else if (u.type === 'can') { head = 'Watering can'; body = 'Click for your to-dos. Drag it onto a plant to work on that research.'; }
   else if (u.type === 'root') { head = u.root.name; body = u.root.state === 'suggested' ? 'Suggested root, click to confirm' : 'Shared root of ' + (u.root.projects || []).length + ' research'; }
   else if (r) { head = r.name; body = (r.phase_word || stageWord(r.stage)) + ' · writing ' + r.axes.writing.score + ' · experiments ' + r.axes.experiments.score + ' · design ' + r.axes.design.score; }
   if (!head) { t.hidden = true; return; }
@@ -492,6 +476,43 @@ function tabSettings(d, r) {
 }
 
 /* ---------- roots ---------- */
+/* S68: the watering can (founder, 2026-12-17: watering a plant = "I want to work on this research further"). A click
+   opens the to-dos of every research here; dragging the can onto a plant opens that project page. */
+const todoHref = r => ((r.links && r.links.lemmata) || '/p/' + encodeURIComponent(r.id) + '/') + '#go=todo';
+function openWater() {
+  const d = $('g-drawer'); if (!d || !S.data) return;
+  if (S.garden) S.garden.overview();
+  S.focus = null; S.rootFocus = null; chips();
+  d.hidden = false; clear(d);
+  d.append(h('div', { class: 'd-head' }, h('div', null, h('div', { class: 'd-kind' }, 'Watering can'), h('h3', null, 'What do you want to work on?')),
+    h('button', { class: 'g-icon d-x', type: 'button', 'aria-label': 'Close', onclick: closeDrawer }, '✕')));
+  d.append(h('p', { class: 'g-note' }, 'The to-dos of each research. Open one to work on it, or drag the can onto a plant to go to its project.'));
+  for (const r of S.data.research || []) {
+    const items = (r.todo || []).filter(t => !t.snoozed);
+    const mine = items.filter(t => t.needs_you), rest = items.filter(t => !t.needs_you);
+    const top = mine.concat(rest).slice(0, 3);
+    const box = h('section', { class: 'w-r' });
+    box.style.setProperty('--c', r.color);
+    box.append(h('div', { class: 'w-head' }, h('i'), h('b', null, r.short || r.name), h('small', null, items.length ? items.length + ' to-do' + (items.length > 1 ? 's' : '') : 'nothing to do'),
+      h('a', { class: 'g-btn ghost sm', href: todoHref(r), title: 'Open the to-do list of ' + (r.short || r.name) }, 'Open to-dos ↗')));
+    if (top.length) box.append(h('ul', { class: 'w-list' }, top.map(t => h('li', null, t.needs_you ? h('span', { class: 'w-you', title: 'Only you can settle this' }, 'you') : null, t.text))));
+    d.append(box);
+  }
+}
+function waterPlant(rid) {
+  const r = R(rid); if (!r) return;
+  toast('Watering ' + (r.short || r.name) + '…');
+  setTimeout(() => { location.href = projHref(r); }, 900);      // let the water fall first
+}
+function carryTip(rid, ev) {
+  const t = $('g-tip'), r = rid && R(rid);
+  if (!ev) { t.hidden = true; return; }
+  clear(t).append(h('b', null, r ? 'Drop to water ' + (r.short || r.name) : 'Carry the can to a plant'), r ? 'Opens its project page' : 'Let go here to put it back');
+  const b = $('g-stage').getBoundingClientRect();
+  t.style.left = (ev.clientX - b.left) + 'px'; t.style.top = (ev.clientY - b.top) + 'px';
+  t.hidden = false;
+}
+
 function openRoots(focusId) {
   const d = $('g-drawer'); if (!d) return;
   if (S.garden) S.garden.overview();
