@@ -9,7 +9,7 @@
      leaf     one per experiment (or surveyed model); a result older than what it depends on is a withered leaf
    Everything is seeded by the research id, so a plant keeps its shape between visits. */
 import * as THREE from '../vendor/three-garden.min.js';
-import { setOn, on as look, ground as groundLook, plantBase, ownRoots, sharedRoots, wateringCan } from './garden-roots.js';
+import { setOn, on as look, ground as groundLook, plantBase, ownRoots, sharedRoots, wateringCan, realLeaf, barkify, style, lightAt, nightSky } from './garden-roots.js';
 
 const TAU = Math.PI * 2;
 const GOLD = 2.399963229728653;      // golden angle
@@ -37,6 +37,9 @@ function leafShape() {
 }
 const LEAF = leafShape();
 const FROND_LEAF = (() => { const g = LEAF.clone(); g.scale(0.55, 1, 0.6); return g; })();
+// S69: leaves with a midrib, fold and droop for the garden (the project page's pot keeps the flat ones)
+let REAL_LEAF = null, REAL_PINNA = null;
+const realLeaves = () => { if (!REAL_LEAF) { REAL_LEAF = realLeaf(0.34, 0.1, 0.35); REAL_PINNA = realLeaf(0.2, 0.045, 0.25); } return [REAL_LEAF, REAL_PINNA]; };
 const PETAL = (() => { const s = new THREE.Shape(); s.moveTo(0, 0); s.bezierCurveTo(0.06, 0.03, 0.07, 0.11, 0, 0.15); s.bezierCurveTo(-0.07, 0.11, -0.06, 0.03, 0, 0); const g = new THREE.ShapeGeometry(s, 5); g.rotateX(-Math.PI / 2); g.rotateY(Math.PI); return g; })();
 
 function tube(curve, r0, r1, mat, seg = 24, radial = 7) {
@@ -101,7 +104,7 @@ export function growPlant(r, opts) {
   const kind = r.kind === 'survey' ? 'fern' : r.kind === 'benchmark' ? 'cactus' : 'tree';
   const branches = (r.plant && r.plant.branches && r.plant.branches.length) ? r.plant.branches : [{ id: '_bud', label: '', text: 'No claims yet', stage: 'hypothesis', leaves: [] }];
   const vigor = 0.45 + 0.55 * exp;
-  const leafMat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.6, metalness: 0, color: 0xffffff });
+  const leafMat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: look() ? 0.55 : 0.6, metalness: 0, color: 0xffffff, vertexColors: look() });
   const leafSpecs = [];      // {matrix, color, info}
   const flowers = [];
   const sway = [];
@@ -114,7 +117,12 @@ export function growPlant(r, opts) {
     m.compose(pos, q, new THREE.Vector3(size, size, size));
     leafSpecs.push({ m, color, info });
   };
-  const leafColor = lf => lf && lf.stale ? PAL.withered : lf && lf.state === 'loose' ? PAL.leafPale : (R() < 0.5 ? PAL.leaf : PAL.leafHi);
+  const leafColor = lf => {
+    const c = lf && lf.stale ? PAL.withered : lf && lf.state === 'loose' ? PAL.leafPale : (R() < 0.5 ? PAL.leaf : PAL.leafHi);
+    if (!look()) return c;
+    const k = new THREE.Color(c); k.offsetHSL((R() - 0.5) * 0.03, (R() - 0.5) * 0.12, (R() - 0.5) * 0.08);      // S69: no two leaves quite the same
+    return k.getHex();
+  };
 
   // the crown: a bud while drafting, a flower once submitted (and through review and rebuttal), fruit once accepted
   const crownAt = at => {
@@ -127,8 +135,9 @@ export function growPlant(r, opts) {
     const bark = look() ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }) : new THREE.MeshStandardMaterial({ color: PAL.bark, roughness: 0.9 });
     const top = new THREE.Vector3((R() - 0.5) * 0.3, H, (R() - 0.5) * 0.3);
     const trunkC = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3((R() - 0.5) * 0.15, H * 0.35, (R() - 0.5) * 0.15), new THREE.Vector3((R() - 0.5) * 0.25, H * 0.7, (R() - 0.5) * 0.25), top]);
-    const trunk = tube(trunkC, 0.07 + 0.06 * exp, 0.025, bark, 28, 8);
-    if (look()) colorAlong(trunk, 28, 8, 0x3f3022, 0x8a7656);
+    const tR = look() ? 14 : 8, tr0 = 0.07 + 0.06 * exp;
+    const trunk = tube(trunkC, tr0, 0.025, bark, 28, tR);
+    if (look()) { barkify(trunk, 28, tR, tr0, 0.025, hash(r.id)); colorAlong(trunk, 28, tR, 0x3f3022, 0x8a7656); }
     trunk.castShadow = true; trunk.userData = { type: 'plant', rid: r.id };
     plant.add(trunk); picks.push(trunk);
     branches.forEach((b, i) => {
@@ -146,8 +155,25 @@ export function growPlant(r, opts) {
       bm.castShadow = true; bm.userData = { type: 'branch', rid: r.id, branch: b };
       g.add(bm); picks.push(bm);
       tips.push({ obj: g, local: tip.clone().add(plant.position), branch: b });
+      if (look() && b.stage !== 'refuted') {      // S69: side twigs, each with a small spray of leaves
+        for (const [tt, turn] of [[0.45, 0.8], [0.72, -0.7]]) {
+          const tb = c.getPoint(tt), tan = c.getTangent(tt);
+          const dir = tan.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), turn).add(new THREE.Vector3(0, 0.55, 0)).normalize();
+          const tl = len * (0.3 + 0.12 * R());
+          const te = tb.clone().addScaledVector(dir, tl);
+          const tc = new THREE.CatmullRomCurve3([tb, tb.clone().lerp(te, 0.5).add(new THREE.Vector3(0, 0.03, 0)), te]);
+          const tw = tube(tc, 0.011, 0.004, bark, 8, 5); colorAlong(tw, 8, 5, 0x6a5840, 0x8d9a62); tw.castShadow = true;
+          tw.userData = { type: 'branch', rid: r.id, branch: b }; g.add(tw);
+          for (let k = 0; k < 4; k++) {
+            const lp = tc.getPoint(0.45 + 0.18 * k);
+            const ld = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), (k % 2 ? 1 : -1) * (0.9 + 0.3 * R())).add(new THREE.Vector3(0, 0.35, 0));
+            addLeaf(lp.add(plant.position), ld, 0.62 + 0.3 * R(), leafColor(null), { type: 'branch', rid: r.id, branch: b });
+          }
+          addLeaf(te.clone().add(plant.position), dir, 0.7, leafColor(null), { type: 'branch', rid: r.id, branch: b });
+        }
+      }
       const lvs = b.leaves || [];
-      const extra = Math.round(2 + 7 * wri);
+      const extra = Math.round((2 + 7 * wri) * (look() ? style().foliage : 1));
       const total = lvs.length + extra;
       for (let k = 0; k < total; k++) {
         const tt = 0.3 + 0.7 * ((k + 0.5) / total);
@@ -161,7 +187,7 @@ export function growPlant(r, opts) {
       else if (b.stage === 'testing') flowers.push({ at: tip.clone().add(plant.position), kind: 'bud', branch: b });
     });
     // crown foliage that grows with writing
-    const crown = Math.round(6 + 18 * wri);
+    const crown = Math.round((6 + 18 * wri) * (look() ? 1.7 * style().foliage : 1));
     for (let k = 0; k < crown; k++) {
       const a = k * GOLD, rr = 0.1 + 0.35 * R();
       const p = top.clone().add(new THREE.Vector3(Math.cos(a) * rr, (R() - 0.3) * 0.35, Math.sin(a) * rr)).add(plant.position);
@@ -169,10 +195,11 @@ export function growPlant(r, opts) {
     }
     crownAt(top.clone().add(plant.position).add(new THREE.Vector3(0, 0.08, 0)));
   } else if (kind === 'fern') {
-    const fronds = branches;
+    // S69: a few young fronds that carry no category fill the fern out (they open nothing of their own)
+    const fronds = look() ? branches.concat([0, 1, 2].map(i => ({ id: '_young' + i, label: '', stage: 'hypothesis', leaves: [], young: true }))) : branches;
     fronds.forEach((b, i) => {
       const ang = i * GOLD + R() * 0.3;
-      const len = (0.9 + 0.9 * vigor) * (0.75 + 0.35 * R());
+      const len = (0.9 + 0.9 * vigor) * (0.75 + 0.35 * R()) * (b.young ? 0.6 : 1);
       const out = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
       const p0 = new THREE.Vector3(0, 0.02, 0);
       const p1 = out.clone().multiplyScalar(len * 0.25).add(new THREE.Vector3(0, len * 0.6, 0));
@@ -182,21 +209,21 @@ export function growPlant(r, opts) {
       const g = new THREE.Group(); plant.add(g); sway.push({ g, phase: R() * TAU, amp: 0.02 + 0.015 * R() });
       const stemMat = new THREE.MeshStandardMaterial({ color: 0x4a6b3f, roughness: 0.8 });
       const fm = tube(c, 0.018, 0.004, stemMat, 18, 5);
-      fm.userData = { type: 'branch', rid: r.id, branch: b }; g.add(fm); picks.push(fm);
-      tips.push({ obj: g, local: p3.clone().add(plant.position), branch: b });
+      fm.userData = b.young ? { type: 'plant', rid: r.id } : { type: 'branch', rid: r.id, branch: b }; g.add(fm); picks.push(fm);
+      if (!b.young) tips.push({ obj: g, local: p3.clone().add(plant.position), branch: b });
       const lvs = b.leaves || [];
-      const total = Math.max(lvs.length, Math.round(6 + 10 * wri));
+      const total = Math.max(lvs.length, Math.round((6 + 10 * wri) * (look() ? 2.2 * style().foliage : 1)));
       for (let k = 0; k < total; k++) {
         const tt = 0.15 + 0.82 * (k / total);
         const p = c.getPoint(tt), tan = c.getTangent(tt);
         for (const s of [-1, 1]) {
           const side = new THREE.Vector3().crossVectors(tan, new THREE.Vector3(0, 1, 0)).normalize().multiplyScalar(s);
           const lf = s < 0 && k < lvs.length ? lvs[k] : null;
-          const size = (1 - tt * 0.6) * (lf ? 1.15 : 0.9);
+          const size = (1 - tt * 0.6) * (lf ? 1.15 : 0.9) * (look() ? 1.25 : 1);
           const m = new THREE.Matrix4();
           const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), side.clone().add(new THREE.Vector3(0, 0.25, 0)).normalize());
           m.compose(p.clone().add(plant.position), q, new THREE.Vector3(size, size, size));
-          leafSpecs.push({ m, color: lf ? leafColor(lf) : PAL.fern, info: lf ? { type: 'leaf', rid: r.id, leaf: lf, branch: b } : { type: 'branch', rid: r.id, branch: b }, frond: true });
+          leafSpecs.push({ m, color: lf ? leafColor(lf) : (look() ? new THREE.Color(PAL.fern).offsetHSL(0, 0, (R() - 0.5) * 0.08).getHex() : PAL.fern), info: lf ? { type: 'leaf', rid: r.id, leaf: lf, branch: b } : b.young ? { type: 'plant', rid: r.id } : { type: 'branch', rid: r.id, branch: b }, frond: true });
         }
       }
       if (b.stage === 'finding' && wri > 0.5) flowers.push({ at: p3.clone().add(plant.position), kind: 'bud', branch: b });
@@ -262,7 +289,8 @@ export function growPlant(r, opts) {
   // leaves: one instanced mesh per plant, with a colour per leaf
   if (leafSpecs.length) {
     const fr = leafSpecs.filter(s => s.frond), lv = leafSpecs.filter(s => !s.frond);
-    for (const [specs, geo] of [[lv, LEAF], [fr, FROND_LEAF]]) {
+    const [L1, L2] = look() ? realLeaves() : [LEAF, FROND_LEAF];
+    for (const [specs, geo] of [[lv, L1], [fr, L2]]) {
       if (!specs.length) continue;
       const im = new THREE.InstancedMesh(geo, leafMat, specs.length);
       specs.forEach((s, k) => { im.setMatrixAt(k, s.m); im.setColorAt(k, new THREE.Color(s.color)); });
@@ -339,6 +367,7 @@ function plantSeed(r, grp, plant, picks, tint) {
 /* ------------------------------------------------------------------ the garden */
 export function createGarden(canvas, labels, hooks, opts) {
   setOn(true);      // S68: the garden grows in sunken pots (the project page's pot keeps its own look)
+  const lightMode = (opts && opts.light) || 'auto';      // S69: light by the viewer's clock, or one key pinned
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -357,9 +386,27 @@ export function createGarden(canvas, labels, hooks, opts) {
   const hemi = new THREE.HemisphereLight(0xf4f8ff, 0x6b5a45, 1.15); scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff4e0, 1.9);
   sun.position.set(5, 9, 6); sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024); sun.shadow.camera.left = -12; sun.shadow.camera.right = 12; sun.shadow.camera.top = 10; sun.shadow.camera.bottom = -6; sun.shadow.bias = -0.0008; sun.shadow.radius = 4;
+  sun.shadow.mapSize.set(2048, 2048); sun.shadow.camera.left = -16; sun.shadow.camera.right = 16; sun.shadow.camera.top = 10; sun.shadow.camera.bottom = -6; sun.shadow.bias = -0.0008; sun.shadow.radius = 4;
   scene.add(sun);
   const fill = new THREE.DirectionalLight(0xd8e6ff, 0.45); fill.position.set(-6, 3, -4); scene.add(fill);
+  // S69: day, golden hour and a moonlit night blend by the local time; the light is set again every five minutes
+  const sky = nightSky(); scene.add(sky.group);
+  scene.fog = new THREE.Fog(0xffffff, 60, 220);
+  const bed = { cx: 0, cz: 0, w: 10, d: 6 };
+  let nightNow = 0;
+  function applyLight() {
+    const L = lightAt(lightMode, new Date());
+    hemi.color.set(L.hemi[0]); hemi.groundColor.set(L.hemi[1]); hemi.intensity = L.hemi[2];
+    sun.color.set(L.sun[0]); sun.intensity = L.sun[1]; sun.position.set(...L.sun[2]); fill.intensity = L.fill;
+    fill.color.set(L.night > 0.5 ? 0xb8ccff : 0xd8e6ff); fill.position.set(...(L.night > 0.5 ? [-4, 5, -9] : [-6, 3, -4]));      // at night: moonlight rims the plants from behind
+    renderer.toneMappingExposure = L.exposure;
+    scene.fog.color.set(L.fog[0]); scene.fog.near = L.fog[1]; scene.fog.far = L.fog[2];
+    nightNow = L.night;
+    sky.set(L.night, sun.position, bed.cx, bed.cz, bed.w, bed.d);
+    hooks.onLight && hooks.onLight(L.night);
+  }
+  applyLight();
+  const lightTimer = lightMode === 'auto' ? setInterval(() => { applyLight(); wake(false); }, 5 * 60 * 1000) : 0;
 
   const world = new THREE.Group(); scene.add(world);
   const groundGrp = new THREE.Group(); world.add(groundGrp);
@@ -443,8 +490,10 @@ export function createGarden(canvas, labels, hooks, opts) {
     if (look()) {      // S68: a wider lawn (room for the watering can on the right); the cut sits just in front of the front row,
       // so each plant's own roots show in the cross-section
       const zf = Math.max(...zs, 0) + 1.0, zb = Math.min(...zs, 0) - 5.0, x0 = Math.min(...xs, 0) - 3.2, x1 = Math.max(...xs, 0) + 4.2;
+      groundGrp.userData.keepOut = at.map(q => [q.x - (x0 + x1) / 2, q.z - (zf + zb) / 2]);      // no grass inside the pots
       ground(Math.max(10, x1 - x0), zf - zb, Math.min(...zs, 0) - 1.3 - (zf + zb) / 2);
       groundGrp.position.set((x0 + x1) / 2, 0, (zf + zb) / 2);
+      Object.assign(bed, { cx: (x0 + x1) / 2, cz: (zf + zb) / 2, w: Math.max(10, x1 - x0) - 0.6, d: zf - zb - 0.6 }); applyLight();
       canHome.set(Math.max(...xs, 0) + 2.3, 0, zf - 0.75);
       if (!can.parent) world.add(can);
       can.position.copy(canHome); can.rotation.set(0, -0.5, 0);
@@ -739,6 +788,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     raf = 0;
     if (!visible) return;
     const t = (now - t0) / 1000;
+    if (nightNow > 0.01) sky.flies.material.opacity = nightNow * (0.55 + 0.45 * Math.sin(t * 2.7));      // S69: fireflies glow and fade
     const idle = now - motionAt;
     const amp = reduce ? 0 : clamp((MOTION - idle) / 1200, 0, 1);      // sway and turn ease out over the last 1.2 s
     const k = reduce ? 1 : 0.09;
@@ -747,6 +797,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     if (!drag && !focus && !reduce) goal.az += 0.0006 * amp;      // a slow turn, only for a few seconds
     camera.position.set(view.target.x + view.dist * Math.cos(view.el) * Math.sin(view.az), view.target.y + view.dist * Math.sin(view.el), view.target.z + view.dist * Math.cos(view.el) * Math.cos(view.az));
     camera.lookAt(view.target);
+    if (nightNow > 0.01) sky.placeMoon(camera);
     if (grow < 1) grow = Math.min(1, (now - growAt) / GROW_MS);
     for (const p of plants) {
       const s = ease(grow) * (0.85 + 0.25 * clamp((p.r.score || 0) / 100, 0, 1));
@@ -844,6 +895,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     // where the watering can stands on screen, in canvas pixels (null when the garden has no can); for pointing at it
     canPoint() { if (!can.parent) return null; const v2 = can.position.clone().add(new THREE.Vector3(0, 0.4, 0)).project(camera); return { x: (v2.x + 1) / 2 * width, y: (1 - v2.y) / 2 * height }; },
     plantPoint(rid) { const p = plants.find(q => q.r.id === rid); if (!p) return null; const v2 = p.base.clone().add(new THREE.Vector3(0, 0.4, 0)).project(camera); return { x: (v2.x + 1) / 2 * width, y: (1 - v2.y) / 2 * height }; },
-    destroy() { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); renderer.dispose(); },
+    destroy() { cancelAnimationFrame(raf); clearInterval(lightTimer); ro.disconnect(); io.disconnect(); renderer.dispose(); },
+    night: () => nightNow,
   };
 }
