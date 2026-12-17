@@ -765,6 +765,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     }
     const u = pick(ev);
     hover = u;
+    for (const l of labelEls) if (l.kind === 'root') l.el.classList.toggle('near', !!(u && u.type === 'root' && u.root.id === l.n.root.id));      // S70
     canvas.classList.toggle('pointing', !!u);
     hooks.onHover && hooks.onHover(u, ev);
   });
@@ -795,7 +796,7 @@ export function createGarden(canvas, labels, hooks, opts) {
   };
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
-  canvas.addEventListener('pointerleave', () => { hooks.onHover && hooks.onHover(null); });
+  canvas.addEventListener('pointerleave', () => { for (const l of labelEls) l.el.classList.remove('near'); hooks.onHover && hooks.onHover(null); });
   function zoom(f) {
     wake(true);
     goal.dist = clamp(goal.dist * f, 1.3, 40);
