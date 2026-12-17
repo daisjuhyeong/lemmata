@@ -9,7 +9,7 @@
      leaf     one per experiment (or surveyed model); a result older than what it depends on is a withered leaf
    Everything is seeded by the research id, so a plant keeps its shape between visits. */
 import * as THREE from '../vendor/three-garden.min.js';
-import { setLook, look, ground as groundLook, plantBase, ownRoots, sharedRoots } from './garden-roots.js';
+import { setOn, on as look, ground as groundLook, plantBase, ownRoots, sharedRoots, wateringCan } from './garden-roots.js';
 import { healthOf, dryColor, leafGeometry, decorate, BLIGHT } from './garden-health3d.js';
 
 const TAU = Math.PI * 2;
@@ -82,7 +82,7 @@ export function growPlant(r, opts) {
   const picks = [], tips = [];
 
   const plant = new THREE.Group();
-  if (look()) {      // S68: planted in the ground (or a sunken pot) instead of a pot on the lawn
+  if (look()) {      // S68: a pot sunk to its rim, see-through so the roots show
     plantBase(grp, r, tint, picks); plant.position.y = 0; grp.add(plant);
   } else {
   // pot, tinted by the research colour; its rim carries the colour band
@@ -315,7 +315,7 @@ export function growPlant(r, opts) {
   decorate(grp, r, hp, at, leafAt, picks, look() ? 0 : 0.38);
 
   // the plant's own roots: depth and spread grow with the design score
-  if (look()) ownRoots(grp, r, des, kind, 0.07 + 0.06 * exp);
+  if (look()) ownRoots(grp, r, des);
   else {
   const rootMat = new THREE.MeshStandardMaterial({ color: PAL.root, roughness: 0.95, transparent: true, opacity: 0.92 });
   const nRoots = 3 + Math.round(5 * des), depth = 0.5 + 1.3 * des;
@@ -362,7 +362,7 @@ function plantSeed(r, grp, plant, picks, tint) {
 
 /* ------------------------------------------------------------------ the garden */
 export function createGarden(canvas, labels, hooks, opts) {
-  setLook(opts && opts.look);
+  setOn(true);      // S68: the garden grows in sunken pots (the project page's pot keeps its own look)
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -389,6 +389,12 @@ export function createGarden(canvas, labels, hooks, opts) {
   const groundGrp = new THREE.Group(); world.add(groundGrp);
   let plants = [], rootNodes = [], picks = [], labelEls = [], data = null, focus = null, hover = null, stars = [];
   let hl = { rids: new Set(), roots: new Set() };     // what the table below points at (S51)
+  // S68: the watering can. Click it for the to-dos (hooks.onCanClick); drag it onto a plant to work on that research
+  // (hooks.onWater(rid)). While it is carried it follows the pointer over the lawn and tips toward the plant under it.
+  const can = wateringCan(), canHome = new THREE.Vector3();
+  can.scale.setScalar(1.7);
+  let carry = null;      // {x, y, moved, over}
+  const lawnPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   const starShape = new THREE.Shape();
   for (let i = 0; i < 10; i++) { const a = Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? 0.075 : 0.18; i ? starShape.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : starShape.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
   const starGeo = new THREE.ShapeGeometry(starShape);
@@ -404,9 +410,9 @@ export function createGarden(canvas, labels, hooks, opts) {
   const GROW_MS = 900;
   let width = 1, height = 1, t0 = performance.now(), grow = reduce ? 1 : 0, growAt = performance.now();
 
-  function ground(w, d) {
+  function ground(w, d, wallZ) {
     while (groundGrp.children.length) groundGrp.remove(groundGrp.children[0]);
-    if (look()) return groundLook(groundGrp, w, d);
+    if (look()) return groundLook(groundGrp, w, d, wallZ);
     const depth = 4.2;
     // the soil as a cut-away block: the top face is the lawn, the front face shows the roots
     const soil = new THREE.Mesh(new THREE.BoxGeometry(w, depth, d), new THREE.MeshStandardMaterial({ color: PAL.soil, transparent: true, opacity: 0.22, roughness: 1, depthWrite: false }));
@@ -427,10 +433,12 @@ export function createGarden(canvas, labels, hooks, opts) {
 
   function layout(n) {
     const out = [];
-    const perRow = n <= 5 ? n : Math.ceil(n / 2), gap = 3.1;
+    // S68: more lawn between plants; in a narrow garden view four or more research grow in two rows, so the plants stay large
+    const two = look() && n >= 4 && width / height < 1.45;
+    const perRow = two ? Math.ceil(n / 2) : n <= 5 ? n : Math.ceil(n / 2), gap = look() ? 3.8 : 3.1, rowGap = look() ? 3.4 : 2.8;
     for (let i = 0; i < n; i++) {
       const row = Math.floor(i / perRow), col = i % perRow, inRow = Math.min(perRow, n - row * perRow);
-      out.push(new THREE.Vector3((col - (inRow - 1) / 2) * gap + (row % 2) * 0.6, 0, -row * 2.8 + (col % 2 ? -0.35 : 0.35)));
+      out.push(new THREE.Vector3((col - (inRow - 1) / 2) * gap + (row % 2) * 0.6, 0, -row * rowGap + (col % 2 ? -0.35 : 0.35)));
     }
     return out;
   }
@@ -451,14 +459,19 @@ export function createGarden(canvas, labels, hooks, opts) {
     world.children.filter(o => o.userData && o.userData.shared).forEach(o => world.remove(o));
     for (const s of stars) world.remove(s);
     plants = []; rootNodes = []; picks = []; stars = [];
+    if (look()) can.traverse(o => { if (o.isMesh) picks.push(o); });
     const rows = d.research || [];
     const at = layout(rows.length);
     const xs = at.map(p => p.x), zs = at.map(p => p.z);
     const w = Math.max(8, (Math.max(0, ...xs) - Math.min(0, ...xs)) + 5), dd = Math.max(5, (Math.max(0, ...zs) - Math.min(0, ...zs)) + 4.5);
-    if (look()) {      // S68: the cut sits just in front of the front row, so each plant's own roots show in the cross-section
-      const zf = Math.max(...zs, 0) + 1.0, zb = Math.min(...zs, 0) - 2.2;
-      ground(w, zf - zb);
-      groundGrp.position.set((Math.max(...xs, 0) + Math.min(...xs, 0)) / 2, 0, (zf + zb) / 2);
+    if (look()) {      // S68: a wider lawn (room for the watering can on the right); the cut sits just in front of the front row,
+      // so each plant's own roots show in the cross-section
+      const zf = Math.max(...zs, 0) + 1.0, zb = Math.min(...zs, 0) - 5.0, x0 = Math.min(...xs, 0) - 3.2, x1 = Math.max(...xs, 0) + 4.2;
+      ground(Math.max(10, x1 - x0), zf - zb, Math.min(...zs, 0) - 1.3 - (zf + zb) / 2);
+      groundGrp.position.set((x0 + x1) / 2, 0, (zf + zb) / 2);
+      canHome.set(Math.max(...xs, 0) + 2.3, 0, zf - 0.75);
+      if (!can.parent) world.add(can);
+      can.position.copy(canHome); can.rotation.set(0, -0.5, 0);
     } else {
     ground(w, dd);
     groundGrp.position.set((Math.max(...xs, 0) + Math.min(...xs, 0)) / 2, 0, (Math.max(...zs, 0) + Math.min(...zs, 0)) / 2);
@@ -558,6 +571,11 @@ export function createGarden(canvas, labels, hooks, opts) {
         labelEls.push({ el: el2, kind: 'branch', prio: 1, p, at: () => p.group.localToWorld(t.local.clone()) });
       }
     }
+    if (look() && plants.length) {
+      const el = mk('can', 'Watering can <small>to-dos</small>', null, () => hooks.onCanClick && hooks.onCanClick());
+      el.title = 'Click for your to-dos. Drag the can onto a plant to work on that research.';
+      labelEls.push({ el, kind: 'can', prio: 1, at: () => can.position.clone().add(new THREE.Vector3(0, 1.25, 0)) });
+    }
     for (const n of rootNodes) {
       const el = mk('root' + (n.root.state === 'suggested' ? ' suggested' : ''), esc(n.root.name) + (n.root.state === 'suggested' ? ' <small>suggested</small>' : ''), null, () => hooks.onRoot && hooks.onRoot(n.root));
       labelEls.push({ el, kind: 'root', prio: n.root.state === 'suggested' ? 3 : 2, suggested: n.root.state === 'suggested', n, at: () => n.mesh.position.clone().add(new THREE.Vector3(0, -0.22, 0)) });
@@ -573,6 +591,7 @@ export function createGarden(canvas, labels, hooks, opts) {
   function applyHighlight() {
     const any = hl.rids.size || hl.roots.size;
     for (const l of labelEls) {
+      if (l.kind === 'can') continue;
       const on = l.kind === 'root' ? hl.roots.has(l.n.root.id) : hl.rids.has(l.p.r.id);
       l.el.classList.toggle('hl', !!(any && on && l.kind !== 'branch'));
       l.el.classList.toggle('dim', !!(any && !on && l.kind !== 'branch'));
@@ -584,11 +603,12 @@ export function createGarden(canvas, labels, hooks, opts) {
     focus = null; wake(true);
     const n = plants.length || 1;
     const xs = plants.map(p => p.base.x);
+    if (look() && plants.length) xs.push(canHome.x);      // S68: keep the watering can in view
     const span = plants.length ? Math.max(...xs) - Math.min(...xs) : 0;
-    goal.target.set(plants.length ? (Math.max(...xs) + Math.min(...xs)) / 2 : 0, look() ? -0.45 : 0.2, plants.length ? plants.reduce((a, p) => a + p.base.z, 0) / n : 0);
+    goal.target.set(plants.length ? (Math.max(...xs) + Math.min(...xs)) / 2 : 0, look() ? -0.15 : 0.2, plants.length ? plants.reduce((a, p) => a + p.base.z, 0) / n : 0);
     const half = Math.tan((camera.fov * Math.PI / 180) / 2) * Math.max(0.35, width / height);      // tan of half the horizontal field of view
-    goal.dist = clamp((span / 2 + 2.4) / half, 7, 40);
-    goal.el = look() ? 0.2 : 0.26; goal.az = -0.32;
+    goal.dist = clamp((span / 2 + (look() ? 2.9 : 2.4)) / half, 7, 40);
+    goal.el = look() ? 0.36 : 0.26; goal.az = -0.32;      // S68: higher, so more of the lawn shows
     if (now) { Object.assign(view, { az: goal.az, el: goal.el, dist: goal.dist }); view.target.copy(goal.target); }
     hooks.onFocus && hooks.onFocus(null);
   }
@@ -620,14 +640,58 @@ export function createGarden(canvas, labels, hooks, opts) {
     if (u.type === 'leaves') return Object.assign({}, u.infos[hit.instanceId] || { type: 'plant', rid: u.rid });
     return u;
   }
+  // where the pointer meets the lawn, and the plant whose pot is nearest to that point (within reach)
+  function lawnAt(ev) {
+    const b = canvas.getBoundingClientRect();
+    ndc.set(((ev.clientX - b.left) / b.width) * 2 - 1, -((ev.clientY - b.top) / b.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const at = ray.ray.intersectPlane(lawnPlane, new THREE.Vector3());
+    // the plant under the pointer: nearest on screen to the line from its pot to its crown, within reach
+    const px = ev.clientX - b.left, py = ev.clientY - b.top, scr = v3 => { const q = v3.clone().project(camera); return [(q.x + 1) / 2 * width, (1 - q.y) / 2 * height]; };
+    let over = null, best = 80;
+    for (const p of plants) {
+      const [ax, ay] = scr(p.base), [bx, by] = scr(p.base.clone().add(new THREE.Vector3(0, p.height * 0.85, 0)));
+      const dx = bx - ax, dy = by - ay, t = clamp(((px - ax) * dx + (py - ay) * dy) / Math.max(1, dx * dx + dy * dy), 0, 1);
+      const dist = Math.hypot(px - ax - t * dx, py - ay - t * dy);
+      if (dist < best) { best = dist; over = p.r.id; }
+    }
+    return { at, over };
+  }
+  function canHome_() {      // the can walks back to its place
+    const from = can.position.clone(), q0 = can.quaternion.clone(), q1 = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -0.5, 0)), born = performance.now();
+    effects.push({ step(now) { const t = Math.min(1, (now - born) / 450), e = ease(t); can.position.lerpVectors(from, canHome, e); can.quaternion.slerpQuaternions(q0, q1, e); return t < 1; } });
+    wake(false);
+  }
   canvas.addEventListener('pointerdown', ev => {
     canvas.setPointerCapture(ev.pointerId);
+    if (look() && ev.isPrimary !== false) {
+      const u = pick(ev);
+      if (u && u.type === 'can') {
+        carry = { x: ev.clientX, y: ev.clientY, moved: 0, over: null };
+        canvas.classList.add('carrying'); hooks.onInteract && hooks.onInteract(); wake(true);
+        return;
+      }
+    }
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     drag = { x: ev.clientX, y: ev.clientY, az: goal.az, el: goal.el }; moved = 0; wake(true);
     canvas.classList.add('dragging');
     hooks.onInteract && hooks.onInteract();
   });
   canvas.addEventListener('pointermove', ev => {
+    if (carry) {
+      carry.moved += Math.abs(ev.clientX - carry.x) + Math.abs(ev.clientY - carry.y); carry.x = ev.clientX; carry.y = ev.clientY;
+      if (carry.moved < 6) return;
+      const { at, over } = lawnAt(ev);
+      const p = over && plants.find(q => q.r.id === over);
+      if (p) {      // held up beside the plant, spout over it, tipped: ready to water
+        can.position.copy(p.base).add(new THREE.Vector3(1.05, Math.max(0.6, p.height * 0.45), 0.5));
+        can.rotation.set(0, Math.PI + 0.45, -0.6);
+      } else if (at) { can.position.set(at.x, 0.45, at.z); can.rotation.set(0, -0.5, -0.12); }
+      if (over !== carry.over) { carry.over = over; highlight(over ? { rids: [over] } : null); }
+      hooks.onCarry && hooks.onCarry(over, ev);
+      wake(true);
+      return;
+    }
     wake(drag ? true : false);
     if (pointers.has(ev.pointerId)) {
       const prev = pointers.get(ev.pointerId);
@@ -655,6 +719,17 @@ export function createGarden(canvas, labels, hooks, opts) {
     hooks.onHover && hooks.onHover(u, ev);
   });
   const end = ev => {
+    if (carry) {
+      const c = carry; carry = null;
+      canvas.classList.remove('carrying'); pointers.delete(ev.pointerId);
+      hooks.onCarry && hooks.onCarry(null);
+      if (c.over) highlight(null);
+      if (ev.type !== 'pointerup') { canHome_(); return; }
+      if (c.moved < 6) { hooks.onCanClick && hooks.onCanClick(); return; }
+      if (c.over) { care(c.over, 'water'); hooks.onWater && hooks.onWater(c.over); }
+      canHome_();
+      return;
+    }
     canvas.classList.remove('dragging');
     pointers.delete(ev.pointerId);
     if (drag && moved < 6 && ev.type === 'pointerup') {
@@ -812,6 +887,9 @@ export function createGarden(canvas, labels, hooks, opts) {
   return {
     build, select, overview, care, highlight, inspect,
     focused: () => focus,
+    // where the watering can stands on screen, in canvas pixels (null when the garden has no can); for pointing at it
+    canPoint() { if (!can.parent) return null; const v2 = can.position.clone().add(new THREE.Vector3(0, 0.4, 0)).project(camera); return { x: (v2.x + 1) / 2 * width, y: (1 - v2.y) / 2 * height }; },
+    plantPoint(rid) { const p = plants.find(q => q.r.id === rid); if (!p) return null; const v2 = p.base.clone().add(new THREE.Vector3(0, 0.4, 0)).project(camera); return { x: (v2.x + 1) / 2 * width, y: (1 - v2.y) / 2 * height }; },
     destroy() { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); renderer.dispose(); },
   };
 }
