@@ -171,6 +171,26 @@ function focusOn(rid) {
 }
 
 /* ---------- garden ---------- */
+// S68: garden looks (ground, plant base and roots), to compare options on real data: ?look=N or the Look menu, kept in
+// this browser. 0 is the garden as it was.
+function gardenLook() {
+  const q = new URLSearchParams(location.search).get('look');
+  if (q != null) { try { localStorage.setItem('lemmata.garden.look', q); } catch (e) { /* private mode */ } return +q || 0; }
+  try { return +(localStorage.getItem('lemmata.garden.look') || 0) || 0; } catch (e) { return 0; }
+}
+function lookMenu() {
+  const sel = $('g-look');
+  if (!sel) return;
+  sel.value = String(gardenLook());
+  sel.addEventListener('change', () => {
+    try { localStorage.setItem('lemmata.garden.look', sel.value); } catch (e) { /* private mode */ }
+    const u = new URL(location.href); u.searchParams.delete('look'); history.replaceState(null, '', u);
+    if (S.garden) { S.garden.destroy(); S.garden = null; }
+    const c = $('g-canvas'), fresh = c.cloneNode(false); c.replaceWith(fresh);      // a new WebGL context for the new look
+    if (S.data) renderGarden();
+  });
+}
+lookMenu();
 function renderGarden(quiet) {
   $('g-loading').hidden = true;
   if (!S.garden) {
@@ -181,7 +201,7 @@ function renderGarden(quiet) {
       onRoot: root => { openRoots(root.id); pointAt({ roots: [root.id] }); },
       onHover: (u, ev) => tip(u, ev),
       onInteract: () => { $('g-hint').style.opacity = 0; },
-    });
+    }, { look: gardenLook() });
     if (!S.garden) return fallback();
   }
   S.garden.build(S.data, { quiet });
