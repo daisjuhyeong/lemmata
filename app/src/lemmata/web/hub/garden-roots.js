@@ -22,19 +22,89 @@ let ON = false;
 export function setOn(b) { ON = !!b; }
 export const on = () => ON;
 
-/* S69 styles (founder, 2026-12-17: "make several options as well for me to check"). The same detailed garden under
-   different light and growth; a Style menu on the garden switches between them.
-     light  hemi [sky, ground, intensity], sun [colour, intensity, position], fill, exposure, fog [colour, near, far]
-     grass  [hue, saturation, lightness, height]; foliage and fronds multiply leaf counts; flowers on the lawn */
-export const STYLES = [
-  { id: 0, name: 'Daylight', hemi: [0xf4f8ff, 0x6b5a45, 1.15], sun: [0xfff4e0, 1.9, [5, 9, 6]], fill: 0.45, exposure: 1.05, fog: null, grass: [0.25, 0.42, 0.4, 1], foliage: 1, flowers: 0 },
-  { id: 1, name: 'Golden hour', hemi: [0xffe6c7, 0x5a4030, 0.85], sun: [0xffd6a0, 2.0, [9, 3.8, 5]], fill: 0.35, exposure: 1.0, fog: [0xf3e2cc, 24, 70], grass: [0.22, 0.45, 0.4, 1], foliage: 1, flowers: 0 },
-  { id: 2, name: 'Lush', hemi: [0xeef7ff, 0x5d5a3c, 1.2], sun: [0xfff6e6, 1.8, [5, 9, 6]], fill: 0.5, exposure: 1.05, fog: null, grass: [0.27, 0.5, 0.36, 1.35], foliage: 1.7, flowers: 1 },
-  { id: 3, name: 'Overcast', hemi: [0xe8edf2, 0x6a6458, 1.75], sun: [0xf2f4f7, 0.55, [3, 10, 4]], fill: 0.35, exposure: 1.0, fog: [0xe7ebee, 18, 60], grass: [0.26, 0.3, 0.38, 1], foliage: 1, flowers: 0 },
-];
-let STYLE = 0;
-export function setStyle(n) { STYLE = clamp(+n || 0, 0, STYLES.length - 1); }
-export const style = () => STYLES[STYLE];
+/* S69 light and growth. Founder, 2026-12-17: of four styles "golden hour and lush seem to be the best"; the light should
+   follow the viewer's own clock: golden hour or lush by day, and at night "dark with moonlight brighten up the plants".
+   So the garden always grows lush (more foliage, wildflowers in the lawn) and its light blends between three keys by
+   the local time: day, golden hour (around sunrise and sunset) and a moonlit night. A Light menu can pin one key to
+   preview it (mode 'day' | 'golden' | 'night'; 'auto' follows the clock).
+     key  hemi [sky, ground, intensity], sun [colour, intensity, position] (the moon at night), fill, exposure,
+          fog [colour, near, far], night (0..1: sky dome, moon, stars and fireflies) */
+const GROW = { grass: [0.27, 0.5, 0.36, 1.35], foliage: 1.7, flowers: 1 };
+export const style = () => GROW;
+const KEY = {
+  day: { hemi: [0xeef7ff, 0x5d5a3c, 1.2], sun: [0xfff6e6, 1.8, [5, 9, 6]], fill: 0.5, exposure: 1.05, fog: [0xf2f5f3, 60, 220], night: 0 },
+  golden: { hemi: [0xffe6c7, 0x5a4030, 0.85], sun: [0xffd6a0, 2.0, [9, 3.8, 5]], fill: 0.35, exposure: 1.0, fog: [0xf3e2cc, 24, 70], night: 0 },
+  night: { hemi: [0x3a5288, 0x17140f, 0.7], sun: [0xc9dbff, 1.45, [-6, 8, 6]], fill: 0.9, exposure: 1.0, fog: [0x0f1628, 22, 70], night: 1 },
+};
+// the day as keys by hour: night until 4:30, golden around sunrise and from 17:00, night from 20:00
+const DAY = [[0, 'night'], [4.5, 'night'], [6, 'golden'], [7.5, 'day'], [16.5, 'day'], [17.5, 'golden'], [18.6, 'golden'], [20, 'night'], [24, 'night']];
+const mixC = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
+function mixKey(A, B, t) {
+  return {
+    hemi: [mixC(A.hemi[0], B.hemi[0], t), mixC(A.hemi[1], B.hemi[1], t), lerp(A.hemi[2], B.hemi[2], t)],
+    sun: [mixC(A.sun[0], B.sun[0], t), lerp(A.sun[1], B.sun[1], t), A.sun[2].map((v, i) => lerp(v, B.sun[2][i], t))],
+    fill: lerp(A.fill, B.fill, t), exposure: lerp(A.exposure, B.exposure, t),
+    fog: [mixC(A.fog[0], B.fog[0], t), lerp(A.fog[1], B.fog[1], t), lerp(A.fog[2], B.fog[2], t)], night: lerp(A.night, B.night, t),
+  };
+}
+export const LIGHT_MODES = ['auto', 'day', 'golden', 'night'];
+// the light for a mode at a time (a Date; its local hour is the viewer's)
+export function lightAt(mode, when) {
+  if (KEY[mode]) return mixKey(KEY[mode], KEY[mode], 0);
+  const d = when || new Date(), h = d.getHours() + d.getMinutes() / 60;
+  for (let i = 1; i < DAY.length; i++) {
+    if (h <= DAY[i][0]) { const [h0, k0] = DAY[i - 1], [h1, k1] = DAY[i]; return mixKey(KEY[k0], KEY[k1], h1 > h0 ? (h - h0) / (h1 - h0) : 0); }
+  }
+  return mixKey(KEY.night, KEY.night, 0);
+}
+
+/* The night sky: a dome that darkens from the horizon up, a moon where the moonlight comes from, stars, and fireflies
+   over the lawn. All fade with night (0..1). Returns {group, set(night, moonDir, spanX, spanZ)}. */
+export function nightSky() {
+  const g = new THREE.Group(), R = rng(77);
+  const dome = new THREE.SphereGeometry(90, 32, 16), dp = dome.attributes.position, dc = new Float32Array(dp.count * 3);
+  const top = new THREE.Color(0x060a17), hor = new THREE.Color(0x2b3f68), c = new THREE.Color();
+  for (let i = 0; i < dp.count; i++) { const y = Math.abs(dp.getY(i) / 90 + 0.12); c.copy(hor).lerp(top, clamp(Math.pow(y * 2.2, 0.7), 0, 1)); dc.set([c.r, c.g, c.b], i * 3); }
+  dome.setAttribute('color', new THREE.BufferAttribute(dc, 3));
+  const domeM = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, transparent: true, opacity: 0, depthWrite: false, fog: false });
+  const sky = new THREE.Mesh(dome, domeM); sky.renderOrder = -2; g.add(sky);
+  const sv = [];
+  for (let i = 0; i < 700; i++) { const a = R() * TAU, y = 0.12 + 0.88 * R(), r = Math.sqrt(1 - y * y); sv.push(Math.cos(a) * r * 85, y * 85, Math.sin(a) * r * 85); }
+  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sv, 3));
+  const starM = new THREE.PointsMaterial({ color: 0xe8eeff, size: 0.28, transparent: true, opacity: 0, depthWrite: false, fog: false });
+  const stars = new THREE.Points(sg, starM); stars.renderOrder = -1; g.add(stars);
+  const moonM = new THREE.MeshBasicMaterial({ color: 0xf4f1e4, transparent: true, opacity: 0, fog: false });
+  const moon = new THREE.Mesh(new THREE.SphereGeometry(1.8, 24, 16), moonM); moon.renderOrder = -1; g.add(moon);
+  const haloM = new THREE.MeshBasicMaterial({ color: 0xbfcdf0, transparent: true, opacity: 0, depthWrite: false, fog: false });
+  const halo = new THREE.Mesh(new THREE.SphereGeometry(4.4, 24, 16), haloM); halo.renderOrder = -1; g.add(halo);
+  const fv = [];
+  for (let i = 0; i < 60; i++) fv.push((R() - 0.5), 0.25 + R() * 1.6, (R() - 0.5));
+  const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(fv, 3));
+  const flyM = new THREE.PointsMaterial({ color: 0xfaf3a8, size: 0.13, transparent: true, opacity: 0, depthWrite: false });
+  const flies = new THREE.Points(fg, flyM); g.add(flies);
+  g.traverse(o => { o.userData.keep = true; });
+  return {
+    group: g, flies,
+    // the moon stays in the upper left of the view, far behind the garden
+    placeMoon(camera) {
+      if (!g.visible) return;
+      const f = new THREE.Vector3(); camera.getWorldDirection(f);
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion), right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+      const tv = Math.tan(camera.fov * Math.PI / 360), th = tv * camera.aspect;      // whatever the shape of the view
+      const at = camera.position.clone().addScaledVector(f, 80).addScaledVector(up, 80 * tv * 0.72).addScaledVector(right, -80 * th * 0.74);
+      moon.position.copy(at); halo.position.copy(at);
+    },
+    set(night, moonDir, cx, cz, w, d) {
+      domeM.opacity = night; starM.opacity = night * 0.9; moonM.opacity = night; haloM.opacity = night * 0.06; flyM.opacity = night * 0.9;
+      g.visible = night > 0.01;
+      sky.position.set(cx, 0, cz); stars.position.set(cx, 0, cz);
+      // the moon hangs behind the garden, up and to the left, where the camera sees it; its light (moonDir) lights the
+      // plants from the front and the fill light rims them from behind
+      void moonDir;
+      flies.position.set(cx, 0, cz); flies.scale.set(w, 1, d);
+    },
+  };
+}
 
 /* ------------------------------------------------------------------ geometry helpers */
 const css = n => new THREE.Color(n).getStyle();      // a canvas colour from a palette number (colours as numbers, like garden3d.js)
@@ -212,7 +282,7 @@ export function ground(grp, w, d, wallZ) {
   }
   grp.add(im);
   // S69: grass over the whole lawn, in clumps of slightly different greens, thinning where pots stand (keep())
-  const SG = STYLES[STYLE].grass, gh = 0.12 * SG[3];
+  const SG = GROW.grass, gh = 0.12 * SG[3];
   const gb = new THREE.PlaneGeometry(0.035, gh, 1, 3); gb.translate(0, gh / 2, 0);
   { const q2 = gb.attributes.position; for (let i = 0; i < q2.count; i++) { const y = q2.getY(i), t = y / gh; q2.setX(i, q2.getX(i) * (1 - t * 0.9)); q2.setZ(i, t * t * 0.05); } gb.computeVertexNormals(); }
   const nG = Math.min(26000, Math.round(w * d * 150));
@@ -231,7 +301,7 @@ export function ground(grp, w, d, wallZ) {
   }
   grass.count = ng; grass.instanceMatrix.needsUpdate = true; if (grass.instanceColor) grass.instanceColor.needsUpdate = true;
   grp.add(grass);
-  if (STYLES[STYLE].flowers) {      // clover and small wildflowers in the lawn
+  if (GROW.flowers) {      // clover and small wildflowers in the lawn
     const fl = new THREE.SphereGeometry(0.034, 7, 5); fl.scale(1, 0.55, 1);
     const nf = Math.round(w * d * 9);
     const fm = new THREE.InstancedMesh(fl, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }), nf);

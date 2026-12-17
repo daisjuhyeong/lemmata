@@ -171,25 +171,28 @@ function focusOn(rid) {
 }
 
 /* ---------- garden ---------- */
-// S69: garden styles (light and growth) to compare: ?style=N or the Style menu, kept in this browser. 0 is daylight.
-function gardenStyle() {
-  const q = new URLSearchParams(location.search).get('style');
-  if (q != null) { try { localStorage.setItem('lemmata.garden.style', q); } catch (e) { /* private mode */ } return +q || 0; }
-  try { return +(localStorage.getItem('lemmata.garden.style') || 0) || 0; } catch (e) { return 0; }
+// S69: the garden's light follows your clock ('auto'); the Light menu (or ?light=day|golden|night) pins one to preview
+// it, kept in this browser.
+const LIGHTS = ['auto', 'day', 'golden', 'night'];
+function gardenLight() {
+  const q = new URLSearchParams(location.search).get('light');
+  if (LIGHTS.includes(q)) { try { localStorage.setItem('lemmata.garden.light', q); } catch (e) { /* private mode */ } return q; }
+  let v = null; try { v = localStorage.getItem('lemmata.garden.light'); } catch (e) { /* private mode */ }
+  return LIGHTS.includes(v) ? v : 'auto';
 }
-function styleMenu() {
-  const sel = $('g-style');
+function lightMenu() {
+  const sel = $('g-light');
   if (!sel) return;
-  sel.value = String(gardenStyle());
+  sel.value = gardenLight();
   sel.addEventListener('change', () => {
-    try { localStorage.setItem('lemmata.garden.style', sel.value); } catch (e) { /* private mode */ }
-    const u = new URL(location.href); u.searchParams.delete('style'); history.replaceState(null, '', u);
+    try { localStorage.setItem('lemmata.garden.light', sel.value); } catch (e) { /* private mode */ }
+    const u = new URL(location.href); u.searchParams.delete('light'); history.replaceState(null, '', u);
     if (S.garden) { S.garden.destroy(); S.garden = null; }
     const c = $('g-canvas'), fresh = c.cloneNode(false); c.replaceWith(fresh);      // a new WebGL context for the new light
     if (S.data) renderGarden();
   });
 }
-styleMenu();
+lightMenu();
 function renderGarden(quiet) {
   $('g-loading').hidden = true;
   if (!S.garden) {
@@ -203,7 +206,8 @@ function renderGarden(quiet) {
       onCanClick: () => openWater(),
       onWater: rid => waterPlant(rid),
       onCarry: (rid, ev) => carryTip(rid, ev),
-    }, { style: gardenStyle() });
+      onLight: night => { const st = $('g-stage'); if (st) st.classList.toggle('night', night > 0.5); },
+    }, { light: gardenLight() });
     if (!S.garden) return fallback();
   }
   S.garden.build(S.data, { quiet });

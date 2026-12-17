@@ -9,7 +9,7 @@
      leaf     one per experiment (or surveyed model); a result older than what it depends on is a withered leaf
    Everything is seeded by the research id, so a plant keeps its shape between visits. */
 import * as THREE from '../vendor/three-garden.min.js';
-import { setOn, on as look, ground as groundLook, plantBase, ownRoots, sharedRoots, wateringCan, realLeaf, barkify, setStyle, style } from './garden-roots.js';
+import { setOn, on as look, ground as groundLook, plantBase, ownRoots, sharedRoots, wateringCan, realLeaf, barkify, style, lightAt, nightSky } from './garden-roots.js';
 
 const TAU = Math.PI * 2;
 const GOLD = 2.399963229728653;      // golden angle
@@ -367,7 +367,7 @@ function plantSeed(r, grp, plant, picks, tint) {
 /* ------------------------------------------------------------------ the garden */
 export function createGarden(canvas, labels, hooks, opts) {
   setOn(true);      // S68: the garden grows in sunken pots (the project page's pot keeps its own look)
-  setStyle(opts && opts.style);      // S69: light and growth (STYLES in garden-roots.js)
+  const lightMode = (opts && opts.light) || 'auto';      // S69: light by the viewer's clock, or one key pinned
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -389,12 +389,24 @@ export function createGarden(canvas, labels, hooks, opts) {
   sun.shadow.mapSize.set(2048, 2048); sun.shadow.camera.left = -16; sun.shadow.camera.right = 16; sun.shadow.camera.top = 10; sun.shadow.camera.bottom = -6; sun.shadow.bias = -0.0008; sun.shadow.radius = 4;
   scene.add(sun);
   const fill = new THREE.DirectionalLight(0xd8e6ff, 0.45); fill.position.set(-6, 3, -4); scene.add(fill);
-  { const st = style();      // S69: the chosen style's light
-    hemi.color.set(st.hemi[0]); hemi.groundColor.set(st.hemi[1]); hemi.intensity = st.hemi[2];
-    sun.color.set(st.sun[0]); sun.intensity = st.sun[1]; sun.position.set(...st.sun[2]); fill.intensity = st.fill;
-    renderer.toneMappingExposure = st.exposure;
-    if (st.fog) scene.fog = new THREE.Fog(st.fog[0], st.fog[1], st.fog[2]);
-    if (st.id === 3) sun.shadow.radius = 10; }
+  // S69: day, golden hour and a moonlit night blend by the local time; the light is set again every five minutes
+  const sky = nightSky(); scene.add(sky.group);
+  scene.fog = new THREE.Fog(0xffffff, 60, 220);
+  const bed = { cx: 0, cz: 0, w: 10, d: 6 };
+  let nightNow = 0;
+  function applyLight() {
+    const L = lightAt(lightMode, new Date());
+    hemi.color.set(L.hemi[0]); hemi.groundColor.set(L.hemi[1]); hemi.intensity = L.hemi[2];
+    sun.color.set(L.sun[0]); sun.intensity = L.sun[1]; sun.position.set(...L.sun[2]); fill.intensity = L.fill;
+    fill.color.set(L.night > 0.5 ? 0xb8ccff : 0xd8e6ff); fill.position.set(...(L.night > 0.5 ? [-4, 5, -9] : [-6, 3, -4]));      // at night: moonlight rims the plants from behind
+    renderer.toneMappingExposure = L.exposure;
+    scene.fog.color.set(L.fog[0]); scene.fog.near = L.fog[1]; scene.fog.far = L.fog[2];
+    nightNow = L.night;
+    sky.set(L.night, sun.position, bed.cx, bed.cz, bed.w, bed.d);
+    hooks.onLight && hooks.onLight(L.night);
+  }
+  applyLight();
+  const lightTimer = lightMode === 'auto' ? setInterval(() => { applyLight(); wake(false); }, 5 * 60 * 1000) : 0;
 
   const world = new THREE.Group(); scene.add(world);
   const groundGrp = new THREE.Group(); world.add(groundGrp);
@@ -481,6 +493,7 @@ export function createGarden(canvas, labels, hooks, opts) {
       groundGrp.userData.keepOut = at.map(q => [q.x - (x0 + x1) / 2, q.z - (zf + zb) / 2]);      // no grass inside the pots
       ground(Math.max(10, x1 - x0), zf - zb, Math.min(...zs, 0) - 1.3 - (zf + zb) / 2);
       groundGrp.position.set((x0 + x1) / 2, 0, (zf + zb) / 2);
+      Object.assign(bed, { cx: (x0 + x1) / 2, cz: (zf + zb) / 2, w: Math.max(10, x1 - x0) - 0.6, d: zf - zb - 0.6 }); applyLight();
       canHome.set(Math.max(...xs, 0) + 2.3, 0, zf - 0.75);
       if (!can.parent) world.add(can);
       can.position.copy(canHome); can.rotation.set(0, -0.5, 0);
@@ -775,6 +788,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     raf = 0;
     if (!visible) return;
     const t = (now - t0) / 1000;
+    if (nightNow > 0.01) sky.flies.material.opacity = nightNow * (0.55 + 0.45 * Math.sin(t * 2.7));      // S69: fireflies glow and fade
     const idle = now - motionAt;
     const amp = reduce ? 0 : clamp((MOTION - idle) / 1200, 0, 1);      // sway and turn ease out over the last 1.2 s
     const k = reduce ? 1 : 0.09;
@@ -783,6 +797,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     if (!drag && !focus && !reduce) goal.az += 0.0006 * amp;      // a slow turn, only for a few seconds
     camera.position.set(view.target.x + view.dist * Math.cos(view.el) * Math.sin(view.az), view.target.y + view.dist * Math.sin(view.el), view.target.z + view.dist * Math.cos(view.el) * Math.cos(view.az));
     camera.lookAt(view.target);
+    if (nightNow > 0.01) sky.placeMoon(camera);
     if (grow < 1) grow = Math.min(1, (now - growAt) / GROW_MS);
     for (const p of plants) {
       const s = ease(grow) * (0.85 + 0.25 * clamp((p.r.score || 0) / 100, 0, 1));
@@ -880,6 +895,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     // where the watering can stands on screen, in canvas pixels (null when the garden has no can); for pointing at it
     canPoint() { if (!can.parent) return null; const v2 = can.position.clone().add(new THREE.Vector3(0, 0.4, 0)).project(camera); return { x: (v2.x + 1) / 2 * width, y: (1 - v2.y) / 2 * height }; },
     plantPoint(rid) { const p = plants.find(q => q.r.id === rid); if (!p) return null; const v2 = p.base.clone().add(new THREE.Vector3(0, 0.4, 0)).project(camera); return { x: (v2.x + 1) / 2 * width, y: (1 - v2.y) / 2 * height }; },
-    destroy() { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); renderer.dispose(); },
+    destroy() { cancelAnimationFrame(raf); clearInterval(lightTimer); ro.disconnect(); io.disconnect(); renderer.dispose(); },
+    night: () => nightNow,
   };
 }
