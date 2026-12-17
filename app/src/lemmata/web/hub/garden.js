@@ -3,6 +3,7 @@
    Contract: GET/POST /api/hub/garden, POST /api/hub/garden/mark (hub/garden.py, engine/garden.py). Plain ES modules, no
    build step, nothing fetched from another site. In the desktop app (Tauri) external links open in the system's apps. */
 import { createTable } from './garden-table.js';
+import { healthOf } from './garden-health.js';
 
 (function theme() { try { let v = JSON.parse(localStorage.getItem('lemmata.theme') || '"system"'); if (v !== 'light' && v !== 'dark') v = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; document.documentElement.dataset.theme = v; } catch (e) { /* light */ } })();
 
@@ -239,6 +240,9 @@ function tip(u, ev) {
   let head = '', body = '';
   if (u.type === 'leaf') { head = u.leaf.name; body = (u.branch ? (u.branch.label + ' · ') : '') + (u.leaf.stale ? 'Older than a change it depends on' : u.leaf.state === 'loose' ? 'Not traced to a file yet' : u.leaf.kind === 'model' ? 'Surveyed model' : 'Experiment'); }
   else if (u.type === 'branch' && u.branch) { head = (u.branch.label ? u.branch.label + ': ' : '') + (u.branch.text || ''); body = stageWord(u.branch.stage) + ' · ' + (u.branch.leaves || []).length + ' ' + (r && r.kind === 'survey' ? 'models' : 'experiments'); }
+  else if (u.type === 'stake') { head = 'Staked: ' + (u.branch && u.branch.label ? u.branch.label + ' ' : '') + 'needs ' + (u.stake.need || 'support'); body = u.stake.text || 'This claim has too little evidence to stand on its own.'; }
+  else if (u.type === 'pest') { head = (u.pest.kind === 'check' ? 'Blight: a Lemmata check failed' : 'Pest: a reviewer comment is not answered') + (u.branch && u.branch.label ? ' (' + u.branch.label + ')' : ''); body = (u.pest.from ? u.pest.from + ': ' : '') + (u.pest.text || ''); }
+  else if (u.type === 'dry' && r) { const hp = healthOf(r); head = hp.word + ': no change for ' + hp.days + ' days'; body = 'Any change (a run, a commit, new text) waters it again.'; }
   else if (u.type === 'can') { head = 'Watering can'; body = 'Click for your to-dos. Drag it onto a plant to work on that research.'; }
   else if (u.type === 'root') { head = u.root.name; body = u.root.state === 'suggested' ? 'Suggested root, click to confirm' : 'Shared root of ' + (u.root.projects || []).length + ' research'; }
   else if (r) { head = r.name; body = (r.phase_word || stageWord(r.stage)) + ' · writing ' + r.axes.writing.score + ' · experiments ' + r.axes.experiments.score + ' · design ' + r.axes.design.score; }
@@ -325,6 +329,7 @@ function tabOverview(d, r) {
       h('div', { class: 'd-aspects' }, r.aspects.map(x => h('span', { class: 'd-asp' + (x.score < 50 ? ' thin' : ''), title: x.done + ' of ' + x.total + ' items pass' }, x.aspect, h('b', null, x.score)))),
       h('p', { class: 'g-note' }, 'Aspects of the ACL review form, as ', h('a', { href: 'https://arxiv.org/abs/2102.00176', target: '_blank', rel: 'noopener' }, 'ReviewAdvisor'), ' annotates reviews.'));
   }
+  healthBlock(d, r);
   const nexts = ['design', 'experiments', 'writing'].map(a => r.axes[a].next && Object.assign({ a }, r.axes[a].next)).filter(Boolean);
   if (nexts.length) d.append(h('div', { class: 'd-next' }, h('b', null, 'Next to grow: '), nexts[0].label, h('div', { class: 'g-note' }, r.axes[nexts[0].a].word)));
   const L = r.links || {};
@@ -339,6 +344,20 @@ function tabOverview(d, r) {
   }
   const mine = (S.data.roots || []).filter(x => (x.projects || []).includes(r.id));
   if (mine.length) d.append(h('div', { class: 'd-sec' }, 'Roots'), h('div', { class: 'g-chips' }, mine.map(x => h('button', { type: 'button', class: 'g-chip', onclick: () => openRoots(x.id) }, x.name))));
+}
+
+// S69: what is wrong with the plant, each with where to fix it
+function healthBlock(d, r) {
+  const hp = healthOf(r), BR = id => ((r.plant || {}).branches || []).find(b => b.id === id);
+  const items = [];
+  const go = (type, b) => () => S.garden && S.garden.inspect(r.id, type, b);
+  if (hp.level) items.push(h('li', { class: 'dry', onclick: go('dry'), title: 'Show it in the garden' }, h('b', null, '☀ ' + hp.word), ' No change for ' + hp.days + ' days' + (hp.last ? ' (last: ' + new Date(hp.last).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ')' : '') + '. Any run, commit or new text waters it again.'));
+  else if (hp.resting && r.stage !== 'seed') items.push(h('li', { class: 'rest' }, h('b', null, '❄ Resting'), ' Waiting on the reviews, so it does not dry out.'));
+  for (const st of hp.stakes) { const b = BR(st.branch); items.push(h('li', { class: 'stake', onclick: go('stake', st.branch), title: 'Show it in the garden' }, h('b', null, '╿ Staked'), ' ' + (b ? (b.label ? b.label + ': ' : '') + (b.text || '') : st.branch) + ' · needs ' + (st.need || 'support') + (st.text ? '. ' + st.text : ''))); }
+  for (const p of hp.pests) { const b = BR(p.branch); items.push(h('li', { class: p.kind === 'check' ? 'blight' : 'pest', onclick: go('pest', p.branch), title: 'Show it in the garden' }, h('b', null, p.kind === 'check' ? '● Blight' : '🐞 Pest'), ' ' + (b && b.label ? b.label + ' · ' : '') + (p.from ? p.from + ': ' : '') + (p.text || ''))); }
+  if (!items.length) return;
+  d.append(h('div', { class: 'd-sec' }, 'Plant health'), h('ul', { class: 'd-health' }, items),
+    h('p', { class: 'g-note' }, 'Drying is about time (a week without changes). A stake marks a claim that needs more support. A pest or blight is a reviewer comment or failed check on one claim; it heals when you resolve it in Feedback.'));
 }
 
 function tabChecklist(d, r) {

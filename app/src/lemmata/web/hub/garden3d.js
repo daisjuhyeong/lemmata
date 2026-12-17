@@ -10,6 +10,7 @@
    Everything is seeded by the research id, so a plant keeps its shape between visits. */
 import * as THREE from '../vendor/three-garden.min.js';
 import { setOn, on as look, ground as groundLook, plantBase, ownRoots, sharedRoots, wateringCan, realLeaf, barkify, style, lightAt, nightSky } from './garden-roots.js';
+import { healthOf, dryColor, leafGeometry, decorate, stepFalling, BLIGHT } from './garden-health3d.js';
 
 const TAU = Math.PI * 2;
 const GOLD = 2.399963229728653;      // golden angle
@@ -108,20 +109,33 @@ export function growPlant(r, opts) {
   const leafSpecs = [];      // {matrix, color, info}
   const flowers = [];
   const sway = [];
+  // S69 plant health: drying (whole plant, days without a change), stakes (weak claims), pests and blight (raised problems)
+  const hp = healthOf(r), at = {}, leafAt = {}, pestOn = {}, seen = {};
+  for (const p of hp.pests) (pestOn[p.branch] = pestOn[p.branch] || []).push(p.kind);
+  if (hp.level >= 2) { plant.rotation.z = hp.level === 3 ? 0.13 : 0.05; plant.rotation.x = hp.level === 3 ? -0.05 : 0; }
 
   const addLeaf = (pos, dir, size, color, info) => {
+    if (hp.dry) { dir = dir.clone(); dir.y -= hp.dry * 0.8; size *= 1 - 0.18 * hp.dry; }      // drooping, curling leaves
+    let bite = false;
+    const bid = info && info.branch && info.type !== 'plant' ? info.branch.id : null;
+    if (bid && pestOn[bid]) {
+      const k = seen[bid] = (seen[bid] || 0) + 1;
+      if (pestOn[bid].includes('check') && k <= 4) color = BLIGHT;
+      if (pestOn[bid].includes('review') && k % 3 === 2) bite = true;
+    }
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.clone().normalize());
     const roll = new THREE.Quaternion().setFromAxisAngle(dir.clone().normalize(), (R() - 0.5) * 1.2);
     q.premultiply(roll);
     m.compose(pos, q, new THREE.Vector3(size, size, size));
-    leafSpecs.push({ m, color, info });
+    leafSpecs.push({ m, color, info, bite });
+    if (bid) (leafAt[bid] = leafAt[bid] || []).push(m);
   };
   const leafColor = lf => {
-    const c = lf && lf.stale ? PAL.withered : lf && lf.state === 'loose' ? PAL.leafPale : (R() < 0.5 ? PAL.leaf : PAL.leafHi);
-    if (!look()) return c;
-    const k = new THREE.Color(c); k.offsetHSL((R() - 0.5) * 0.03, (R() - 0.5) * 0.12, (R() - 0.5) * 0.08);      // S69: no two leaves quite the same
-    return k.getHex();
+    let c = lf && lf.stale ? PAL.withered : lf && lf.state === 'loose' ? PAL.leafPale : (R() < 0.5 ? PAL.leaf : PAL.leafHi);
+    if (look()) c = new THREE.Color(c).offsetHSL((R() - 0.5) * 0.03, (R() - 0.5) * 0.12, (R() - 0.5) * 0.08).getHex();      // no two leaves quite the same
+    if (hp.level && R() < 0.1 + 0.12 * hp.level) return dryColor(c, Math.min(1, 0.55 + 0.25 * hp.level * R())).getHex();      // S69: some leaves turn first
+    return dryColor(c, hp.dry).getHex();
   };
 
   // the crown: a bud while drafting, a flower once submitted (and through review and rebuttal), fruit once accepted
@@ -146,10 +160,12 @@ export function growPlant(r, opts) {
       const ang = i * GOLD + R() * 0.4;
       const len = (0.55 + 0.45 * R()) * (0.7 + 0.5 * vigor) * (b.stage === 'hypothesis' ? 0.75 : 1);
       const out = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
-      const mid = base.clone().addScaledVector(out, len * 0.55).add(new THREE.Vector3(0, len * 0.25, 0));
-      const tip = base.clone().addScaledVector(out, len).add(new THREE.Vector3(0, len * 0.55, 0));
+      const sag = hp.dry;      // S69: a dry plant's branches sag, a wilting one's hang
+      const mid = base.clone().addScaledVector(out, len * (0.55 + 0.05 * sag)).add(new THREE.Vector3(0, len * (0.25 - 0.12 * sag), 0));
+      const tip = base.clone().addScaledVector(out, len * (1 - 0.1 * sag)).add(new THREE.Vector3(0, len * (0.55 - 0.85 * sag), 0));
       const c = new THREE.CatmullRomCurve3([base, mid, tip]);
       const g = new THREE.Group(); plant.add(g); sway.push({ g, phase: R() * TAU, amp: 0.012 + 0.01 * R() });
+      at[b.id] = { curve: c, off: plant.position, branch: b };
       const bm = tube(c, 0.028, 0.008, b.stage === 'refuted' ? new THREE.MeshStandardMaterial({ color: 0x8f8a84, roughness: 1 }) : bark, 14, 6);
       if (look() && b.stage !== 'refuted') colorAlong(bm, 14, 6, 0x6a5840, 0x8d9a62);
       bm.castShadow = true; bm.userData = { type: 'branch', rid: r.id, branch: b };
@@ -203,11 +219,12 @@ export function growPlant(r, opts) {
       const out = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
       const p0 = new THREE.Vector3(0, 0.02, 0);
       const p1 = out.clone().multiplyScalar(len * 0.25).add(new THREE.Vector3(0, len * 0.6, 0));
-      const p2 = out.clone().multiplyScalar(len * 0.75).add(new THREE.Vector3(0, len * 0.55, 0));
-      const p3 = out.clone().multiplyScalar(len * 0.95).add(new THREE.Vector3(0, len * 0.3, 0));
+      const p2 = out.clone().multiplyScalar(len * 0.75).add(new THREE.Vector3(0, len * (0.55 - 0.3 * hp.dry), 0));
+      const p3 = out.clone().multiplyScalar(len * (0.95 - 0.1 * hp.dry)).add(new THREE.Vector3(0, len * (0.3 - 0.45 * hp.dry), 0));
       const c = new THREE.CatmullRomCurve3([p0, p1, p2, p3]);
       const g = new THREE.Group(); plant.add(g); sway.push({ g, phase: R() * TAU, amp: 0.02 + 0.015 * R() });
-      const stemMat = new THREE.MeshStandardMaterial({ color: 0x4a6b3f, roughness: 0.8 });
+      at[b.id] = { curve: c, off: plant.position, branch: b };
+      const stemMat = new THREE.MeshStandardMaterial({ color: dryColor(0x4a6b3f, hp.dry), roughness: 0.8 });
       const fm = tube(c, 0.018, 0.004, stemMat, 18, 5);
       fm.userData = b.young ? { type: 'plant', rid: r.id } : { type: 'branch', rid: r.id, branch: b }; g.add(fm); picks.push(fm);
       if (!b.young) tips.push({ obj: g, local: p3.clone().add(plant.position), branch: b });
@@ -221,9 +238,12 @@ export function growPlant(r, opts) {
           const lf = s < 0 && k < lvs.length ? lvs[k] : null;
           const size = (1 - tt * 0.6) * (lf ? 1.15 : 0.9) * (look() ? 1.25 : 1);
           const m = new THREE.Matrix4();
-          const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), side.clone().add(new THREE.Vector3(0, 0.25, 0)).normalize());
+          const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), side.clone().add(new THREE.Vector3(0, 0.25 - 0.9 * hp.dry, 0)).normalize());
           m.compose(p.clone().add(plant.position), q, new THREE.Vector3(size, size, size));
-          leafSpecs.push({ m, color: lf ? leafColor(lf) : (look() ? new THREE.Color(PAL.fern).offsetHSL(0, 0, (R() - 0.5) * 0.08).getHex() : PAL.fern), info: lf ? { type: 'leaf', rid: r.id, leaf: lf, branch: b } : b.young ? { type: 'plant', rid: r.id } : { type: 'branch', rid: r.id, branch: b }, frond: true });
+          const kk = seen[b.id] = (seen[b.id] || 0) + 1, pk = pestOn[b.id] || [];
+          const base = look() ? new THREE.Color(PAL.fern).offsetHSL(0, 0, (R() - 0.5) * 0.08).getHex() : PAL.fern;
+          leafSpecs.push({ m, color: pk.includes('check') && kk <= 6 ? BLIGHT : lf ? leafColor(lf) : dryColor(base, hp.dry).getHex(), info: lf ? { type: 'leaf', rid: r.id, leaf: lf, branch: b } : b.young ? { type: 'plant', rid: r.id } : { type: 'branch', rid: r.id, branch: b }, frond: true, bite: pk.includes('review') && kk % 3 === 2 });
+          (leafAt[b.id] = leafAt[b.id] || []).push(m);
         }
       }
       if (b.stage === 'finding' && wri > 0.5) flowers.push({ at: p3.clone().add(plant.position), kind: 'bud', branch: b });
@@ -231,7 +251,7 @@ export function growPlant(r, opts) {
     crownAt(new THREE.Vector3(0, 0.55 + 0.4 * vigor, 0).add(plant.position));
   } else {      // cactus
     const H = 0.9 + 1.5 * vigor, rad = 0.2 + 0.08 * exp;
-    const mat = new THREE.MeshStandardMaterial({ color: PAL.cactus, roughness: 0.7 });
+    const mat = new THREE.MeshStandardMaterial({ color: dryColor(PAL.cactus, hp.dry * 0.8), roughness: 0.7 });
     const col = new THREE.CylinderGeometry(rad * 0.82, rad, H, 28, 18, false);
     const pos = col.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -254,6 +274,7 @@ export function growPlant(r, opts) {
       const p2 = out.clone().multiplyScalar(rad + reach + 0.02).add(new THREE.Vector3(0, y0 + up, 0));
       const c = new THREE.CatmullRomCurve3([p0, p1, p2], false, 'catmullrom', 0.2);
       const g = new THREE.Group(); plant.add(g);
+      at[b.id] = { curve: c, off: plant.position, branch: b };
       const arm = tube(c, rad * 0.5, rad * 0.42, mat, 16, 12);
       arm.castShadow = true; arm.userData = { type: 'branch', rid: r.id, branch: b }; g.add(arm); picks.push(arm);
       const cap = new THREE.Mesh(new THREE.SphereGeometry(rad * 0.42, 16, 10, 0, TAU, 0, Math.PI / 2), mat);
@@ -288,11 +309,13 @@ export function growPlant(r, opts) {
 
   // leaves: one instanced mesh per plant, with a colour per leaf
   if (leafSpecs.length) {
-    const fr = leafSpecs.filter(s => s.frond), lv = leafSpecs.filter(s => !s.frond);
+    const fr = leafSpecs.filter(s => s.frond && !s.bite), lv = leafSpecs.filter(s => !s.frond && !s.bite), bt = leafSpecs.filter(s => s.bite);
     const [L1, L2] = look() ? realLeaves() : [LEAF, FROND_LEAF];
-    for (const [specs, geo] of [[lv, L1], [fr, L2]]) {
+    // S69: a drying plant's leaves curl and brown from the edge (vertex colours); a bitten leaf has the bite and holes
+    const bentMat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.6 + 0.3 * hp.dry, metalness: 0, color: 0xffffff, vertexColors: true });
+    for (const [specs, geo, mat] of [[lv, hp.dry ? leafGeometry('leaf', hp.dry) : L1, hp.dry ? bentMat : leafMat], [fr, hp.dry ? leafGeometry('frond', hp.dry) : L2, hp.dry ? bentMat : leafMat], [bt, leafGeometry('bite', hp.dry), bentMat]]) {
       if (!specs.length) continue;
-      const im = new THREE.InstancedMesh(geo, leafMat, specs.length);
+      const im = new THREE.InstancedMesh(geo, mat, specs.length);
       specs.forEach((s, k) => { im.setMatrixAt(k, s.m); im.setColorAt(k, new THREE.Color(s.color)); });
       im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.castShadow = true;
@@ -318,6 +341,8 @@ export function growPlant(r, opts) {
     grp.add(fg);
   }
 
+  const falling = decorate(grp, r, hp, at, leafAt, picks, look() ? 0 : 0.38, kind === 'fern' ? 1.1 : kind === 'cactus' ? 1.8 : 2.0);
+
   // the plant's own roots: depth and spread grow with the design score
   if (look()) ownRoots(grp, r, des);
   else {
@@ -334,7 +359,7 @@ export function growPlant(r, opts) {
 
   const scale = 0.85 + 0.25 * clamp((r.score || 0) / 100, 0, 1);
   grp.scale.setScalar(scale);
-  return { group: grp, picks, tips, sway, height: (kind === 'fern' ? 1.6 : kind === 'cactus' ? 2.2 : 2.6) * scale };
+  return { group: grp, picks, tips, sway, health: hp, falling, height: (kind === 'fern' ? 1.6 : kind === 'cactus' ? 2.2 : 2.6) * scale };
 }
 
 /* A research at the very beginning (ideation) is a seed lying on the dirt: no stem, branches or leaves yet (founder,
@@ -490,7 +515,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     if (look()) {      // S68: a wider lawn (room for the watering can on the right); the cut sits just in front of the front row,
       // so each plant's own roots show in the cross-section
       const zf = Math.max(...zs, 0) + 1.0, zb = Math.min(...zs, 0) - 5.0, x0 = Math.min(...xs, 0) - 3.2, x1 = Math.max(...xs, 0) + 4.2;
-      groundGrp.userData.keepOut = at.map(q => [q.x - (x0 + x1) / 2, q.z - (zf + zb) / 2]);      // no grass inside the pots
+      groundGrp.userData.keepOut = at.map((q, i) => { const lv = rows[i] && rows[i].stage !== 'seed' ? healthOf(rows[i]).level : 0; return [q.x - (x0 + x1) / 2, q.z - (zf + zb) / 2, lv ? 0.85 + 0.12 * lv : 0]; });      // no grass inside the pots, nor on a dry plant's cracked soil (S69)
       ground(Math.max(10, x1 - x0), zf - zb, Math.min(...zs, 0) - 1.3 - (zf + zb) / 2);
       groundGrp.position.set((x0 + x1) / 2, 0, (zf + zb) / 2);
       Object.assign(bed, { cx: (x0 + x1) / 2, cz: (zf + zb) / 2, w: Math.max(10, x1 - x0) - 0.6, d: zf - zb - 0.6 }); applyLight();
@@ -506,6 +531,9 @@ export function createGarden(canvas, labels, hooks, opts) {
       p.group.position.copy(at[i]);
       p.group.rotation.y = (hash(r.id) % 628) / 100;
       p.base = at[i].clone(); p.r = r;
+      // S69: a stake's paper tag turns to face the usual viewing side, so it is read face-on rather than edge-on
+      const face = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), view.az + 0.25), inv = p.group.quaternion.clone().invert();
+      p.group.traverse(o => { if (o.userData && o.userData.part === 'tag') { o.quaternion.copy(inv).multiply(face); o.rotateZ(0.08); } });
       world.add(p.group); plants.push(p); picks.push(...p.picks);
       if (r.alert) {      // something is due soon: a star beside the crown
         const s = new THREE.Mesh(starGeo, r.alert.urgent ? starUrgent : starSoon);
@@ -582,7 +610,9 @@ export function createGarden(canvas, labels, hooks, opts) {
       const sub = p.r.submission || {}, phase = sub.state && sub.state !== 'drafting' ? sub.word : (p.r.ready ? 'Ready to submit' : '');
       const al = p.r.alert;
       const star = al ? '<b class="star' + (al.urgent ? ' urgent' : '') + '" title="' + esc(al.first.title + ' ' + (al.first.overdue ? 'is overdue' : 'is due ' + (al.first.days === 0 ? 'today' : al.first.days === 1 ? 'tomorrow' : 'in ' + al.first.days + ' days'))) + '">★' + (al.items.length > 1 ? al.items.length : '') + '</b>' : '';
-      const el = mk('plant', '<i></i>' + esc(p.r.short || p.r.name) + ' <small>' + (phase ? esc(phase) + ' · ' : '') + esc(p.r.score) + '%</small>' + star, p.r.color, () => select(p.r.id));
+      const hp = p.health || {};      // S69: dry for a week or more (an alarm), or resting while the reviews are out
+      const dry = hp.level ? '<b class="dry l' + hp.level + '" title="No change for ' + hp.days + ' days">' + esc(hp.word) + ' · ' + hp.days + 'd</b>' : hp.resting && p.r.stage !== 'seed' ? '<b class="rest" title="Waiting on the reviews, so it rests instead of drying">Resting</b>' : '';
+      const el = mk('plant', '<i></i>' + esc(p.r.short || p.r.name) + ' <small>' + (phase ? esc(phase) + ' · ' : '') + esc(p.r.score) + '%</small>' + star + dry, p.r.color, () => select(p.r.id));
       labelEls.push({ el, kind: 'plant', prio: 0, p, at: () => p.group.localToWorld(new THREE.Vector3(0, p.height / p.group.scale.x + 0.25, 0)) });
       for (const t of p.tips) {
         if (!t.branch || t.branch.id === '_bud') continue;
@@ -758,6 +788,7 @@ export function createGarden(canvas, labels, hooks, opts) {
       else if (u.type === 'root') hooks.onRoot && hooks.onRoot(u.root);
       else if (u.type === 'leaf') { select(u.rid); hooks.onLeaf && hooks.onLeaf(u.rid, u.leaf, u.branch); }
       else if (u.type === 'branch' && u.branch && u.branch.id !== '_bud') { select(u.rid); hooks.onBranch && hooks.onBranch(u.rid, u.branch); }
+      else if ((u.type === 'stake' || u.type === 'pest') && u.branch) { inspect(u.rid, u.type, u.branch.id); hooks.onBranch && hooks.onBranch(u.rid, u.branch); }
       else select(u.rid);
     }
     drag = null;
@@ -767,7 +798,7 @@ export function createGarden(canvas, labels, hooks, opts) {
   canvas.addEventListener('pointerleave', () => { hooks.onHover && hooks.onHover(null); });
   function zoom(f) {
     wake(true);
-    goal.dist = clamp(goal.dist * f, 2.8, 40);
+    goal.dist = clamp(goal.dist * f, 1.3, 40);
     if (focus && goal.dist > 12) overview();
   }
   canvas.addEventListener('wheel', ev => { ev.preventDefault(); zoom(Math.exp(ev.deltaY * 0.0012)); hooks.onInteract && hooks.onInteract(); }, { passive: false });
@@ -802,6 +833,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     for (const p of plants) {
       const s = ease(grow) * (0.85 + 0.25 * clamp((p.r.score || 0) / 100, 0, 1));
       p.group.scale.setScalar(Math.max(0.001, s));
+      if (!reduce && p.falling && p.falling.length) stepFalling(p.falling, t);
       if (!reduce) for (const w of p.sway) { w.g.rotation.z = Math.sin(t * 1.1 + w.phase) * w.amp * amp; w.g.rotation.x = Math.cos(t * 0.9 + w.phase) * w.amp * 0.6 * amp; }
       const dim = focus && focus !== p.r.id;
       p.group.traverse(o => { if (o.isMesh && o.material && o.material.opacity !== undefined && !o.userData.keep) { o.material.transparent = true; o.material.opacity = dim ? 0.28 : (o.material.userData.base ?? (o.material.userData.base = o.material.opacity)); } });
@@ -889,8 +921,24 @@ export function createGarden(canvas, labels, hooks, opts) {
     wake(true);
   }
 
+  // S69: fly close to a stake, pest or the dry soil of one research (from a click on it, or on its line in the panel)
+  function inspect(rid, type, branchId) {
+    const p = plants.find(q => q.r.id === rid);
+    if (!p) return;
+    select(rid);
+    const hits = p.picks.filter(o => o.userData && o.userData.type === type && (!branchId || (o.userData.branch && o.userData.branch.id === branchId) || type === 'dry'));
+    if (!hits.length) return;
+    if (type === 'stake' && hits.some(o => o.userData.part === 'tag')) hits.splice(0, hits.length, ...hits.filter(o => o.userData.part === 'tag'));
+    p.group.updateMatrixWorld(true);
+    const c = new THREE.Vector3(), w = new THREE.Vector3();
+    for (const o of hits) c.add(o.getWorldPosition(w));
+    c.multiplyScalar(1 / hits.length);
+    goal.target.copy(c); if (type === 'dry') goal.target.y += 0.55; goal.dist = type === 'dry' ? 3.4 : type === 'stake' ? 1.9 : 1.45; goal.el = type === 'dry' ? 0.38 : 0.25;
+    wake(true);
+  }
+
   return {
-    build, select, overview, care, highlight,
+    build, select, overview, care, highlight, inspect,
     focused: () => focus,
     // where the watering can stands on screen, in canvas pixels (null when the garden has no can); for pointing at it
     canPoint() { if (!can.parent) return null; const v2 = can.position.clone().add(new THREE.Vector3(0, 0.4, 0)).project(camera); return { x: (v2.x + 1) / 2 * width, y: (1 - v2.y) / 2 * height }; },

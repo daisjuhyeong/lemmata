@@ -293,7 +293,7 @@ export function ground(grp, w, d, wallZ) {
     const tf = tufts[Math.floor(R() * tufts.length)], rr = Math.sqrt(R()) * tf[2];
     const a = R() * TAU, x = tf[0] + Math.cos(a) * rr, z = tf[1] + Math.sin(a) * rr;
     if (Math.abs(x) > w / 2 - 0.02 || Math.abs(z) > d / 2 - 0.02) continue;
-    if (grp.userData.keepOut && grp.userData.keepOut.some(k => Math.hypot(k[0] - x, k[1] - z) < 0.56)) continue;
+    if (grp.userData.keepOut && grp.userData.keepOut.some(k => Math.hypot(k[0] - x, k[1] - z) < (k[2] || 0.56))) continue;
     e.set((R() - 0.5) * 0.6, R() * TAU, (R() - 0.5) * 0.6); q.setFromEuler(e);
     const sc = 0.55 + R() * 0.9 * (1 - rr / tf[2] * 0.5);
     m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(1, sc, 1)); grass.setMatrixAt(ng, m);
@@ -309,7 +309,7 @@ export function ground(grp, w, d, wallZ) {
     let nn = 0;
     for (let i = 0; i < nf; i++) {
       const x = (R() - 0.5) * (w - 0.1), z = (R() - 0.5) * (d - 0.1);
-      if (grp.userData.keepOut && grp.userData.keepOut.some(k => Math.hypot(k[0] - x, k[1] - z) < 0.6)) continue;
+      if (grp.userData.keepOut && grp.userData.keepOut.some(k => Math.hypot(k[0] - x, k[1] - z) < (k[2] ? k[2] + 0.05 : 0.6))) continue;
       m.compose(new THREE.Vector3(x, gh * (0.7 + 0.5 * R()), z), q.identity(), new THREE.Vector3(1, 1, 1)); fm.setMatrixAt(nn, m);
       fm.setColorAt(nn, gc.set(fc[Math.floor(R() * fc.length)])); nn++;
     }
