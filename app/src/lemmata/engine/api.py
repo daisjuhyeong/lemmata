@@ -2504,7 +2504,7 @@ class Engine:
         def stamp(name):
             p = self.hub.path(name)
             return p.stat().st_mtime_ns if p.is_file() else 0
-        key = (id(s["G"]), s["scanned_at"], stamp("runs.json"), stamp("claims.json"), stamp(wikimod.LOCATIONS))
+        key = (id(s["G"]), s["scanned_at"], stamp("runs.json"), stamp("claims.json"), stamp(wikimod.LOCATIONS), stamp(wikimod.NOTES_META))
         c = getattr(self, "_wiki_cache", None)
         if c and c[0] == key and time.time() - c[1] < 120:
             return c[2], c[3]
@@ -2600,7 +2600,18 @@ class Engine:
 
     def wiki_dirs(self):
         """Folders the researcher's Claude may read during a wiki run besides the project: the source locations."""
-        return [str(wikimod.location_root(self.hub, l)) for l in wikimod.load_locations(self.hub)["locations"]]
+        return [str(wikimod.location_root(self.hub, l)) for l in wikimod.all_locations(self.hub)]
+
+    # S72: Markdown notes the researcher adds in Lemmata; the next wiki run reads them into the pages they are about
+    def wiki_notes_act(self, action, name=None, text=None, by="you"):
+        if action == "add":
+            fn = wikimod.add_note(self.hub, name, text, by)
+        elif action == "remove":
+            fn = wikimod.remove_note(self.hub, name)
+        else:
+            raise BadRequest("action must be add or remove")
+        self._wiki_cache = None
+        return dict(self.wiki(), result={"action": action, "file": fn})
 
     def wiki_locations(self):
         return wikimod.load_locations(self.hub)

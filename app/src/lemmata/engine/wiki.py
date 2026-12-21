@@ -47,6 +47,12 @@ TYPE_WORD = {"overview": "Overview", "claim": "Claims", "experiment": "Experimen
              "decision": "Decisions", "note": "Notes"}
 CANDIDATE_KINDS = ("section", "table", "figure", "run", "config", "claim")      # sources worth a page or a mention when uncited
 LOC_KINDS = ("path", "ssh")
+NOTES_ID = "notes"          # S72: the built-in location that holds the Markdown notes the researcher adds in Lemmata
+NOTES_DIR = "notes"
+NOTES_META = "notes.json"
+NOTE_EXT = (".md", ".markdown", ".txt")
+MAX_NOTE_BYTES = 1024 * 1024
+MAX_NOTES = 500
 LOC_ROLES = ("results", "data", "logs", "notes", "code", "other")
 TEXT_EXT = {".py", ".sh", ".md", ".txt", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".json", ".jsonl", ".csv", ".tsv", ".tex", ".bib",
             ".log", ".rst", ".ipynb", ".r", ".jl", ".m"}
@@ -139,6 +145,8 @@ def clean_location(loc):
     lid = loc.get("id")
     if not isinstance(lid, str) or not LOC_ID_RE.match(lid):
         raise BadRequest("location id: lowercase letters, digits, - and _, starting with a letter, at most 24")
+    if lid == NOTES_ID:
+        raise BadRequest("location id %r is kept for the notes you add in Lemmata; pick another" % NOTES_ID)
     kind = loc.get("kind") or "path"
     if kind not in LOC_KINDS:
         raise BadRequest("location kind must be one of %s" % ", ".join(LOC_KINDS))
@@ -182,8 +190,23 @@ def remove_location(hub, lid):
     return d
 
 
+def notes_location():
+    return {"id": NOTES_ID, "kind": "notes", "role": "notes", "include": ["*.md", "*.markdown", "*.txt"], "exclude": [],
+            "note": "Markdown notes you added in Lemmata"}
+
+
+def all_locations(hub):
+    """The configured locations plus the built-in notes folder (S72), which is listed only once it holds a note."""
+    locs = [l for l in load_locations(hub)["locations"] if l.get("id") != NOTES_ID]
+    if notes_dir(hub).is_dir() and any(notes_dir(hub).iterdir()):
+        locs = [notes_location()] + locs
+    return locs
+
+
 def location_root(hub, loc):
     """The folder Lemmata reads for a location: the folder itself, or for ssh the read-only mirror the hub pulls into."""
+    if loc.get("kind") == "notes":
+        return notes_dir(hub)
     if loc.get("kind") == "ssh":
         return hub.path("mirrors", loc["id"])
     return Path(loc["path"])
@@ -235,6 +258,129 @@ def scan_location(hub, loc):
     return out, warn
 
 
+# ================================================================== S72: Markdown notes the researcher adds in Lemmata
+# (founder, 2026-12-21: "upload a markdown file to Lemmata, it reads it, organizes it and updates the project, and the
+# LLM-wiki as well"). A note is stored as a file in <project>/.lemmata/notes/ and becomes a source of the built-in "notes"
+# location (loc:notes/<file>). Rules only here: no model runs on the hub. The owner's Claude reads new and changed notes on
+# the next wiki run (Update wiki, or the nightly run) and folds them into the pages they are about; claim and decision pages
+# still wait for the researcher. Replacing a note marks the pages built on it stale; removing it leaves them citing a
+# missing source until the next run rewrites them.
+NOTE_NAME_RE = re.compile(r"[^a-z0-9._-]+")
+
+
+def notes_dir(hub):
+    return hub.path(NOTES_DIR)
+
+
+def note_file(name):
+    """A safe file name for a note: lowercase slug, kept extension (.md by default). Raises BadRequest."""
+    if not isinstance(name, str) or not name.strip():
+        raise BadRequest("a note needs a file name")
+    base = os.path.basename(name.strip().replace("\\", "/"))
+    stem, ext = os.path.splitext(base)
+    ext = ext.lower() if ext.lower() in NOTE_EXT else ".md"
+    stem = NOTE_NAME_RE.sub("-", stem.lower()).strip("-.")[:80] or "note"
+    return stem + ext
+
+
+def _notes_meta(hub):
+    d = hub.read_json(NOTES_META, None)
+    if not isinstance(d, dict) or not isinstance(d.get("notes"), dict):
+        d = {"schema": "lemmata.notes/1", "notes": {}}
+    return d
+
+
+def add_note(hub, name, text, by="you", replace=True):
+    """Store one note. -> its file name. The same name replaces the earlier note (its pages then turn stale)."""
+    if not isinstance(text, str) or not text.strip():
+        raise BadRequest("the note is empty")
+    data = text.replace("\r\n", "\n").encode("utf-8")
+    if len(data) > MAX_NOTE_BYTES:
+        raise BadRequest("a note can be at most 1 MB of text; split it into several files")
+    if "\x00" in text:
+        raise BadRequest("this file is not text")
+    fn = note_file(name)
+    d = notes_dir(hub)
+    hub.ensure()
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / fn
+    meta = _notes_meta(hub)
+    if not p.exists() and len(meta["notes"]) >= MAX_NOTES:
+        raise BadRequest("a project keeps at most %d notes; remove some first" % MAX_NOTES)
+    if p.exists() and not replace:
+        raise BadRequest("there is already a note called %s" % fn)
+    tmp = p.with_name("." + fn + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, p)
+    old = meta["notes"].get(fn) or {}
+    meta["notes"][fn] = {"name": os.path.basename(name.strip())[:200], "added_at": old.get("added_at") or now_iso(),
+                         "updated_at": now_iso(), "by": by, "bytes": len(data), "versions": int(old.get("versions") or 0) + 1}
+    hub.write_json(NOTES_META, meta)
+    return fn
+
+
+def remove_note(hub, fn):
+    p = notes_dir(hub) / note_file(fn)
+    if not p.is_file():
+        raise NotFound("no note %r" % fn)
+    p.unlink()
+    meta = _notes_meta(hub)
+    meta["notes"].pop(p.name, None)
+    hub.write_json(NOTES_META, meta)
+    return p.name
+
+
+def _note_title(text, fallback):
+    for line in text.split("\n")[:40]:
+        t = line.strip()
+        if t.startswith("#"):
+            return t.lstrip("#").strip()[:120] or fallback
+    for line in text.split("\n")[:40]:
+        if line.strip() and not line.strip().startswith("---"):
+            return line.strip()[:120]
+    return fallback
+
+
+def notes_status(hub, pages, sources):
+    """Every note with the pages that cite it (applied or waiting for the researcher), and whether the wiki has read it:
+    new (no page cites it), changed (a page cites an older version), waiting (read, but a page built on it waits for the
+    researcher's confirmation), read (in the wiki)."""
+    d = notes_dir(hub)
+    if not d.is_dir():
+        return []
+    meta = _notes_meta(hub)["notes"]
+    pend = load_pending(hub)["pages"]
+    out = []
+    for p in sorted(d.iterdir()):
+        if not p.is_file() or p.name.startswith(".") or p.suffix.lower() not in NOTE_EXT:
+            continue
+        sid = "loc:%s/%s" % (NOTES_ID, p.name)
+        cur = (sources.get(sid) or {}).get("hash")
+        by, old = [], False
+        for rel, pg in sorted(pages.items()):
+            for s, h in pg["meta"].get("sources") or []:
+                if s == sid:
+                    by.append({"path": rel, "title": pg["meta"].get("title") or rel, "type": pg["meta"].get("type")})
+                    old = old or bool(h and cur and h != cur)
+        waiting = False
+        for rel, pg in sorted(pend.items()):
+            if any((x[0] if isinstance(x, (list, tuple)) else x) == sid for x in pg.get("sources") or []):
+                waiting = True
+                if not any(b["path"] == rel for b in by):
+                    by.append({"path": rel, "title": pg.get("title") or rel, "type": pg.get("type"), "waiting": True})
+                else:
+                    next(b for b in by if b["path"] == rel)["waiting"] = True
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")[:20000]
+        except OSError:
+            text = ""
+        m = meta.get(p.name) or {}
+        out.append({"file": p.name, "id": sid, "name": m.get("name") or p.name, "title": _note_title(text, p.name),
+                    "added_at": m.get("added_at"), "updated_at": m.get("updated_at"), "bytes": p.stat().st_size,
+                    "state": "new" if not by else "changed" if old else "waiting" if waiting else "read", "pages": by})
+    return out
+
+
 # ================================================================== the source manifest
 def build_sources(G, repos, runs_doc, claims_doc, hub):
     """Every raw item a page may cite: id -> {hash, kind, name, path (absolute, for reading), line, end_line}."""
@@ -263,7 +409,7 @@ def build_sources(G, repos, runs_doc, claims_doc, hub):
         src[cid] = {"hash": _sha(c.get("text") or ""), "kind": "claim", "name": c.get("label") or cid, "path": None,
                     "line": (c.get("loc") or {}).get("line"), "end_line": None, "detail": (c.get("text") or "")[:160], "text": c.get("text") or ""}
     warnings = []
-    for loc in load_locations(hub)["locations"]:
+    for loc in all_locations(hub):
         files, warn = scan_location(hub, loc)
         if warn:
             warnings.append({"location": loc["id"], "message": warn})
@@ -493,7 +639,12 @@ def view(hub, sources, warnings, jobs=None):
     counts = {"pages": len(rows), "stale": len(stale), "pending": len(pend), "candidates": len(cand), "unlinked": len(unl),
               "unseen": sum(1 for r in rows if r["auto"] and r["state"] != "stale"), "sources": len(sources)}
     counts["queue"] = (counts["stale"] + counts["candidates"] + counts["unlinked"]) if (rows or pend) else (1 if sources else 0)
-    locs = load_locations(hub)["locations"]
+    locs = [l for l in all_locations(hub) if l.get("kind") != "notes"]
+    notes = notes_status(hub, pages, sources)
+    counts["notes"] = len(notes)
+    counts["notes_unread"] = sum(1 for n in notes if n["state"] in ("new", "changed"))
+    if counts["notes_unread"] and not counts["queue"]:
+        counts["queue"] = counts["notes_unread"]
     by_kind = {}
     for s in sources.values():
         by_kind[s["kind"]] = by_kind.get(s["kind"], 0) + 1
@@ -501,7 +652,7 @@ def view(hub, sources, warnings, jobs=None):
             "pending": [dict(v, path=k) for k, v in sorted(pend.items())], "candidates": cand[:300], "unlinked": unl,
             "locations": [dict(l, files=sum(1 for k in sources if k.startswith("loc:%s/" % l["id"]))) for l in locs],
             "warnings": warnings, "sources_by_kind": by_kind, "types": {t: {"folder": TYPES[t][0], "confirm": TYPES[t][1]} for t in TYPES},
-            "history": history(hub, limit=15)}
+            "history": history(hub, limit=15), "notes": notes}
 
 
 def page(hub, path, sources):
@@ -535,7 +686,7 @@ def brief(hub, sources, project_name, overview, page_no=1):
         root = _ensure_dir(hub)
         schema = (root / "SCHEMA.md").read_text(encoding="utf-8", errors="replace")[:12000]
         stale = [{"path": r["path"], "title": r["title"], "changed": r["changed"][:40], "missing": r["missing"][:40]} for r in rows if r["state"] == "stale"]
-        locs = [{"id": l["id"], "role": l["role"], "folder": str(location_root(hub, l)), "note": l.get("note")} for l in load_locations(hub)["locations"]]
+        locs = [{"id": l["id"], "role": l["role"], "folder": str(location_root(hub, l)), "note": l.get("note")} for l in all_locations(hub)]
         unl = unlinked(pages, sources)
         work = ("Build the wiki from scratch: an overview page first, then a page per claim, experiment, method and dataset the sources show."
                 if not rows else "Update the wiki: rewrite every stale page from its changed sources, and add or extend pages for the uncited candidates that matter. Leave pages that are not stale alone.")
@@ -544,9 +695,19 @@ def brief(hub, sources, project_name, overview, page_no=1):
                      "tables and figures (read any README or index in the results folders that maps paper tables and figures to folders; folder names may "
                      "not follow the paper's numbering), set fields.files to patterns relative to the code repository (e.g. results/paper/RQ1/**/*.csv), "
                      "cite those files, and drop planned. If it truly has no result files yet, keep planned true and set fields.no_results to the reason." % ", ".join(unl))
+        nts = [n for n in notes_status(hub, pages, sources) if n["state"] in ("new", "changed")]
+        if nts:
+            work += (" The researcher added these Markdown notes in Lemmata (new or changed since the wiki last read them): %s. Read each "
+                     "one whole. Fold what it says into the pages it is about: a claim, result or open issue into that claim or experiment "
+                     "page, a choice and its reason into a decision page, a method or dataset detail into that page; propose each touched "
+                     "page again in full, citing the note as [src:loc:notes/<file>] next to the sentences it supports. Give a note page of its "
+                     "own only to what fits no other page. A note is the researcher's own word, not a result: where it disagrees with the "
+                     "paper, code or results, write both and say so; do not settle it. Every note must be cited by at least one page."
+                     % ", ".join(n["file"] for n in nts))
         return {"page": 1, "pages": n_pages, "next_page": 2, "project": project_name, "schema": schema, "work": work,
                 "index": [{"path": r["path"], "type": r["type"], "title": r["title"], "summary": r["summary"], "state": r["state"]} for r in rows],
                 "stale": stale, "unlinked": unl, "candidates": cand[:200], "candidates_total": len(cand), "locations": locs, "overview": overview,
+                "notes": [n for n in notes_status(hub, pages, sources) if n["state"] in ("new", "changed")],
                 "how_to_submit": "Call propose_wiki_pages with pages=[{type, name (a short slug; ignored for overview), title, summary, body, sources:[ids]}]. "
                                  "Read a current page with wiki_page. Use Read, Grep and Glob on the absolute paths in the catalogue and in locations."}
     k = page_no - 2

@@ -152,6 +152,47 @@ function wkGroundBanner() {
     h('button', { class: 'linkbtn', onclick: () => openTab('digest') }, 'Go to Home'));
   return null;
 }
+/* S72 (founder, 2026-12-21): "upload a markdown file to Lemmata, it reads it, organizes it and updates the project, and the
+   LLM-wiki as well". Notes are kept as files on the hub; your Claude reads new and changed ones on the next wiki run and
+   folds them into the claim, experiment, decision, method and dataset pages they are about (claims and decisions wait for you). */
+const WK_NOTE_STATE = { new: ['Not read yet', 'look'], changed: ['Changed, not read yet', 'look'], waiting: ['A page waits for you', 'look'], read: ['In the wiki', 'fine'] };
+async function wkAddNotes(files) {
+  const list = Array.from(files || []).filter(f => /\.(md|markdown|txt)$/i.test(f.name));
+  if (!list.length) { toast('Pick Markdown files (.md, .markdown or .txt).'); return; }
+  let ok = 0, last = null;
+  for (const f of list) {
+    if (f.size > 1024 * 1024) { toast(f.name + ' is over 1 MB; split it into several files.'); continue; }
+    const text = await f.text();
+    const r = await rxPost('/api/wiki/notes', { action: 'add', name: f.name, text }, null);
+    if (r) { ok++; last = r; }
+  }
+  if (last) { RX.wiki = last; renderPage(true); renderLeft(); }
+  if (ok) toast(ok === 1 ? 'Note added. Claude reads it on the next wiki update.' : ok + ' notes added. Claude reads them on the next wiki update.');
+}
+function wkNotesBox(D) {
+  const N = D.notes || [], unread = N.filter(n => n.state === 'new' || n.state === 'changed').length;
+  const help = rxHelp('wk-notes', 'Drop Markdown notes here: meeting notes, ideas, a summary of a paper, an exported Notion page. Lemmata keeps each file on your hub (replacing a file with the same name). When the wiki updates (the button, or each night), your own Claude reads every new or changed note and works it into the pages it is about: a result or open issue into that claim or experiment, a choice and its reason into a decision page. Claim and decision pages still wait for you. Where a note disagrees with the paper, code or results, the page says both; it does not pick one.');
+  const input = h('input', { type: 'file', accept: '.md,.markdown,.txt,text/markdown,text/plain', multiple: 'multiple', class: 'wk-note-input', style: 'display:none', onchange: ev => { wkAddNotes(ev.target.files); ev.target.value = ''; } });
+  const drop = h('div', { class: 'wk-drop', tabindex: '0', role: 'button', 'aria-label': 'Add Markdown notes',
+    onclick: () => input.click(), onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); input.click(); } },
+    ondragover: ev => { ev.preventDefault(); ev.currentTarget.classList.add('over'); }, ondragleave: ev => ev.currentTarget.classList.remove('over'),
+    ondrop: ev => { ev.preventDefault(); ev.currentTarget.classList.remove('over'); wkAddNotes(ev.dataTransfer.files); } },
+    h('b', null, 'Drop .md files here'), h('span', { class: 'muted small' }, ' or click to pick them'), input);
+  const rows = N.map(n => {
+    const st = WK_NOTE_STATE[n.state] || WK_NOTE_STATE.new;
+    return h('tr', null, h('td', null, h('b', null, n.title), h('div', { class: 'muted small mono' }, n.file + (n.updated_at ? ' · ' + absTime(n.updated_at) : ''))),
+      h('td', { class: 'small' }, n.pages.length ? n.pages.map((p, i) => [i ? ', ' : '', h('button', { class: 'linkbtn', onclick: () => wkOpen(p.path) }, p.title), p.waiting ? h('span', { class: 'muted' }, ' (waits for you)') : null]) : h('span', { class: 'muted' }, '—')),
+      h('td', null, plainChip('', st[0], st[1])),
+      h('td', null, h('button', { class: 'linkbtn small', title: 'Remove this note; the pages built on it are rewritten on the next update', onclick: async () => {
+        const r = await rxPost('/api/wiki/notes', { action: 'remove', name: n.file }, 'Note removed. The pages that cited it are rewritten on the next update.');
+        if (r) { RX.wiki = r; renderPage(true); renderLeft(); }
+      } }, 'Remove')));
+  });
+  return rxSection('Your notes', N.length || null, help, drop,
+    N.length ? h('table', { class: 'wk-table wk-notes' }, h('tr', null, h('th', null, 'Note'), h('th', null, 'Pages it feeds'), h('th', null, ''), h('th', null, '')), rows) : null,
+    unread ? h('div', { class: 'btnrow' }, agRun('wiki', {}, 'Read ' + (unread === 1 ? 'this note' : 'these ' + unread + ' notes') + ' now'),
+      h('span', { class: 'muted small' }, unread + ' not read yet · otherwise tonight\'s update reads ' + (unread === 1 ? 'it' : 'them'))) : null);
+}
 /* Home: what this research is, what waits for you, what changed, and every page (folded) */
 function wkKnowsCard() {
   const D = RX.wiki; if (!D || D.error || READONLY) return null;
@@ -164,6 +205,7 @@ function wkKnowsCard() {
   if (D.pending.length) sec.append(h('h4', null, 'Waiting for you ', h('span', { class: 'hm-n' }, String(D.pending.length))),
     h('ul', { class: 'wk-list' }, D.pending.map(p => h('li', null, open(p), h('span', { class: 'muted small' }, ' · ' + (p.remove ? 'remove' : (p.problems && p.problems.length ? p.problems[0] : WK_TYPE[p.type] || p.type)))))),
     h('div', { class: 'btnrow' }, h('button', { class: 'btn sm', onclick: () => wkPost({ action: 'confirm_all' }, 'All confirmed.') }, 'Confirm all')));
+  sec.append(wkNotesBox(D));
   if (D.history && D.history.length) sec.append(h('h4', null, 'What changed'), h('ul', { class: 'wk-list small' }, D.history.slice(0, 5).map(x => h('li', null, absTime(x.at) + ' · ' + x.message))));
   if (D.pages.length) {
     const by = {}; D.pages.forEach(p => { (by[p.type] = by[p.type] || []).push(p); });
