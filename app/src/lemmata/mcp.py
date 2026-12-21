@@ -884,6 +884,24 @@ def t_propose_trace(ctx, args):
     return "\n".join(d["notes"]) + "\nStored. The researcher sees these places and notes on the Feedback page; nothing changes in the plan until they edit it.", d, "Nothing to narrow."
 
 
+# ------------------------------------------------------------------ S71: Challenge my reply (questions only)
+def t_challenge_brief(ctx, args):
+    pid, eng = _project(ctx, args)
+    only = args.get("point") if isinstance(args.get("point"), str) else None
+    b = eng.challenge_brief(only)
+    return b["guide"] + "\nIssues (%d):\n" % len(b["points"]) + json.dumps(b["points"], ensure_ascii=False, indent=1), b, \
+        "Now call propose_challenge." if b["points"] else "No answered issue to challenge."
+
+
+def t_propose_challenge(ctx, args):
+    pid, eng = _project(ctx, args)
+    if not isinstance(args.get("points"), list):
+        raise _Fail("Argument 'points' must be a list. Call challenge_brief for the format.")
+    with getattr(ctx, "write_lock", None) or threading.RLock():
+        d = eng.propose_challenge(args["points"])
+    return "\n".join(d["notes"]) + "\nStored. The researcher sees the questions beside their answer; their answer is unchanged.", d, "Nothing to narrow."
+
+
 def t_soundness_brief(ctx, args):
     pid, eng = _project(ctx, args)
     b = eng.sound_brief(_page(args))
@@ -1633,6 +1651,17 @@ TOOLS = [
                     "when the user asked for this.",
      "inputSchema": _schema({"project": _PROJECT_PROP, "points": {"type": "array", "items": {"type": "object"}, "description": "One entry per point; see feedback_trace."},
                                                           "issues": {"type": "array", "items": {"type": "object"}, "description": "Optional: per review, which weaknesses and questions make one issue, with a title, what they ask, and a kind; see feedback_trace."}}, ["project"]),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
+    {"name": "challenge_brief", "fn": t_challenge_brief, "title": "Rebuttal answers to challenge", "max_text": 60000,
+     "description": "For the Feedback page's rebuttal mode: each answered reviewer issue (what the reviewer wrote, the researcher's own "
+                    "answer, the evidence Lemmata found) and how to ask the follow-up questions the reviewer could ask. Questions only.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "point": {"type": "string", "description": "Optional: one issue id."}}, ["project"]),
+     "annotations": dict(_RO)},
+    {"name": "propose_challenge", "fn": t_propose_challenge, "title": "Follow-up questions on rebuttal answers",
+     "description": "Per answered issue, up to five follow-up questions the reviewer could ask after reading the answer, each one sentence "
+                    "ending with ?. Never wording, a rewrite or a fix: Lemmata drops anything that is not a question. Only call it when the "
+                    "user asked for this.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "points": {"type": "array", "items": {"type": "object"}, "description": "One entry per issue; see challenge_brief."}}, ["project", "points"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
     {"name": "soundness_brief", "fn": t_soundness_brief, "title": "Brief for checking contradictions and flow", "max_text": 60000,
      "description": "For the Reviews page's soundness checklist: how to report statements that contradict each other and places where the "

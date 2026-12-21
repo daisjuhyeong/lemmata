@@ -135,7 +135,7 @@ class EngineReviews(unittest.TestCase):
         self.assertIn("Reviewer 2", tk["tasks"][0]["text"])
         md = e.rebuttal()["markdown"]
         self.assertNotIn("rename the input", md)
-        self.assertIn("1 more point accepted without a confirmed reply", md)
+        self.assertTrue(any("not confirmed" in x["text"] for x in e.rebuttal()["checks"]))      # S71: listed as a check, not in the file
         e.set_review_point(p3, reply_ok=True)
         self.assertIn("rename the input", e.rebuttal()["markdown"])
         # editing the reply makes it a draft again

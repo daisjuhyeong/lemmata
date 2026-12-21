@@ -21,6 +21,8 @@ STORE = "reviews.json"
 PARTS = (("summary", "Summary"), ("strength", "Strengths"), ("weakness", "Weaknesses"), ("question", "Questions"),
          ("limitation", "Limitations"), ("other", "Other"))
 PART_RE = [
+    ("weakness", re.compile(r"^strengths?\s+and\s+weakness(?:es)?\b|^summary\s+of\s+(?:the\s+)?weakness(?:es)?\b", re.I)),      # S71: OpenReview and ACL forms
+    ("strength", re.compile(r"^summary\s+of\s+(?:the\s+)?strengths?\b", re.I)),
     ("summary", re.compile(r"^(?:paper\s+)?summar(?:y|ies)\b|^synopsis\b", re.I)),
     ("strength", re.compile(r"^(?:main\s+)?strengths?\b|^pros\b|^reasons\s+to\s+accept\b", re.I)),
     ("weakness", re.compile(r"^(?:main\s+|major\s+|minor\s+)?weakness(?:es)?\b|^cons\b|^concerns?\b|^reasons\s+to\s+reject\b|^(?:major|minor)\s+(?:issues|comments)\b", re.I)),
@@ -231,7 +233,7 @@ def group(store, rid, groups, nodes, claims_doc, P=None, by="you", at=None):
             first = owner[labels[0]]
             keep = {k: v for k, v in first.items()}
             keep.update({"id": "p%d" % n0, "proposal": None, "state": "open", "task": None, "decided": None, "reply": "", "reply_ok": False,
-                         "plan": None, "answer": None, "trace_claude": None, "premise": None})
+                         "plan": None, "answer": None, "trace_claude": None, "premise": None, "notes": "", "challenge": None})
             n0 += 1
             store["points"].insert(store["points"].index(first) + 1, keep)
             pts.append(keep)

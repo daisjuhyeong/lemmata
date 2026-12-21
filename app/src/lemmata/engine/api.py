@@ -30,6 +30,7 @@ from . import tree as treemod
 from . import review as reviewmod
 from . import reviews as reviewsmod
 from . import trace as tracemod
+from . import rebuttal as rebuttalmod
 from . import plans as plansmod
 from . import runs as runsmod
 from . import sessions as sessionsmod
@@ -2198,7 +2199,71 @@ class Engine:
                     p["trace"] = {"error": "%s: %s" % (type(e).__name__, e)}
         d["lanes"], d["step_lanes"], d["sources"] = dict(tracemod.LANES), tracemod.STEP_WORD, dict(tracemod.SOURCES)
         d["note_kinds"] = tracemod.NOTE_WORD
+        # S71: rebuttal mode: per issue the evidence in three groups, questions to think about, the challenge; then the compiled replies
+        sett = rebuttalmod.settings(st)
+        similar = rebuttalmod.similar_issues(st["points"], st["reviews"])
+        now = now_iso()
+        for r in d["reviews"]:
+            if r.get("source") != "reviewer":
+                continue
+            r["opening"] = next((x.get("opening") or "" for x in st["reviews"] if x["id"] == r["id"]), "")
+            for p in r["points"]:
+                T = p.get("trace") or {}
+                if p["part"] in ("summary", "strength") or T.get("error"):
+                    continue
+                try:
+                    places = [x for L in T.get("lanes") or [] for x in L["places"]]
+                    p["rebuttal"] = rebuttalmod.point_view(c, raw[p["id"]], places, T.get("evidence") or [], sett, similar.get(p["id"], []), now)
+                except Exception as e:      # the rebuttal side of one issue must not take the page down
+                    p["rebuttal"] = {"error": "%s: %s" % (type(e).__name__, e)}
+        try:
+            d["rebuttal"] = self._compile_rebuttal(st)
+        except Exception as e:
+            d["rebuttal"] = {"error": "%s: %s" % (type(e).__name__, e), "settings": sett}
         return d
+
+    def _compile_rebuttal(self, st):
+        s = self._ensure()
+        try:
+            _setup, _claims, numbers, _bib = self._latex_ctx()
+        except Exception:
+            numbers = set()
+        return rebuttalmod.compile_all(st, s["G"].paper, getattr(s["G"], "bib_entries", None), numbers, s["man"].get("name", self.root.name),
+                                       reviewsmod.todos_from_answer, now_iso())
+
+    # S71: the researcher's notes on an issue, the rebuttal settings, Challenge my reply
+    def set_feedback_notes(self, point_id, text):
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        rebuttalmod.set_notes(st, point_id, text, now_iso())
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
+    def set_rebuttal(self, body):
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        rebuttalmod.set_settings(st, body)
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
+    def challenge_brief(self, point=None):
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        c = self._trace_ctx()
+
+        def ev_of(p):
+            try:
+                return tracemod.view_point(c, p, {}).get("evidence") or []
+            except Exception:
+                return []
+        return rebuttalmod.challenge_brief(st, ev_of, point)
+
+    def propose_challenge(self, points, by="agent"):
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        notes = rebuttalmod.propose_challenge(st, points, by, now_iso())
+        self.hub.write_json(reviewsmod.STORE, st)
+        return {"notes": notes}
 
     def _trace_ctx(self):
         s = self._ensure()
@@ -2263,7 +2328,14 @@ class Engine:
         if p is None:
             raise NotFound("unknown point %r" % point_id)
         try:
-            return tracemod.view_point(self._trace_ctx(), p, {}).get("evidence") or []
+            c = self._trace_ctx()
+            T = tracemod.view_point(c, p, {})
+            ev = T.get("evidence") or []
+            places = [x for L in T.get("lanes") or [] for x in L["places"]]
+            # S71: settings only in the code and paper sentences to reuse can be cited too
+            extra = rebuttalmod.repo_only(c, p, places) + rebuttalmod.reusable(c, p, {e.get("name") for e in ev if e.get("strong")})
+            names = {e["name"] for e in ev}
+            return ev + [e for e in extra if e["name"] not in names]
         except Exception:
             return []
 
@@ -2336,8 +2408,9 @@ class Engine:
         return {"notes": notes}
 
     def rebuttal(self):
-        s = self._ensure()
-        return {"markdown": reviewsmod.rebuttal(reviewsmod.load(self.hub), s["man"].get("name", self.root.name))}
+        """S71: the answers compiled for OpenReview (was: confirmed replies only, as written)."""
+        self._ensure()
+        return self._compile_rebuttal(reviewsmod.load(self.hub))
 
     def soundness(self, st=None):
         s = self._ensure()

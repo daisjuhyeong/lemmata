@@ -135,7 +135,7 @@ All detectors use the same threshold of 0.5 and three seeds.
 Point adjustment follows the common protocol for these benchmarks.
 """
 
-CONFIG_V1 = "# evaluation settings shared by every experiment\nmetric: f1\nthreshold: 0.5\nseeds: 3\n"
+CONFIG_V1 = "# evaluation settings shared by every experiment\nmetric: f1\nthreshold: 0.5\nseeds: 3\nscore_normalisation: minmax  # per series, before the threshold\n"
 CONFIG_V2 = CONFIG_V1.replace("metric: f1", "metric: f1_point_adjusted")
 METRICS_PY = '''"""Scores for anomaly detection."""
 

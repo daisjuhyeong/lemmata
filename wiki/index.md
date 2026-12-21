@@ -66,6 +66,7 @@ last_reviewed: 2026-11-02
   - S61 Feedback reads the research wiki (premise check, wiki pages on the map, earlier decisions): [handoff S61-01](sprints/S61/S61-01-handoff.md)
   - S62 Feedback check digested (why-lines with Fix, step cards, weak matches folded): [handoff S62-01](sprints/S62/S62-01-handoff.md)
   - S63 Feedback redesigned: issues, your answer with evidence, to-dos: [handoff S63-01](sprints/S63/S63-01-handoff.md)
+  - S71 Rebuttal mode on Feedback: review files, private notes, questions, reuse / repo-only evidence, OpenReview compiler, Challenge my reply: [handoff S71-01](sprints/S71/S71-01-handoff.md)
   - S59 Research wiki per project (LLM-wiki pattern), stale by hashes, Update wiki + nightly, NAS/GPU source locations (ADR-019 proposed): [handoff S59-01](sprints/S59/S59-01-handoff.md), [ADR-019](decisions/ADR-019-research-wiki.md)
   - S56 SaaS step 1+2: second-user isolation tests, read-only GitHub App with one-click sign-in (ADR-018 proposed): [handoff S56-01](sprints/S56/S56-01-handoff.md), [ADR-018](decisions/ADR-018-saas-github-app-sign-in.md)
   - S55 Related works (experimented / used / referenced, why each is there, extracted from LaTeX and code): [handoff S55-01](sprints/S55/S55-01-handoff.md)
