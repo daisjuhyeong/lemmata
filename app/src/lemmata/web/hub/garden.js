@@ -609,6 +609,8 @@ function openRoots(focusId) {
     return box;
   };
 
+  if (confirmed.length > 1) d.append(h('div', { class: 'd-sec' }, 'Arrange your roots'), h('p', { class: 'g-note' }, 'Drag a root onto another to put it under that one, or onto Top level. It saves when you let go, and its own roots move with it.'), arrangeRoots(confirmed));
+
   const nn = h('input', { type: 'text', class: 'g-in', placeholder: 'A root of your own, e.g. Concept drift', 'aria-label': 'New root name' });
   const np = picker([]), nu = under('', null, () => nn.value.trim());
   nn.addEventListener('input', () => nu.redraw());
@@ -633,9 +635,63 @@ function openRoots(focusId) {
         h('button', { class: 'g-btn ghost sm', type: 'button', onclick: () => rootAct({ action: 'root_dismiss', id: x.id }) }, 'Delete'))));
   }
 }
-async function rootAct(body) {
-  try { S.data = await api('POST', '/api/hub/garden', body); chips(); S.garden && S.garden.build(S.data); openRoots(body.id); toast(body.action === 'root_dismiss' || body.action === 'root_remove' ? 'Deleted' : body.action === 'root_new' ? 'Added' : 'Saved'); }
+async function rootAct(body, msg, undo) {
+  try { S.data = await api('POST', '/api/hub/garden', body); chips(); S.garden && S.garden.build(S.data); openRoots(body.id); toast(msg || (body.action === 'root_dismiss' || body.action === 'root_remove' ? 'Deleted' : body.action === 'root_new' ? 'Added' : 'Saved'), undo); }
   catch (e) { toast(e.message); }
+}
+
+/* S72: the confirmed roots as one tree you rearrange by dragging (mouse, pen or touch). Drop a root on another row to put it
+   under that root, or on Top level; it saves when you let go and can be undone from the toast. A root cannot be dropped on
+   itself or on a root that grows from it (those rows turn red while you drag). Escape cancels. */
+function arrangeRoots(roots) {
+  const box = h('div', { class: 'rt arrange', role: 'tree', 'aria-label': 'Arrange your roots' });
+  const byId = id => roots.find(x => x.id === id);
+  const par = x => (x.parent && byId(x.parent)) ? x.parent : '';
+  const kids = id => roots.filter(x => par(x) === id);
+  const row = (id, txt, depth) => {
+    const el = h('div', { class: 'rt-row' + (id ? ' drag' : ' top'), role: 'treeitem', style: '--d:' + depth, 'data-root': id, title: id ? 'Drag onto another root, or onto Top level' : 'Drop here to make it a top-level root' },
+      id ? h('span', { class: 'rt-grip', 'aria-hidden': 'true' }, '⠿') : null, txt);
+    box.append(el);
+    if (id) el.addEventListener('pointerdown', ev => startDrag(ev, id, el));
+  };
+  row('', 'Top level', 0);
+  const walk = (id, depth) => kids(id).forEach(x => { row(x.id, x.name, depth); walk(x.id, depth + 1); });
+  walk('', 1);
+
+  function startDrag(ev, id, el) {
+    if (ev.button > 0) return;
+    const below = new Set(); const mark = r => { below.add(r); kids(r).forEach(x => mark(x.id)); }; mark(id);
+    const x0 = ev.clientX, y0 = ev.clientY; let ghost = null, over = null;
+    const target = e => { const t = document.elementFromPoint(e.clientX, e.clientY); const r = t && t.closest && t.closest('.rt.arrange .rt-row'); return r && box.contains(r) ? r : null; };
+    const clearOver = () => { if (over) over.classList.remove('drop', 'nodrop'); over = null; };
+    const move = e => {
+      if (!ghost) {
+        if (Math.hypot(e.clientX - x0, e.clientY - y0) < 5) return;      // a click is not a drag
+        ghost = h('div', { class: 'rt-ghost' }, byId(id).name); document.body.append(ghost);
+        el.classList.add('lifting'); box.classList.add('dragging');
+      }
+      e.preventDefault();
+      ghost.style.left = e.clientX + 12 + 'px'; ghost.style.top = e.clientY + 8 + 'px';
+      const t = target(e); if (t === over) return;
+      clearOver(); over = t;
+      if (t) t.classList.add(below.has(t.dataset.root) ? 'nodrop' : 'drop');
+    };
+    const end = (e, cancel) => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cc); window.removeEventListener('keydown', key);
+      const t = over; clearOver();
+      if (!ghost) return;
+      ghost.remove(); el.classList.remove('lifting'); box.classList.remove('dragging');
+      if (cancel || !t || below.has(t.dataset.root)) return;
+      const to = t.dataset.root, r = byId(id), from = par(r);
+      if (to === from) return;
+      const name = x => x ? byId(x).name : 'Top level';
+      rootAct({ action: 'root_edit', id, parent: to || null }, (to ? 'Moved ' + r.name + ' under ' + name(to) : 'Moved ' + r.name + ' to Top level'),
+        { label: 'Undo', run: () => rootAct({ action: 'root_edit', id, parent: from || null }, 'Put back under ' + name(from)) });
+    };
+    const up = e => end(e, false), cc = e => end(e, true), key = e => { if (e.key === 'Escape') end(e, true); };
+    window.addEventListener('pointermove', move, { passive: false }); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', cc); window.addEventListener('keydown', key);
+  }
+  return box;
 }
 
 /* ---------- calendar ---------- */
