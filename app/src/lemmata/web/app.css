@@ -1323,6 +1323,8 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 .wk-list { margin: .2em 0 .8em 1.2em; padding: 0; }
 .wk-table { border-collapse: collapse; margin: .4em 0 1em; width: 100%; }
 .wk-table td, .wk-table th { border-bottom: 1px solid var(--border); padding: 4px 8px; text-align: left; vertical-align: top; }
+.wk-drop { border: 1.5px dashed var(--border); border-radius: 8px; padding: 14px 16px; margin: .4em 0 .6em; cursor: pointer; text-align: center; }
+.wk-drop:hover, .wk-drop:focus, .wk-drop.over { border-color: var(--accent); background: var(--bg-2); outline: none; }
 .wk-pre { background: var(--bg-2); padding: 8px 10px; border-radius: 6px; overflow-x: auto; font-size: var(--fs-code); }
 .wk-src { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: .85em; }
 .wk-edit { width: 100%; font-family: var(--font-mono); font-size: 13px; }

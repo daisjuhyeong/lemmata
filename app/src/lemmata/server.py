@@ -21,6 +21,7 @@ from lemmata import __version__, research
 
 WEB = Path(__file__).resolve().parent / "web"
 MAX_BODY = 64 * 1024
+MAX_NOTE_BODY = 1200 * 1024     # S72: one Markdown note (up to 1 MB of text) in a JSON body
 BINARY_EXT = {".png", ".jpg", ".jpeg", ".pdf", ".svg", ".eps", ".npz", ".npy", ".pkl", ".gz", ".parquet", ".zip", ".pt", ".ckpt", ".bin"}
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml"}
 MAX_FILE = 1024 * 1024
@@ -418,15 +419,15 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, ctype, extra)
 
     # --- body
-    def _body(self):
+    def _body(self, limit=MAX_BODY):
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if ctype != "application/json":
             raise ApiError(400, "bad_request", "Content-Type must be application/json")
         if not self._origin_ok():
             raise ApiError(403, "forbidden", "origin not allowed")
         n = parse_length(self.headers.get("Content-Length"), default=0)
-        if n > MAX_BODY:
-            raise ApiError(413, "too_large", "request body over 64 KB")
+        if n > limit:
+            raise ApiError(413, "too_large", "request body over %d KB" % (limit // 1024))
         raw = self.rfile.read(n) if n else b""
         try:
             obj = json.loads(raw.decode("utf-8") or "{}")
@@ -554,14 +555,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method_not_allowed", "use POST")
             raise ApiError(404, "not_found", "unknown route")
         # POST
-        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/reviews/plan", "/reviews/leave", "/reviews/accept", "/reviews/group", "/reviews/answer", "/reviews/todos", "/reviews/notes", "/reviews/rebuttal", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench", "/wiki")
+        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/reviews/plan", "/reviews/leave", "/reviews/accept", "/reviews/group", "/reviews/answer", "/reviews/todos", "/reviews/notes", "/reviews/rebuttal", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench", "/wiki", "/wiki/notes")
         if r not in ("/scan", "/checkpoints", "/triage", "/links/decide", "/ask", "/runs") + RESEARCH:
             if r in gets or r in ("/events", "/analyze", "/export", "/file", "/raw"):
                 raise ApiError(405, "method_not_allowed", "use GET")
             raise ApiError(404, "not_found", "unknown route")
         if r == "/agent/mcp":       # S42: Lemmata's tools for a running Claude Code job (its one-time token is the only key)
             return self._agent_mcp()
-        body = self._body()
+        body = self._body(MAX_NOTE_BODY if r == "/wiki/notes" else MAX_BODY)
         if r == "/ask":
             with self.app.lock:
                 return self._json(need("ask")(body.get("question")))
@@ -647,6 +648,9 @@ class Handler(BaseHTTPRequestHandler):
                     act = txt("action", True)
                     by = getattr(self, "triage_by", None) or "you"
                     return self._json(need("wiki_act")(act, txt("path"), txt("body"), by))
+                if r == "/wiki/notes":     # S72: add (or replace) or remove a Markdown note; the next wiki run reads it
+                    by = getattr(self, "triage_by", None) or "you"
+                    return self._json(need("wiki_notes_act")(txt("action", True), txt("name", True), txt("text"), by), 201 if body.get("action") == "add" else 200)
                 if r == "/related":        # S55/S65: set a work's role, tags and note, ignore an uncited one, or accept every proposal
                     act = txt("action", True)
                     if act == "confirm_all":
