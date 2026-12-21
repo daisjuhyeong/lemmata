@@ -1431,3 +1431,43 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 .fb-qt { flex:1; min-width:0; }
 .fb-qt .fb-mv { display:block; width:auto; max-width:260px; margin-top:4px; font-size:var(--fs-13); color:var(--muted); }
 .fb-qt .fb-mv { padding:1px 4px; height:auto; min-height:0; border-color:var(--border); font-family:var(--font-sans); }
+/* S71: rebuttal mode on Feedback: notes pad, questions, evidence groups, compile for OpenReview */
+.fb-notes { width:100%; box-sizing:border-box; min-height:110px; font-size:var(--fs-14); line-height:1.6; background:var(--notes-bg); border-color:var(--notes-edge); }
+.fb-lbl .grow { flex:1; }
+.fb-qs { background:var(--bg); border:1px solid var(--border); padding:2px 10px; }
+.fb-qr { display:grid; grid-template-columns:18px 1fr auto; gap:8px; align-items:start; padding:7px 0; border-top:1px solid var(--border); font-size:var(--fs-14); }
+.fb-qr:first-child { border-top:0; }
+.fb-qn { color:var(--accent-dark); font-weight:700; }
+.fb-chal { margin-top:12px; border:1px dashed var(--border-strong); padding:8px 10px; }
+.fb-chal .btnrow { align-items:center; }
+.fb-chq { margin-top:8px; }
+.fb-chr { display:grid; grid-template-columns:18px 1fr; gap:8px; padding:5px 0; font-size:var(--fs-14); border-top:1px solid var(--border); }
+.fb-grp { font-size:var(--fs-14); margin:12px 0 6px; }
+.fb-evs .fb-grp:first-child { margin-top:0; }
+.fb-ev.reuse { border-left:3px solid var(--success); }
+.fb-ev.repo { border-left:3px solid var(--warning); }
+.fb-ev .mono, .fb-crow .mono { font-family:var(--font-mono); font-size:var(--fs-code); }
+.fb-eva { margin-top:5px; gap:4px; }
+.fb-files { margin-top:6px; align-items:center; }
+.fb-set { border:1px solid var(--border); background:var(--bg); padding:8px 12px; margin:8px 0 12px; }
+.fb-setg { display:grid; grid-template-columns:170px 1fr; gap:6px 12px; align-items:center; margin:10px 0; font-size:var(--fs-14); }
+.fb-setg input[type=text], .fb-setg input[type=number] { font:inherit; border:1px solid var(--border-strong); background:var(--bg); padding:3px 7px; max-width:320px; }
+.fb-ctabs { gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+.fb-ctab { font:inherit; font-size:var(--fs-13); border:1px solid var(--border); background:var(--bg); padding:3px 10px; border-radius:var(--radius); cursor:pointer; }
+.fb-ctab.on { border-color:var(--accent-dark); color:var(--accent-dark); font-weight:600; }
+.fb-cgrid { display:grid; grid-template-columns:minmax(280px, 380px) 1fr; gap:16px; align-items:start; }
+@container app (max-width: 860px) { .fb-cgrid { grid-template-columns:1fr; } }
+.fb-cchk { border:1px solid var(--border); background:var(--surface); padding:10px 12px; }
+.fb-crow { display:flex; gap:8px; align-items:flex-start; padding:6px 0; border-top:1px solid var(--border); }
+.fb-crow:first-of-type { border-top:0; }
+.fb-vt { display:flex; gap:6px; margin-bottom:8px; }
+.fb-part { margin-bottom:12px; }
+.fb-meter { height:5px; background:var(--bg-2); margin:4px 0 6px; }
+.fb-meter i { display:block; height:5px; background:var(--success); }
+.fb-meter i.over { background:var(--error); }
+.fb-mdv { background:var(--bg); border:1px solid var(--border); padding:10px 14px; font-size:var(--fs-14); line-height:1.65; }
+.fb-mdv blockquote { margin:4px 0 8px; padding:2px 10px; border-left:3px solid var(--border-strong); color:var(--text-secondary); }
+.fb-mdv p { margin:0 0 8px; }
+.fb-mm.disp { display:block; text-align:center; margin:6px 0; }
+.fb-raw { white-space:pre-wrap; font-family:var(--font-mono); font-size:var(--fs-code); margin:0; }
+.fb-nst { text-align:right; min-height:18px; }

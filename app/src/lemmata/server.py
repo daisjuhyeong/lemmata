@@ -496,10 +496,10 @@ class Handler(BaseHTTPRequestHandler):
                 with self.app.lock:
                     text = need("calendar_ics")()
                 return self._send(200, text.encode("utf-8"), "text/calendar; charset=utf-8", {"Content-Disposition": 'attachment; filename="lemmata-deadlines.ics"'})
-            if r == "/rebuttal.md":      # S49: the confirmed replies, by reviewer
+            if r == "/rebuttal.md":      # S49, S71: the answers compiled for OpenReview
                 with self.app.lock:
                     md = need("rebuttal")()["markdown"]
-                return self._send(200, md.encode("utf-8"), "text/markdown; charset=utf-8", {"Content-Disposition": 'attachment; filename="rebuttal-draft.md"'})
+                return self._send(200, md.encode("utf-8"), "text/markdown; charset=utf-8", {"Content-Disposition": 'attachment; filename="rebuttal.md"'})
             if r == "/claims.md":
                 with self.app.lock:
                     md = need("claims_markdown")()
@@ -554,7 +554,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method_not_allowed", "use POST")
             raise ApiError(404, "not_found", "unknown route")
         # POST
-        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/reviews/plan", "/reviews/leave", "/reviews/accept", "/reviews/group", "/reviews/answer", "/reviews/todos", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench", "/wiki")
+        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/reviews/plan", "/reviews/leave", "/reviews/accept", "/reviews/group", "/reviews/answer", "/reviews/todos", "/reviews/notes", "/reviews/rebuttal", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench", "/wiki")
         if r not in ("/scan", "/checkpoints", "/triage", "/links/decide", "/ask", "/runs") + RESEARCH:
             if r in gets or r in ("/events", "/analyze", "/export", "/file", "/raw"):
                 raise ApiError(405, "method_not_allowed", "use GET")
@@ -764,6 +764,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(need("set_feedback_answer")(txt("id", True), body["text"], body.get("reply") is True))
                 if r == "/reviews/todos":
                     return self._json(need("feedback_todos")(txt("id", True)))
+                if r == "/reviews/notes":      # S71: the researcher's own notes on an issue (never compiled, never sent to Claude)
+                    if not isinstance(body.get("text"), str):
+                        raise ApiError(400, "bad_request", "text must be a string")
+                    return self._json(need("set_feedback_notes")(txt("id", True), body["text"]))
+                if r == "/reviews/rebuttal":   # S71: rebuttal settings, the general comment, a reviewer's opening lines
+                    return self._json(need("set_rebuttal")({k: v for k, v in body.items() if k in ("venue", "closes", "limit", "links", "escape", "general", "opening", "review")}))
                 if r == "/reviews/remove":
                     return self._json(need("remove_review")(txt("id", True)))
                 if r == "/reviews/sound":
