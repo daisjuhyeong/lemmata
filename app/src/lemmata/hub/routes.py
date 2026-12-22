@@ -410,6 +410,7 @@ class HubHandler(Handler):
             st = {"ok": True, "hub": True, "version": __version__, "authenticated": bool(dev),
                   "mode": "public" if pub else "private", "public_url": c.get("public_url") if dev and self._is_admin(dev) else None,
                   "signup": c.get("signup", "owner") if pub else None,
+                  "invited": bool(pub and hub.gh.invited(q.get("invite"))),     # S73: this browser came through the owner's invite link
                   "paired": bool(dev) if pub else bool(hub.auth.devices()), "github_connected": bool(acct) if dev else (False if pub else bool(hub.gh.stored())),
                   "github_configured": bool(c.get("github_client_id")),
                   "github_web_login": bool(pub and hub.gh.web_ready()),      # S56: one-click "Sign in with GitHub"
@@ -461,7 +462,7 @@ class HubHandler(Handler):
             if not hub.allow("login", 30):
                 raise ApiError(429, "busy", "Too many sign-ins right now. Try again in a minute.")
             flow = "web_" + secrets.token_urlsafe(24)
-            out = hub.gh.start(flow, private=body.get("private_repos", True) is not False)
+            out = hub.gh.start(flow, private=body.get("private_repos", True) is not False, invite=body.get("invite"))
             out["flow"] = flow
             return self._json(out)
         if (method, r) == ("GET", "/login/poll"):
@@ -488,7 +489,7 @@ class HubHandler(Handler):
                 raise ApiError(429, "busy", "Too many sign-ins right now. Try again in a minute.")
             sdev, _ = self._session()
             expect = (sdev or {}).get("user") if q.get("reconnect") == "1" else None
-            state, url = hub.gh.web_start(c["public_url"].rstrip("/") + "/api/hub/login/callback", expect=expect)
+            state, url = hub.gh.web_start(c["public_url"].rstrip("/") + "/api/hub/login/callback", expect=expect, invite=q.get("invite"))
             return self._send(302, b"", "text/plain; charset=utf-8",
                               {"Location": url, "Set-Cookie": "%s=%s; HttpOnly; Secure; SameSite=Lax; Path=/api/hub/login; Max-Age=600" % (STATE_COOKIE, state)})
         if (method, r) == ("GET", "/login/callback"):
