@@ -30,6 +30,7 @@ DEFAULTS = {
     "public_url": None,          # e.g. https://mac-mini.tailnet-name.ts.net  (set on the Mac mini only, never over HTTP)
     "signup": "owner",           # owner | invite | open
     "allowed_users": [],         # GitHub logins admitted when signup = invite
+    "invite_code": None,         # S73: whoever arrives with ?invite=<code> may sign in while signup = invite; None = no link
     "max_users": 50,
     "max_projects_per_user": 5,
     # self-update (S10). Set only by `lemmata hub autoupdate install` on the Mac mini, never over HTTP.
@@ -115,6 +116,6 @@ class Config:
 
     def update(self, **kw):
         c = read_json(self.data.config_path, {}) or {}
-        c.update({k: v for k, v in kw.items() if v is not None or k in ("owner", "public_url", "update_webhook", "update_on_failure", "github_app_slug")})
+        c.update({k: v for k, v in kw.items() if v is not None or k in ("owner", "public_url", "update_webhook", "update_on_failure", "github_app_slug", "invite_code")})
         write_private(self.data.config_path, json.dumps(c, indent=1) + "\n")
         return self.load()

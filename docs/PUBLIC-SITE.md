@@ -29,6 +29,7 @@ uv run lemmata hub config --invite their-github-name --invite another-name     #
 uv run lemmata hub uninstall && uv run lemmata hub install
 ```
 - `--signup invite` (default once a public URL is set): only you and the GitHub names you invited.
+- `--invite-link new` (S73): prints one link, `https://<address>/?invite=<code>`. Whoever opens it can sign in without being added by name, up to `--max-users`; everyone else is still turned away. `--invite-link <code>` sets a code you already put on a page, `--invite-link new` again replaces the link, `--invite-link off` ends it. People who already joined keep their accounts. It takes effect at once, without a restart. Anyone the link is passed on to can use it too.
 - `--signup open`: anyone with the link, up to `--max-users` (default 50). Each person can have 5 projects.
 - `--public-url off`: private again. Also run `tailscale funnel reset`.
 
@@ -67,6 +68,7 @@ Their Claude Code then reads their Lemmata projects (claims, timeline, experimen
 | "host not allowed" on the public address | `public_url` does not match the address in the browser, or the hub was not restarted | repeat step 3 with the exact address |
 | The public address shows the pairing-code page | same as above | same |
 | "This Lemmata site is invite-only" | their GitHub name is not on the list | `lemmata hub config --invite name`, restart |
+| "invite-only" although they used the invite link | the link was replaced or ended, or they opened the bare address | send the current link (`lemmata hub config` shows `invite_code`) |
 | Hub refuses to start: "Tailscale Funnel exposes port…" | Funnel is on but no `public_url` is set | set it (step 3) or `tailscale funnel reset` |
 | An organisation repository is missing from the list | the organisation restricts OAuth apps | an org owner approves "Lemmata (Juhyeong)", then "Refresh the list from GitHub" |
 
