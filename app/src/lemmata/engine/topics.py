@@ -17,6 +17,7 @@ writes a position, a reply or a note. A status is computed, never set by hand.
 import hashlib
 import re
 
+from . import runs as runsmod
 from . import texout
 from .errors import BadRequest, NotFound
 
@@ -26,6 +27,7 @@ VERDICTS = {"holds": "The conclusion holds", "exception": "It holds, with an exc
 PROOF = {"paper": "In the paper", "code": "In the code", "result": "In a result file", "run": "Needs a run", "opinion": "Opinion or argument"}
 CHECKS = (("understood", "Understood"), ("position", "My position"), ("answers", "Answers the ask"), ("proven", "Proven"), ("consistent", "Consistent"))
 MAX_TOPICS, MAX_ASKS, MAX_RUNS = 60, 40, 20
+MAX_LOGGED, LOG_SHOWN, LOG_SEARCHED = 20, 60, 400       # logged runs tied to one entry; offered on the page; searched for a number
 
 
 def _clean(s, n):
@@ -207,8 +209,8 @@ def _one_of(body, k, allowed):
     return v
 
 
-def change(store, body, at):
-    """One change to the board. body["op"] says which."""
+def change(store, body, at, log=()):
+    """One change to the board. body["op"] says which. log: the project's logged runs (engine/runs.py view rows), newest first."""
     if not isinstance(body, dict):
         raise BadRequest("the change must be an object")
     op, have = body.get("op"), parts_of(store)
@@ -301,8 +303,19 @@ def change(store, body, at):
         else:
             if len(t["runs"]) >= MAX_RUNS:
                 raise BadRequest("at most %d runs in a topic" % MAX_RUNS)
-            r = {"claim": _clean(_txt(body, "claim", 300, True), 300), "change_mind": "", "result": "", "verdict": None, "exception": "", "at": at}
-        new = dict(r)
+            r = {"logged": [], "claim": _clean(_txt(body, "claim", 300, True), 300), "change_mind": "", "result": "", "verdict": None, "exception": "", "at": at}
+        new = dict(r, logged=list(r.get("logged") or []))
+        if body.get("link") is not None:         # S75: tie a run from the log; its result file fills in, its numbers are read live
+            row = next((x for x in log if x["run_id"] == body["link"]), None)
+            if row is None:
+                raise NotFound("that run is not in the log")
+            if row["run_id"] not in new["logged"]:
+                if len(new["logged"]) >= MAX_LOGGED:
+                    raise BadRequest("at most %d logged runs for one claim" % MAX_LOGGED)
+                new["logged"].append(row["run_id"])
+            new["result"] = new["result"] or _clean(_result_of(row), 300)
+        if body.get("unlink") is not None:
+            new["logged"] = [x for x in new["logged"] if x != body["unlink"]]
         for k, n in (("claim", 300), ("change_mind", 300), ("result", 300), ("exception", 400)):
             if k in body:
                 new[k] = _clean(_txt(body, k, n, k == "claim"), n)
@@ -356,7 +369,59 @@ def _answer(p):
     return ((p.get("answer") or {}).get("text") or "").strip() or ((p.get("reply") or "").strip() if p.get("reply_ok") else "")
 
 
-def proof_rows(p, pool):
+def _result_of(row):
+    """What a logged run gives as its result: a result file the hub tracks, any file it wrote, else the run itself."""
+    fs = [x["path"] for x in row.get("tracked") or []] or [a["path"] for a in row.get("artifacts") or []]
+    return fs[0] if fs else "run " + row["run_id"]
+
+
+def _brief_run(r):
+    return {"id": r["run_id"], "command": _clean(r.get("command") or "", 200) or "Results watcher: " + _result_of(r), "time": r.get("time") or "", "host": r.get("host"), "state": r.get("state"),
+            "sha": (r.get("git_sha") or "")[:7], "metrics": dict(list((r.get("metrics") or {}).items())[:12]), "files": [a["path"] for a in r.get("artifacts") or []][:4]}
+
+
+def linked_numbers(rows):
+    """Numbers of the linked runs that finished: [(value, where it is from)], with the mean of a metric over several runs."""
+    ok = [r for r in rows if r.get("state") != "failed"]
+    out, by = [], {}
+    for r in ok:
+        for k, v in (r.get("metrics") or {}).items():
+            out.append((v, "%s of a linked run" % k))
+            by.setdefault(k, []).append(v)
+    out += [(sum(vs) / len(vs), "mean %s of %d linked runs" % (k, len(vs))) for k, vs in by.items() if len(vs) > 1]
+    return out
+
+
+class LogIndex:
+    """Which logged runs hold a printed number, compared at its printed precision (a percentage may be a share)."""
+
+    def __init__(self, log):
+        self.rows = [r for r in log if r.get("metrics") and r.get("state") != "failed"][:LOG_SEARCHED]
+        self.at = {}
+
+    def runs(self, lit):
+        dec = len(lit.split(".", 1)[1]) if "." in lit else 0
+        if dec not in self.at:
+            d = self.at[dec] = {}
+            for i, r in enumerate(self.rows):
+                for v in r["metrics"].values():
+                    for x in (v, v * 100):
+                        d.setdefault("%.*f" % (dec, abs(x)), set()).add(i)
+        return self.at[dec].get(lit, set())
+
+    def holding(self, nums):
+        """(the newest run that holds the most of these numbers, how many), or None. A table often comes from several runs, so one run
+        need not hold them all. One short number is in many runs by chance, so it is not enough."""
+        hits = {}
+        for n in dict.fromkeys(nums):
+            for i in self.runs(n):
+                hits.setdefault(i, []).append(n)
+        good = [i for i, ns in hits.items() if len(ns) > 1 or len(ns[0].partition(".")[2]) >= 3]
+        best = min(good, key=lambda i: (-len(hits[i]), i), default=None)
+        return None if best is None else (self.rows[best], len(hits[best]))
+
+
+def proof_rows(p, pool, linked=(), index=None):
     """Every unit of a reply that states a fact, with what it rests on. Thanks, plain agreement, questions and promises are left
     out (promises have their own list). A cited [@evidence] proves its sentence; numbers found in the project's results or paper
     are said to be found there; a sentence whose numbers are all in a table of the same reply rests on that table; a sentence that
@@ -376,6 +441,10 @@ def proof_rows(p, pool):
                 continue
         row = {"key": k, "kind": u["kind"], "text": _clean(t, 400) if u["kind"] == "sentence" else "Table: " + " | ".join(u["rows"][0] if u["rows"] else [])[:200], "point": p["id"], "label": None, "auto": False, "why": ""}
         missing = [n for n in nums if not texout.held(n, pool)]
+        from_run = [(n, src) for n in missing for src in [next((s for v, s in linked if texout.held(n, (abs(v),))), None)] if src]
+        missing = [n for n in missing if n not in dict(from_run)]
+        if missing:
+            from_run = []            # the sentence is proven only when every number is found
         row["missing"] = missing[:6]
         got = [cites[m.group(1).strip()] for m in CITE.finditer(t) if m.group(1).strip() in cites]
         if k in labels:
@@ -383,6 +452,8 @@ def proof_rows(p, pool):
         elif got:
             src = got[0].get("src")
             row.update(label=src if src in PROOF else "paper", auto=True, why="cites " + ", ".join(c["name"] for c in got[:3]))
+        elif nums and any(len(n.partition(".")[2]) >= 2 for n in nums) and from_run:
+            row.update(label="result", auto=True, why="from your log: " + ", ".join("%s is the %s" % x for x in from_run[:3]))
         elif nums and not missing and any(len(n.split(".")[-1]) >= 2 for n in nums if "." in n):
             row.update(label="result", auto=True, why="its numbers are in your results or the paper")
         elif u["kind"] == "sentence" and nums and all(n in tables for n in nums):
@@ -390,6 +461,9 @@ def proof_rows(p, pool):
             row["missing"] = missing = []
         elif u["kind"] == "sentence" and not is_fact(t):
             row.update(label="opinion", auto=True, why="names no number, result or setting; change this if it states one")
+        hit = index.holding(missing) if index and missing else None
+        if hit:
+            row["found"] = {"id": hit[0]["run_id"], "command": _brief_run(hit[0])["command"], "n": hit[1], "of": len(set(missing))}
         if missing:
             row["why"] = (row["why"] + "; " if row["why"] else "") + "%s not in your results or the paper" % ", ".join(missing[:4])
         out.append(row)
@@ -406,7 +480,8 @@ def _check(done, total, todo):
     return {"ok": not todo and total > 0, "done": done, "total": total, "todo": todo}
 
 
-def check_topic(t, have, pool, findings, claims_done):
+def check_topic(t, have, pool, findings, claims_done, by_run=None, index=None):
+    by_run = by_run or {}
     asks = [dict(a, reviewer=have[(a["review"], a["part"])]["reviewer"], text=have[(a["review"], a["part"])]["text"],
                  point=have[(a["review"], a["part"])]["point"]["id"], aside=have[(a["review"], a["part"])]["point"].get("state") == "dismissed")
             for a in t["asks"] if (a["review"], a["part"]) in have]
@@ -431,11 +506,19 @@ def check_topic(t, have, pool, findings, claims_done):
     C["answers"] = _check(linked, n, ("%d of %d ask%s %s no reply yet" % (len(no_reply), n, "" if n == 1 else "s", "has" if len(no_reply) == 1 else "have") if no_reply else
                                       "%d of %d ask%s not tied to a sentence" % (n - linked, n, "" if n == 1 else "s")) if linked < n else "")
     C["answers"]["slow"] = slow
-    rows = [r for pid in pts for r in proof_rows(pmap[pid], pool)]
+    tied = {x: by_run[x] for r in t["runs"] for x in r.get("logged") or [] if x in by_run}
+    rows = [r for pid in pts for r in proof_rows(pmap[pid], pool, linked_numbers(tied.values()), index)]
+    runs = [dict(r, log=[_brief_run(tied[x]) if x in tied else {"id": x, "state": "gone", "metrics": {}, "files": [], "command": "", "time": ""} for x in r.get("logged") or []]) for r in t["runs"]]
+    for r in runs:                   # the same command was run again after the ones tied here
+        cmds = {tied[x].get("command"): tied[x].get("time") or "" for x in sorted(r.get("logged") or [], key=lambda x: (tied.get(x) or {}).get("time") or "") if x in tied and tied[x].get("command")}
+        r["newer"] = next((_brief_run(x) for x in by_run.values() if x.get("command") in cmds and x["run_id"] not in r["logged"] and x.get("kind") == "experiment"
+                           and (x.get("time") or "") != cmds[x["command"]] and runsmod.newer(x.get("time"), cmds[x["command"]])), None)
+    failed = [r for r in runs if r["log"] and all(x["state"] in ("failed", "gone") for x in r["log"]) and any(x["state"] == "failed" for x in r["log"])]
     need = [r for r in rows if not r["label"]]
     open_runs = [r for r in t["runs"] if not r.get("verdict")]
     wants_run = [r for r in rows if r["label"] == "run"]
     todo = ("no reply to prove yet" if no_reply and not rows else "%d sentence%s with nothing behind %s" % (len(need), "" if len(need) == 1 else "s", "it" if len(need) == 1 else "them") if need else
+            "%d linked run%s failed: link one that finished" % (len(failed), "" if len(failed) == 1 else "s") if failed else
             "%d run%s without a verdict" % (len(open_runs), "" if len(open_runs) == 1 else "s") if open_runs else
             "%d sentence%s a run: add it" % (len(wants_run), " needs" if len(wants_run) == 1 else "s need") if wants_run and not t["runs"] else "")
     C["proven"] = {"ok": not todo and not no_reply and n > 0, "done": len(rows) - len(need), "total": len(rows), "todo": todo or ("some asks have no reply yet" if no_reply else "")}
@@ -451,7 +534,7 @@ def check_topic(t, have, pool, findings, claims_done):
     if aside:
         C = {k: {"ok": True, "done": 0, "total": 0, "todo": ""} for k, _w in CHECKS}
     first = next((k for k, _w in CHECKS if not C[k]["ok"]), None)
-    return dict(t, asks=asks, checks=C, at_check=first, status="Set aside" if aside else "Ready" if first is None else dict(CHECKS)[first] + ": " + (C[first]["todo"] or "nothing here yet"),
+    return dict(t, asks=asks, runs=runs, checks=C, at_check=first, status="Set aside" if aside else "Ready" if first is None else dict(CHECKS)[first] + ": " + (C[first]["todo"] or "nothing here yet"),
                 reviewers=list(dict.fromkeys(a["reviewer"] for a in asks)), proof=rows, findings=[f["key"] for f in mine], claims_done=[c["key"] for c in claims],
                 exceptions=[{"run": r["id"], "claim": r["claim"], "text": r["exception"]} for r in t["runs"] if r.get("verdict") == "exception"], worked=worked(t))
 
@@ -577,13 +660,14 @@ def _in(quote, text):
     return len(q) >= 8 and q in re.sub(r"\s+", " ", text or "")
 
 
-def view(store, pool):
+def view(store, pool, log=()):
     have = parts_of(store)
     if not have:
         return None
     ds, pr = differences(store), promises(store)
     done = [x for x in pr if x["kind"] == "done"]
-    rows = [check_topic(t, have, pool, ds, done) for t in topics(store)]
+    by_run, index = {r["run_id"]: r for r in log}, LogIndex(log)
+    rows = [check_topic(t, have, pool, ds, done, by_run, index) for t in topics(store)]
     rows.sort(key=lambda t: (SIGNIFICANCE.index(t["significance"]), -len(t["reviewers"])))
     placed = {(a["review"], a["part"]) for t in topics(store) for a in t["asks"]}
     prop = store.get("topic_proposal")
@@ -592,6 +676,7 @@ def view(store, pool):
                          "missing": [{k: x[k] for k in ("review", "reviewer", "label", "text")} for key, x in have.items() if key not in placed]},
             "parts": [{k: x[k] for k in ("review", "reviewer", "label")} for x in have.values()],
             "answers": {pid: [u["text"] for u in units(_answer(p))] for pid, p in {x["point"]["id"]: x["point"] for x in have.values()}.items() if _answer(p)},
+            "log": [_brief_run(r) for r in log if r.get("kind") == "experiment"][:LOG_SHOWN],
             "differences": ds, "promises": pr, "ready": sum(t["at_check"] is None for t in rows),
             "proposal": {"at": prop["at"], "topics": [{"title": g["title"], "significance": g["significance"], "asks": len(g["asks"]),
                                                        "reviewers": list(dict.fromkeys(have[(a["review"], a["part"])]["reviewer"] for a in g["asks"] if (a["review"], a["part"]) in have))} for g in prop["topics"]]} if prop else None}
