@@ -89,3 +89,4 @@ last_reviewed: 2026-11-02
 - [S73-01 handoff: one invite link for sign-up](sprints/S73/S73-01-handoff.md)
 - [S74-01 handoff: topics across reviewers with five checks, on Feedback](sprints/S74/S74-01-handoff.md)
 - [S75-01 handoff: the topic board reads the run log](sprints/S75/S75-01-handoff.md)
+- [S76-01 handoff: the survey atlas, one taxonomy from the table, the notes and the model list](sprints/S76/S76-01-handoff.md)
