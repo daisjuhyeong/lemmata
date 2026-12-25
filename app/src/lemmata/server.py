@@ -556,7 +556,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method_not_allowed", "use POST")
             raise ApiError(404, "not_found", "unknown route")
         # POST
-        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/reviews/plan", "/reviews/leave", "/reviews/accept", "/reviews/group", "/reviews/answer", "/reviews/todos", "/reviews/notes", "/reviews/rebuttal", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/survey/atlas", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench", "/wiki", "/wiki/notes")
+        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/reviews/plan", "/reviews/leave", "/reviews/accept", "/reviews/group", "/reviews/answer", "/reviews/todos", "/reviews/notes", "/reviews/rebuttal", "/reviews/topics", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench", "/wiki", "/wiki/notes", "/survey/atlas")
         if r not in ("/scan", "/checkpoints", "/triage", "/links/decide", "/ask", "/runs") + RESEARCH:
             if r in gets or r in ("/events", "/analyze", "/export", "/file", "/raw"):
                 raise ApiError(405, "method_not_allowed", "use GET")
@@ -777,6 +777,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(need("set_feedback_notes")(txt("id", True), body["text"]))
                 if r == "/reviews/rebuttal":   # S71: rebuttal settings, the general comment, a reviewer's opening lines
                     return self._json(need("set_rebuttal")({k: v for k, v in body.items() if k in ("venue", "closes", "limit", "links", "escape", "general", "opening", "review")}))
+                if r == "/reviews/topics":     # S74: one change to the topic board (body.op says which)
+                    return self._json(need("set_topics")({k: v for k, v in body.items() if k != "project"}))
                 if r == "/reviews/remove":
                     return self._json(need("remove_review")(txt("id", True)))
                 if r == "/reviews/sound":
