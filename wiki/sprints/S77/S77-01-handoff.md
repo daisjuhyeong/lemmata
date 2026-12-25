@@ -20,9 +20,9 @@ again for every issue.
 ## Checked
 - A made-up project with 250 generated code files (70,000 lines) and 17 issues: 25.5 s before, 1.3 s the first time and 0.7 s after that.
   The whole answer of `Engine.reviews()` was identical before and after (same hash, times left out).
+- On a copy of the real project on the Mac mini: 34.8 s before, 5.8 s the first time after a scan and 0.8 s after that, identical answer.
 - `app/tests/test_feedback_trace.py` (words, pairs, numbers; one index per scan).
 
 ## Limits
-- Not yet timed on the Mac mini. About 7 s of the profiled 100 s are other steps (notation, result tables) and are unchanged, except
-  the result numbers.
+- The first view after a scan still takes about 6 s in that project.
 - Between a file change and the next scan, the code matches come from the last scan.
