@@ -157,8 +157,8 @@ function wkGroundBanner() {
    folds them into the claim, experiment, decision, method and dataset pages they are about (claims and decisions wait for you). */
 const WK_NOTE_STATE = { new: ['Not read yet', 'look'], changed: ['Changed, not read yet', 'look'], waiting: ['A page waits for you', 'look'], read: ['In the wiki', 'fine'] };
 async function wkAddNotes(files) {
-  const list = Array.from(files || []).filter(f => /\.(md|markdown|txt)$/i.test(f.name));
-  if (!list.length) { toast('Pick Markdown files (.md, .markdown or .txt).'); return; }
+  const list = Array.from(files || []).filter(f => /\.(md|markdown|txt|csv)$/i.test(f.name));
+  if (!list.length) { toast('Pick Markdown files (.md, .markdown or .txt) or a table (.csv).'); return; }
   let ok = 0, last = null;
   for (const f of list) {
     if (f.size > 1024 * 1024) { toast(f.name + ' is over 1 MB; split it into several files.'); continue; }
@@ -166,18 +166,18 @@ async function wkAddNotes(files) {
     const r = await rxPost('/api/wiki/notes', { action: 'add', name: f.name, text }, null);
     if (r) { ok++; last = r; }
   }
-  if (last) { RX.wiki = last; renderPage(true); renderLeft(); }
+  if (last) { RX.wiki = last; if (typeof atLoad === 'function') await atLoad(); renderPage(true); renderLeft(); }
   if (ok) toast(ok === 1 ? 'Note added. Claude reads it on the next wiki update.' : ok + ' notes added. Claude reads them on the next wiki update.');
 }
 function wkNotesBox(D) {
   const N = D.notes || [], unread = N.filter(n => n.state === 'new' || n.state === 'changed').length;
   const help = rxHelp('wk-notes', 'Drop Markdown notes here: meeting notes, ideas, a summary of a paper, an exported Notion page. Lemmata keeps each file on your hub (replacing a file with the same name). When the wiki updates (the button, or each night), your own Claude reads every new or changed note and works it into the pages it is about: a result or open issue into that claim or experiment, a choice and its reason into a decision page. Claim and decision pages still wait for you. Where a note disagrees with the paper, code or results, the page says both; it does not pick one.');
-  const input = h('input', { type: 'file', accept: '.md,.markdown,.txt,text/markdown,text/plain', multiple: 'multiple', class: 'wk-note-input', style: 'display:none', onchange: ev => { wkAddNotes(ev.target.files); ev.target.value = ''; } });
+  const input = h('input', { type: 'file', accept: '.md,.markdown,.txt,.csv,text/markdown,text/plain,text/csv', multiple: 'multiple', class: 'wk-note-input', style: 'display:none', onchange: ev => { wkAddNotes(ev.target.files); ev.target.value = ''; } });
   const drop = h('div', { class: 'wk-drop', tabindex: '0', role: 'button', 'aria-label': 'Add Markdown notes',
     onclick: () => input.click(), onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); input.click(); } },
     ondragover: ev => { ev.preventDefault(); ev.currentTarget.classList.add('over'); }, ondragleave: ev => ev.currentTarget.classList.remove('over'),
     ondrop: ev => { ev.preventDefault(); ev.currentTarget.classList.remove('over'); wkAddNotes(ev.dataTransfer.files); } },
-    h('b', null, 'Drop .md files here'), h('span', { class: 'muted small' }, ' or click to pick them'), input);
+    h('b', null, 'Drop .md or .csv files here'), h('span', { class: 'muted small' }, ' or click to pick them'), input);
   const rows = N.map(n => {
     const st = WK_NOTE_STATE[n.state] || WK_NOTE_STATE.new;
     return h('tr', null, h('td', null, h('b', null, n.title), h('div', { class: 'muted small mono' }, n.file + (n.updated_at ? ' · ' + absTime(n.updated_at) : ''))),

@@ -50,7 +50,7 @@ LOC_KINDS = ("path", "ssh")
 NOTES_ID = "notes"          # S72: the built-in location that holds the Markdown notes the researcher adds in Lemmata
 NOTES_DIR = "notes"
 NOTES_META = "notes.json"
-NOTE_EXT = (".md", ".markdown", ".txt")
+NOTE_EXT = (".md", ".markdown", ".txt", ".csv")      # S76: .csv for a table exported from Notion or a spreadsheet
 MAX_NOTE_BYTES = 1024 * 1024
 MAX_NOTES = 500
 LOC_ROLES = ("results", "data", "logs", "notes", "code", "other")
@@ -191,7 +191,7 @@ def remove_location(hub, lid):
 
 
 def notes_location():
-    return {"id": NOTES_ID, "kind": "notes", "role": "notes", "include": ["*.md", "*.markdown", "*.txt"], "exclude": [],
+    return {"id": NOTES_ID, "kind": "notes", "role": "notes", "include": ["*.md", "*.markdown", "*.txt", "*.csv"], "exclude": [],
             "note": "Markdown notes you added in Lemmata"}
 
 
@@ -294,7 +294,7 @@ def add_note(hub, name, text, by="you", replace=True):
     """Store one note. -> its file name. The same name replaces the earlier note (its pages then turn stale)."""
     if not isinstance(text, str) or not text.strip():
         raise BadRequest("the note is empty")
-    data = text.replace("\r\n", "\n").encode("utf-8")
+    data = text.lstrip("\ufeff").replace("\r\n", "\n").encode("utf-8")
     if len(data) > MAX_NOTE_BYTES:
         raise BadRequest("a note can be at most 1 MB of text; split it into several files")
     if "\x00" in text:
@@ -375,7 +375,7 @@ def notes_status(hub, pages, sources):
         except OSError:
             text = ""
         m = meta.get(p.name) or {}
-        out.append({"file": p.name, "id": sid, "name": m.get("name") or p.name, "title": _note_title(text, p.name),
+        out.append({"file": p.name, "id": sid, "name": m.get("name") or p.name, "title": (m.get("name") or p.name) if p.suffix.lower() == ".csv" else _note_title(text, p.name),
                     "added_at": m.get("added_at"), "updated_at": m.get("updated_at"), "bytes": p.stat().st_size,
                     "state": "new" if not by else "changed" if old else "waiting" if waiting else "read", "pages": by})
     return out

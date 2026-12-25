@@ -39,6 +39,7 @@ from . import since as sincemod
 from . import study as studymod
 from . import survey as surveymod
 from . import taxcheck as taxmod
+from . import atlas as atlasmod
 from . import csur as csurmod
 from . import venue as venuemod
 from . import board as boardmod
@@ -1274,6 +1275,33 @@ class Engine:
             self.hub.write_json(taxmod.MARKS_STORE, mk)
             return self.survey_taxonomy()
         raise BadRequest("action must be look or mark")
+
+    # ---- the survey atlas (S76): the taxonomy as every source tells it (notes, table exports, model lists, the confirmed map)
+    def survey_atlas(self):
+        notes = {}
+        d = wikimod.notes_dir(self.hub)
+        for p in sorted(d.iterdir()) if d.is_dir() else []:
+            if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in wikimod.NOTE_EXT:
+                text = self._read_small(p)
+                if text:
+                    notes[p.name] = text
+        lists, _ = self._survey_lists(self._ensure())
+        out = atlasmod.build(notes, lists, surveymod.load_map(self.hub)["confirmed"])
+        marks = (self.hub.read_json(atlasmod.MARKS_STORE, None) or {}).get("marks") or {}
+        for k in ("unwritten", "unplaced", "differs", "recheck", "flags"):
+            surveymod.apply_marks(out[k], marks)
+        return dict(out, counts=atlasmod.counts(out))
+
+    def survey_atlas_act(self, action, row=None, state=None):
+        """mark: a row fixed (dealt with), leave (right as it is), or open again."""
+        if action != "mark":
+            raise BadRequest("action must be mark")
+        mk = self.hub.read_json(atlasmod.MARKS_STORE, None)
+        if not isinstance(mk, dict) or not isinstance(mk.get("marks"), dict):
+            mk = {"schema": "lemmata.survey.atlas.marks/1", "marks": {}}
+        surveymod.mark(mk, row, state, now_iso())
+        self.hub.write_json(atlasmod.MARKS_STORE, mk)
+        return self.survey_atlas()
 
     def survey_act(self, action, rev=None, row=None, state=None):
         """baseline (compare with this version) | mark (a row fixed, leave or open) | confirm (this version is right)."""

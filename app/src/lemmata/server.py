@@ -263,6 +263,7 @@ class App:
         html = html.replace('<script src="research.js"></script>', "<script>\n%s\n</script>" % esc_script(rjs))
         html = html.replace('<script src="reviews.js"></script>', "<script>\n%s\n</script>" % esc_script((WEB / "reviews.js").read_text(encoding="utf-8")))      # S49
         html = html.replace('<script src="wiki.js"></script>', "<script>\n%s\n</script>" % esc_script((WEB / "wiki.js").read_text(encoding="utf-8")))      # S59
+        html = html.replace('<script src="atlas.js"></script>', "<script>\n%s\n</script>" % esc_script((WEB / "atlas.js").read_text(encoding="utf-8")))      # S76
         html = html.replace('<script src="record.js"></script>', "<script>\n%s\n</script>" % esc_script((WEB / "record.js").read_text(encoding="utf-8")))      # S47-04
         html = html.replace('<script src="app.js"></script>',
                             '<script type="application/json" id="lemmata-snapshot">%s</script>\n<script>\n%s\n</script>' % (data, esc_script(js)))
@@ -453,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/project": eng.project, "/graph": eng.graph, "/findings": eng.findings, "/alarms": eng.alarms,
                 "/checkpoints": eng.checkpoints, "/triage": eng.triage,
                 "/claims": need("claims"), "/timeline": need("timeline"), "/ledger": need("ledger"), "/tasks": need("tasks"), "/reviews": need("reviews"), "/tree": need("tree"), "/notation": need("notation"), "/experiments": need("experiments"), "/setup": need("setup"), "/todo": need("todo"), "/map": need("project_map"), "/brief": need("brief"), "/runs": need("runs"), "/plans": need("plans"), "/bench": need("bench"), "/hypothesis": need("hypothesis"),
-                "/study": need("study"), "/survey": need("survey"), "/survey/map": need("survey_map"), "/survey/taxonomy": need("survey_taxonomy"), "/survey/roadmap": need("survey_roadmap"), "/readiness": lambda: dict(need("venue")(), research=self._research_info()), "/agent": self._agent_info, "/readiness/brief": need("venue_brief"), "/survey/brief": lambda: need("survey_brief")(q.get("page") or 1), "/numbers": need("numbers"), "/numbers/brief": need("numbers_brief"),
+                "/study": need("study"), "/survey": need("survey"), "/survey/map": need("survey_map"), "/survey/taxonomy": need("survey_taxonomy"), "/survey/atlas": need("survey_atlas"), "/survey/roadmap": need("survey_roadmap"), "/readiness": lambda: dict(need("venue")(), research=self._research_info()), "/agent": self._agent_info, "/readiness/brief": need("venue_brief"), "/survey/brief": lambda: need("survey_brief")(q.get("page") or 1), "/numbers": need("numbers"), "/numbers/brief": need("numbers_brief"),
                 "/baselines": need("baselines"), "/baselines/brief": need("baselines_brief"), "/related": need("related"), "/latex": need("latex"), "/notion": need("notion"),
                 "/wiki": need("wiki"), "/wiki/lint": need("wiki_lint")}
         if method == "GET":
@@ -555,7 +556,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method_not_allowed", "use POST")
             raise ApiError(404, "not_found", "unknown route")
         # POST
-        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/reviews/plan", "/reviews/leave", "/reviews/accept", "/reviews/group", "/reviews/answer", "/reviews/todos", "/reviews/notes", "/reviews/rebuttal", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench", "/wiki", "/wiki/notes")
+        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/reviews/plan", "/reviews/leave", "/reviews/accept", "/reviews/group", "/reviews/answer", "/reviews/todos", "/reviews/notes", "/reviews/rebuttal", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/survey/atlas", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench", "/wiki", "/wiki/notes")
         if r not in ("/scan", "/checkpoints", "/triage", "/links/decide", "/ask", "/runs") + RESEARCH:
             if r in gets or r in ("/events", "/analyze", "/export", "/file", "/raw"):
                 raise ApiError(405, "method_not_allowed", "use GET")
@@ -621,6 +622,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(need("venue_act")(txt("action", True), txt("preset"), txt("venue"), txt("track"), txt("row"), txt("state")))
                 if r == "/survey/taxonomy":   # S39: look for recent work on OpenAlex now, or mark a taxonomy row
                     return self._json(need("survey_taxonomy_act")(txt("action", True), txt("row"), txt("state")))
+                if r == "/survey/atlas":      # S76: mark a row of the survey atlas dealt with, right as it is, or open again
+                    return self._json(need("survey_atlas_act")(txt("action", True), txt("row"), txt("state")))
                 if r == "/survey":       # S37: compare with a version, mark a row fixed or leave as is, or confirm this version
                     return self._json(need("survey_act")(txt("action", True), txt("rev"), txt("row"), txt("state")))
                 if r == "/numbers":      # S29: propose a list of key numbers, or confirm / discard the proposal, or remove one

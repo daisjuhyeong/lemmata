@@ -87,3 +87,4 @@ last_reviewed: 2026-11-02
 - [S65-01 handoff: related works as roots (cited only, roles, tags and notes, links)](sprints/S65/S65-01-handoff.md)
 - [S66-01 handoff](sprints/S66/S66-01-handoff.md): related works as experiment ingredients (one role + how-used side-tag)
 - [S73-01 handoff: one invite link for sign-up](sprints/S73/S73-01-handoff.md)
+- [S76-01 handoff: the survey atlas, one taxonomy from the table, the notes and the model list](sprints/S76/S76-01-handoff.md)
