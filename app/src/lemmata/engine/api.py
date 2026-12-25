@@ -2245,12 +2245,13 @@ class Engine:
                     p["rebuttal"] = rebuttalmod.point_view(c, raw[p["id"]], places, T.get("evidence") or [], sett, similar.get(p["id"], []), now)
                 except Exception as e:      # the rebuttal side of one issue must not take the page down
                     p["rebuttal"] = {"error": "%s: %s" % (type(e).__name__, e)}
+        nums = self._result_numbers()      # read once for the compiled replies and the topic board
         try:
-            d["rebuttal"] = self._compile_rebuttal(st)
+            d["rebuttal"] = self._compile_rebuttal(st, nums)
         except Exception as e:
             d["rebuttal"] = {"error": "%s: %s" % (type(e).__name__, e), "settings": sett}
         try:        # S74: the topic board across reviewers
-            d["board"] = topicsmod.view(st, rebuttalmod.number_pool(s["G"].paper, self._result_numbers()), self.runs(1000)["runs"])
+            d["board"] = topicsmod.view(st, rebuttalmod.number_pool(s["G"].paper, nums), self.runs(1000)["runs"])
         except Exception as e:
             d["board"] = {"error": "%s: %s" % (type(e).__name__, e)}
         return d
@@ -2280,9 +2281,9 @@ class Engine:
         self.hub.write_json(reviewsmod.STORE, st)
         return {"notes": notes}
 
-    def _compile_rebuttal(self, st):
+    def _compile_rebuttal(self, st, nums=None):
         s = self._ensure()
-        return rebuttalmod.compile_all(st, s["G"].paper, getattr(s["G"], "bib_entries", None), self._result_numbers(), s["man"].get("name", self.root.name),
+        return rebuttalmod.compile_all(st, s["G"].paper, getattr(s["G"], "bib_entries", None), self._result_numbers() if nums is None else nums, s["man"].get("name", self.root.name),
                                        reviewsmod.todos_from_answer, now_iso())
 
     # S71: the researcher's notes on an issue, the rebuttal settings, Challenge my reply
