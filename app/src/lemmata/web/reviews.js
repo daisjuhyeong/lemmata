@@ -621,18 +621,39 @@ function tbAnswers(B, t) {
         h('button', { class: 'linkbtn small', onclick: () => fbOpenIssue(a.point) }, ss.length ? 'Open the reply' : 'Write the reply'))); }),
     t.checks.answers.slow.length ? h('p', { class: 'small tb-tip' }, 'Verdict first: ' + t.checks.answers.slow.map(pid => { const a = t.asks.find(x => x.point === pid); return a ? 'the reply to ' + a.reviewer + ' ' + a.part : ''; }).filter(Boolean).join(', ') + ' opens with thanks or an introduction. A reader looks for yes or no in the first sentence.') : null];
 }
+/* S75: runs from the log (VS Code terminal, results watcher, coding agent) tied to a claim on the board */
+const TB_ST = { failed: ['failed', 'fix'], uncommitted: ['uncommitted code', 'look'], 'not in github': ['commit not in GitHub', 'look'], gone: ['no longer in the log', 'ign'] };
+function tbWhen(t) { return (t || '').slice(0, 16).replace('T', ' '); }
+function tbNums(m) { return Object.entries(m || {}).slice(0, 6).map(([k, v]) => k + ' ' + (Number.isInteger(v) ? v : +v.toPrecision(4))).join(', '); }
+function tbLogOpts(B, skip) { return B.log.filter(x => !skip.includes(x.id)).map(x => [x.id, tbWhen(x.time) + ' · ' + trunc(x.command, 60) + (x.state === 'failed' ? ' · failed' : tbNums(x.metrics) ? ' · ' + trunc(tbNums(x.metrics), 40) : '')]); }
+function tbLogged(B, t, r) {
+  const post = b => tbPost(Object.assign({ op: 'run', id: t.id, run_id: r.id }, b)), opts = tbLogOpts(B, r.logged || []);
+  return h('div', { class: 'tb-logs' }, r.log.map(x => { const st = TB_ST[x.state];
+    return h('div', { class: 'tb-log small' }, h('div', null, h('code', null, trunc(x.command || x.id, 110)), h('div', { class: 'muted' }, [tbWhen(x.time), x.host, x.sha && 'commit ' + x.sha, tbNums(x.metrics) || 'no numbers logged', x.files[0]].filter(Boolean).join(' · '))),
+      st ? plainChip('', st[0], st[1]) : null, READONLY ? null : h('button', { class: 'linkbtn small', onclick: () => post({ unlink: x.id }) }, 'Unlink')); }),
+  r.newer ? h('div', { class: 'small tb-tip' }, 'You ran this command again on ' + tbWhen(r.newer.time) + (tbNums(r.newer.metrics) ? ' (' + tbNums(r.newer.metrics) + ')' : '') + '. ', READONLY ? null : h('button', { class: 'linkbtn small', onclick: () => post({ link: r.newer.id }) }, 'Link it too')) : null,
+  READONLY || !opts.length ? null : tbSelect('Link a logged run', [[null, r.log.length ? 'Link another logged run…' : 'Link a logged run…']].concat(opts), null, v => v && post({ link: v }), 'tb-wide'),
+  !B.log.length && !r.log.length ? h('span', { class: 'muted small' }, 'No runs logged yet. The VS Code extension logs what you run in its terminal.') : null);
+}
 function tbRun(B, t, r) {
   const save = (k, v) => tbPost(Object.assign({ op: 'run', id: t.id, run_id: r.id }, { [k]: v }));
   const exc = tbInput('The exception', r.exception, 'Where does it not hold?', v => save('exception', v));
   return h('div', { class: 'tb-run' }, h('div', { class: 'tb-rg' }, h('label', null, 'Claim it tests'), tbInput('Claim it tests', r.claim, '', v => v && save('claim', v)), h('label', null, 'What would change my mind'), tbInput('What would change my mind', r.change_mind, 'Write it before you run it', v => save('change_mind', v)),
+    h('label', null, 'From your run log'), tbLogged(B, t, r),
     h('label', null, 'Result'), tbInput('Result', r.result, 'File, table or run', v => save('result', v)), h('label', null, 'Exception, if any'), exc,
     h('label', null, 'Does the conclusion survive?'), h('div', { class: 'btnrow' }, tbSelect('Verdict', [[null, 'Not known yet']].concat(Object.entries(B.verdicts)), r.verdict, v => tbPost({ op: 'run', id: t.id, run_id: r.id, verdict: v, exception: exc.value.trim() })),
       READONLY ? null : h('button', { class: 'linkbtn small', onclick: () => tbPost({ op: 'run', id: t.id, run_id: r.id, remove: true }) }, 'Remove'))));
 }
+/* one click: the run goes to the entry for the same sentence or table, or a new one; the verdict stays yours */
+function tbLinkFound(t, r, a) {
+  const claim = r.kind === 'table' ? 'Table in the reply to ' + (a ? a.reviewer + ' ' + a.part : 'a reviewer') : trunc(r.text, 280), same = t.runs.find(x => x.claim === claim);
+  tbPost(Object.assign({ op: 'run', id: t.id, link: r.found.id }, same ? { run_id: same.id } : { claim }), 'Linked. Say whether the conclusion survives.');
+}
 function tbProof(B, t) {
   const need = t.proof.filter(r => !r.label), have = t.proof.filter(r => r.label);
   const row = (r, who) => { const a = t.asks.find(x => x.point === r.point);
-    return h('div', { class: 'tb-pr' + (r.label ? '' : ' need') }, h('div', null, h('div', { class: 'small' }, who === true ? h('span', { class: 'muted' }, (a ? a.reviewer + ' ' + a.part : '') + ' · ') : null, rxMathText(r.text)), r.why ? h('div', { class: 'small ' + (r.missing.length ? 'fb-warn' : 'muted') }, r.why) : null),
+    return h('div', { class: 'tb-pr' + (r.label ? '' : ' need') }, h('div', null, h('div', { class: 'small' }, who === true ? h('span', { class: 'muted' }, (a ? a.reviewer + ' ' + a.part : '') + ' · ') : null, rxMathText(r.text)), r.why ? h('div', { class: 'small ' + (r.missing.length ? 'fb-warn' : 'muted') }, r.why) : null,
+      r.found && !READONLY ? h('div', { class: 'small' }, (r.found.of > 1 ? r.found.n + ' of ' + r.found.of + ' numbers are' : 'Found') + ' in your log: ', h('code', null, trunc(r.found.command, 70)), ' ', h('button', { class: 'linkbtn small', onclick: () => tbLinkFound(t, r, a) }, 'Link this run')) : null),
       tbSelect('What this sentence rests on', [[null, r.auto ? 'Back to what Lemmata found' : 'Rests on…']].concat(Object.entries(B.proof_labels)), r.label, v => tbPost({ op: 'proof', point: r.point, key: r.key, label: v }))); };
   const claim = h('input', { type: 'text', class: 'fb-in', 'aria-label': 'New run: the claim it tests', placeholder: 'A new run: which claim does it test?' });
   const add = () => { if (claim.value.trim()) tbPost({ op: 'run', id: t.id, claim: claim.value.trim() }); };

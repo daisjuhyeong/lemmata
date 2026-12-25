@@ -12,7 +12,7 @@ from lemmata import mcp, research  # noqa: E402
 from lemmata.engine import reviews as rv  # noqa: E402
 from lemmata.engine import topics as tp  # noqa: E402
 from lemmata.engine.api import Engine  # noqa: E402
-from lemmata.engine.errors import BadRequest  # noqa: E402
+from lemmata.engine.errors import BadRequest, NotFound  # noqa: E402
 from lemmata.samples.make_feedback_demo import ISSUES, REVIEW, build  # noqa: E402
 
 REVIEW_B = """Weaknesses:
@@ -175,6 +175,64 @@ class Board(unittest.TestCase):
         B = self.e.remove_review(self.rb)["board"]
         self.assertEqual({a["review"] for t in B["topics"] for a in t["asks"]}, {self.ra})
         self.assertEqual(B["coverage"]["placed"], B["coverage"]["total"])
+
+    # S75: runs from the log
+    def log(self, i, **kw):
+        r = {"run_id": "2026-12-20T10-00-%02d_ab" % i, "source": "terminal", "command": "python eval.py --metric f1", "metrics": {"f1": 0.8123},
+             "artifacts": [{"path": "results/plain_f1.csv"}], "started": "2026-12-20T10:00:%02d+09:00" % i, "ended": "2026-12-20T10:05:%02d+09:00" % i, "exit_code": 0}
+        r.update(kw)
+        self.e.add_runs([r])
+        return r["run_id"]
+
+    def test_a_logged_run_fills_in_and_proves_its_numbers(self):
+        B, tid = self.merged()
+        self.e.set_feedback_answer(self.pid(self.ra, "W1"), "Without point adjustment TempoNet reaches 0.8123 on SMD.")
+        rid = self.log(1)
+        self.log(2, command="ls", metrics={}, artifacts=[])                         # not an experiment: not offered
+        B = self.e.reviews()["board"]
+        self.assertEqual([x["id"] for x in B["log"]], [rid])
+        row = self.topic(B, tid)["proof"][0]
+        self.assertEqual((row["label"], row["found"]["id"]), (None, rid))           # found, but the researcher links it
+        B = self.op(op="run", id=tid, claim="Order holds under plain F1", link=rid)
+        t = self.topic(B, tid)
+        self.assertEqual((t["runs"][0]["result"], t["runs"][0]["log"][0]["metrics"]), ("results/plain_f1.csv", {"f1": 0.8123}))
+        self.assertEqual((t["proof"][0]["label"], t["proof"][0]["why"]), ("result", "from your log: 0.8123 is the f1 of a linked run"))
+        self.assertIsNone(t["runs"][0]["verdict"])                                  # the verdict stays the researcher's
+        # the same command run again later is offered, and the mean of both is known
+        r2 = self.log(9, metrics={"f1": 0.8001})
+        self.assertEqual(self.topic(self.e.reviews()["board"], tid)["runs"][0]["newer"]["id"], r2)
+        self.op(op="run", id=tid, run_id=t["runs"][0]["id"], link=r2)
+        self.e.set_feedback_answer(self.pid(self.ra, "W1"), "Without point adjustment TempoNet reaches 0.8062 on average.")
+        t = self.topic(self.e.reviews()["board"], tid)
+        self.assertIsNone(t["runs"][0]["newer"])
+        self.assertIn("mean f1 of 2 linked runs", t["proof"][0]["why"])
+        # a number that is in no run stays unproven
+        self.e.set_feedback_answer(self.pid(self.ra, "W1"), "TempoNet reaches 0.8062 and GraphAD 0.7345.")
+        r = self.topic(self.e.reviews()["board"], tid)["proof"][0]
+        self.assertEqual((r["label"], r["missing"]), (None, ["0.7345"]))
+
+    def test_failed_or_unknown_runs_prove_nothing(self):
+        B, tid = self.merged()
+        self.e.set_feedback_answer(self.pid(self.ra, "W1"), "TempoNet reaches 0.8123 on SMD.")
+        self.e.set_feedback_answer(self.pid(self.rb, "W1"), "Yes, it stays first.")
+        rid = self.log(1, exit_code=1)
+        t = self.topic(self.op(op="run", id=tid, claim="c", link=rid), tid)
+        self.assertIsNone(t["proof"][0]["label"])
+        self.op(op="proof", point=t["proof"][0]["point"], key=t["proof"][0]["key"], label="result")
+        B = self.op(op="run", id=tid, run_id=t["runs"][0]["id"], verdict="holds")
+        for r in [r for r in self.topic(B, tid)["proof"] if not r["label"]]:
+            B = self.op(op="proof", point=r["point"], key=r["key"], label="paper")
+        self.assertIn("linked run failed", self.topic(B, tid)["checks"]["proven"]["todo"])
+        with self.assertRaises(NotFound):
+            self.op(op="run", id=tid, claim="c", link="nope")
+        B = self.op(op="run", id=tid, run_id=t["runs"][0]["id"], unlink=rid)
+        self.assertEqual(self.topic(B, tid)["runs"][0]["log"], [])
+
+    def test_short_numbers_are_not_searched(self):
+        ix = tp.LogIndex([{"run_id": "a", "metrics": {"f1": 0.5, "auc": 0.913}, "state": "in github"}])
+        self.assertIsNone(ix.holding(["0.5"]))
+        self.assertEqual(ix.holding(["0.50", "91.3", "0.7345"])[1], 2)
+        self.assertEqual(ix.holding(["0.913"])[0]["run_id"], "a")
 
     def test_tools_and_task(self):
         self.assertEqual(research.TASKS["topics"][1], "propose_topics")

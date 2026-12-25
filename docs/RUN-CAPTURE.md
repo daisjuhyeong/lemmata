@@ -71,6 +71,7 @@ For a job you start in tmux or with sbatch, nothing more is needed: when it writ
 ## Step 7. Daily use
 
 - Work as usual. Look at **Runs** when you need to know what you ran, on which commit, with which settings.
+- In a rebuttal, open a topic on Feedback and choose **Link a logged run**. The result file and numbers fill in, and a number in your reply that is in the log is pointed out.
 - `+changes` on a row means the run used uncommitted code. The exact patch is in `.lemmata/patches/` on that machine.
 - The weekly digest on the hub now includes a line such as "12 runs logged from the editor or the coding agent, 7 on code that is not in GitHub".
 - To stop logging in one workspace: set `lemmata.runs.capture` to `false`.

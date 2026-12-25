@@ -2222,7 +2222,7 @@ class Engine:
         except Exception as e:
             d["rebuttal"] = {"error": "%s: %s" % (type(e).__name__, e), "settings": sett}
         try:        # S74: the topic board across reviewers
-            d["board"] = topicsmod.view(st, rebuttalmod.number_pool(s["G"].paper, self._result_numbers()))
+            d["board"] = topicsmod.view(st, rebuttalmod.number_pool(s["G"].paper, self._result_numbers()), self.runs(1000)["runs"])
         except Exception as e:
             d["board"] = {"error": "%s: %s" % (type(e).__name__, e)}
         return d
@@ -2237,7 +2237,7 @@ class Engine:
     def set_topics(self, body):
         self._ensure()
         st = reviewsmod.load(self.hub)
-        topicsmod.change(st, body, now_iso())
+        topicsmod.change(st, body, now_iso(), self.runs(1000)["runs"])
         self.hub.write_json(reviewsmod.STORE, st)
         return self.reviews()
 
