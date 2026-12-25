@@ -573,6 +573,125 @@ function fbCompile(D) {
     fbSettings(D), head, h('div', { class: 'fb-cgrid' }, checks, h('div', null, vt, body)),
     h('div', { class: 'btnrow' }, h('a', { class: 'btn sm primary', href: apiUrl('/api/rebuttal.md') }, '↓ rebuttal.md'), h('span', { class: 'muted small' }, 'All reviewers in one file, one heading per comment to paste.')));
 }
+/* S74: the topic board. Reviewers share topics and ask different things about them. One row per topic; its status is the first
+   of five checks that has not passed (understood, my position, answers the ask, proven, consistent) and is computed, never set
+   by hand. Everything comes from D.board (engine/topics.py); every change is one POST to /api/reviews/topics. */
+function tbPost(body, msg) { return rvPost('/api/reviews/topics', body, msg); }
+function tbSelect(label, opts, cur, onpick, cls) {
+  const s = h('select', { class: 'rv2-sel ' + (cls || ''), 'aria-label': label, disabled: READONLY ? '' : null }, opts.map(([k, w]) => h('option', { value: k == null ? '' : k, selected: (cur || '') === (k || '') ? '' : null }, w)));
+  s.addEventListener('change', () => onpick(s.value || null));
+  return s;
+}
+function tbInput(label, value, ph, save, area) {
+  const el = h(area ? 'textarea' : 'input', { type: area ? null : 'text', rows: area ? '2' : null, class: area ? 'rx-ta tb-ta' : 'fb-in', 'aria-label': label, placeholder: ph, disabled: READONLY ? '' : null, value: area ? null : value || '' }, area ? value || '' : null);
+  el.addEventListener('change', () => { if (el.value.trim() !== (value || '')) save(el.value.trim()); });
+  return el;
+}
+const TB_SIG = [['high', 'High'], ['medium', 'Medium'], ['low', 'Low']];
+function tbDots(B, t) {
+  return h('span', { class: 'tb-dots' }, B.checks.map(c => { const k = t.checks[c.id];
+    return h('span', { class: 'tb-dot' + (k.ok ? ' ok' : t.at_check === c.id ? ' at' : ''), role: 'img', title: c.label + ': ' + (k.ok ? 'passed' : k.todo || 'not yet'), 'aria-label': c.label + (k.ok ? ' passed' : ' not passed') }, k.ok ? '✓' : ''); }));
+}
+function tbStep(t, B, i, body) {
+  const c = B.checks[i], k = t.checks[c.id];
+  return h('div', { class: 'tb-step' + (k.ok ? ' ok' : '') }, h('div', { class: 'tb-sh' }, h('span', { class: 'tb-dot' + (k.ok ? ' ok' : t.at_check === c.id ? ' at' : '') , 'aria-hidden': 'true' }, k.ok ? '✓' : String(i + 1)), h('b', null, c.label),
+    h('span', { class: 'muted small' }, k.ok ? 'passed' : k.todo || '')), body);
+}
+function tbAsks(D, B, t) {
+  const others = B.topics.filter(x => x.id !== t.id);
+  const rows = t.asks.map(a => h('div', { class: 'tb-ask' + (a.aside ? ' dim' : '') }, h('div', { class: 'tb-aw' }, h('b', null, a.reviewer), ' ', h('span', { class: 'fb-tag' }, a.part), h('div', { class: 'tb-q' }, rxMathText(a.text))),
+    h('div', null, a.aside ? h('p', { class: 'muted small' }, 'You marked this as nothing to do.') : null,
+      h('label', { class: 'tb-l' }, 'In plain words, they ask'), tbInput('What ' + a.reviewer + ' ' + a.part + ' asks', a.ask, 'What do they want to know or see?', v => tbPost({ op: 'ask', id: t.id, ask_id: a.id, ask: v }), true),
+      h('label', { class: 'tb-l' }, 'What would settle it'), tbInput('What settles ' + a.reviewer + ' ' + a.part, a.settles, 'A reason, a number, a run, a sentence in the paper', v => tbPost({ op: 'ask', id: t.id, ask_id: a.id, settles: v })),
+      READONLY ? null : h('div', { class: 'btnrow' }, a.ok ? plainChip('', 'understood', 'fine') : h('button', { class: 'btn sm primary', disabled: a.ask ? null : '', title: a.ask ? '' : 'Write it in plain words first', onclick: () => tbPost({ op: 'ask', id: t.id, ask_id: a.id, ok: true }) }, 'Yes, that is what they ask'),
+        a.by === 'Claude' && !a.ok ? h('span', { class: 'tag' }, 'Claude’s wording') : null, h('span', { class: 'grow' }),
+        others.length ? tbSelect('Move this ask to another topic', [[null, 'Move to…']].concat(others.map(o => [o.id, trunc(o.title, 40)])), null, v => v && tbPost({ op: 'ask', id: t.id, ask_id: a.id, to: v }, 'Moved.')) : null,
+        h('button', { class: 'linkbtn small', title: 'Takes it out of this topic; the comment stays in the review', onclick: () => tbPost({ op: 'ask', id: t.id, ask_id: a.id, remove: true }) }, 'Take out')))));
+  const add = READONLY ? null : tbSelect('Add a comment to this topic', [[null, '+ Add a comment to this topic…']].concat(B.parts.map(x => [x.review + '|' + x.label, x.reviewer + ' ' + x.label])), null, v => { if (v) { const [r, p] = v.split('|'); tbPost({ op: 'add_ask', id: t.id, review: r, part: p }); } });
+  return [rows, add ? h('div', { class: 'btnrow' }, add, h('span', { class: 'muted small' }, 'A comment that asks two things can be in two topics.')) : null];
+}
+function tbPosition(B, t) {
+  return h('div', null, h('div', { class: 'btnrow' }, Object.keys(B.stances).map(k => h('button', { class: 'fb-ctab' + (t.stance === k ? ' on' : ''), 'aria-pressed': t.stance === k ? 'true' : 'false', disabled: READONLY ? '' : null, onclick: () => tbPost({ op: 'topic', id: t.id, stance: k }) }, B.stances[k]))),
+    tbInput('My position on ' + t.title, t.position, 'In one sentence, before you look for evidence: what do you think, and why? Claude never sees this.', v => tbPost({ op: 'topic', id: t.id, position: v }), true));
+}
+function tbAnswers(B, t) {
+  return [t.asks.filter(a => !a.aside).map(a => { const ss = B.answers[a.point] || [];
+    return h('div', { class: 'tb-an' }, h('div', null, h('b', null, a.reviewer), ' ', h('span', { class: 'fb-tag' }, a.part), h('div', { class: 'small' }, a.ask || h('span', { class: 'muted' }, trunc(a.text, 120)))),
+      h('div', null, ss.length ? tbSelect('The sentence that answers ' + a.reviewer + ' ' + a.part, [[null, a.moved ? 'You edited that sentence; pick it again…' : 'Which sentence of your reply answers this?']].concat(ss.map(s => [s, trunc(s.replace(/\s+/g, ' '), 110)])), a.linked ? a.sentence : null, v => tbPost({ op: 'ask', id: t.id, ask_id: a.id, sentence: v || '' }), 'tb-wide') : h('span', { class: 'muted small' }, 'No reply yet.'),
+        h('button', { class: 'linkbtn small', onclick: () => fbOpenIssue(a.point) }, ss.length ? 'Open the reply' : 'Write the reply'))); }),
+    t.checks.answers.slow.length ? h('p', { class: 'small tb-tip' }, 'Verdict first: ' + t.checks.answers.slow.map(pid => { const a = t.asks.find(x => x.point === pid); return a ? 'the reply to ' + a.reviewer + ' ' + a.part : ''; }).filter(Boolean).join(', ') + ' opens with thanks or an introduction. A reader looks for yes or no in the first sentence.') : null];
+}
+function tbRun(B, t, r) {
+  const save = (k, v) => tbPost(Object.assign({ op: 'run', id: t.id, run_id: r.id }, { [k]: v }));
+  const exc = tbInput('The exception', r.exception, 'Where does it not hold?', v => save('exception', v));
+  return h('div', { class: 'tb-run' }, h('div', { class: 'tb-rg' }, h('label', null, 'Claim it tests'), tbInput('Claim it tests', r.claim, '', v => v && save('claim', v)), h('label', null, 'What would change my mind'), tbInput('What would change my mind', r.change_mind, 'Write it before you run it', v => save('change_mind', v)),
+    h('label', null, 'Result'), tbInput('Result', r.result, 'File, table or run', v => save('result', v)), h('label', null, 'Exception, if any'), exc,
+    h('label', null, 'Does the conclusion survive?'), h('div', { class: 'btnrow' }, tbSelect('Verdict', [[null, 'Not known yet']].concat(Object.entries(B.verdicts)), r.verdict, v => tbPost({ op: 'run', id: t.id, run_id: r.id, verdict: v, exception: exc.value.trim() })),
+      READONLY ? null : h('button', { class: 'linkbtn small', onclick: () => tbPost({ op: 'run', id: t.id, run_id: r.id, remove: true }) }, 'Remove'))));
+}
+function tbProof(B, t) {
+  const need = t.proof.filter(r => !r.label), have = t.proof.filter(r => r.label);
+  const row = (r, who) => { const a = t.asks.find(x => x.point === r.point);
+    return h('div', { class: 'tb-pr' + (r.label ? '' : ' need') }, h('div', null, h('div', { class: 'small' }, who === true ? h('span', { class: 'muted' }, (a ? a.reviewer + ' ' + a.part : '') + ' · ') : null, rxMathText(r.text)), r.why ? h('div', { class: 'small ' + (r.missing.length ? 'fb-warn' : 'muted') }, r.why) : null),
+      tbSelect('What this sentence rests on', [[null, r.auto ? 'Back to what Lemmata found' : 'Rests on…']].concat(Object.entries(B.proof_labels)), r.label, v => tbPost({ op: 'proof', point: r.point, key: r.key, label: v }))); };
+  const claim = h('input', { type: 'text', class: 'fb-in', 'aria-label': 'New run: the claim it tests', placeholder: 'A new run: which claim does it test?' });
+  const add = () => { if (claim.value.trim()) tbPost({ op: 'run', id: t.id, claim: claim.value.trim() }); };
+  claim.addEventListener('keydown', ev => { if (ev.key === 'Enter') add(); });
+  const by = [...new Set(need.map(r => r.point))].map(pid => [pid, need.filter(r => r.point === pid), t.asks.find(x => x.point === pid)]);
+  const groups = by.map(([pid, rs, a]) => h('div', { class: 'tb-pg' }, h('div', { class: 'tb-pgh small' }, h('b', null, (a ? a.reviewer + ' ' + a.part : 'Reply') + ': ' + rs.length + ' with nothing behind ' + (rs.length === 1 ? 'it' : 'them')),
+    rs.length > 1 ? tbSelect('What all of these rest on', [[null, 'All of these rest on…']].concat(Object.entries(B.proof_labels)), null, v => v && tbPost({ op: 'proof', point: pid, keys: rs.map(r => r.key), label: v })) : null), rs.map(r => row(r))));
+  return [groups, have.length ? h('details', { class: 'fb-weak', open: need.length ? null : '' }, h('summary', null, have.length + ' sentence' + (have.length === 1 ? '' : 's') + ' with something behind ' + (have.length === 1 ? 'it' : 'them')), have.map(r => row(r, true))) : null,
+    !t.proof.length ? h('p', { class: 'muted small' }, 'Once a reply is saved, each sentence that states a fact is listed here with what it rests on.') : null,
+    h('div', { class: 'tb-l' }, 'Runs for this topic'), t.runs.map(r => tbRun(B, t, r)), READONLY ? null : h('div', { class: 'btnrow fb-new' }, claim, h('button', { class: 'btn sm', onclick: add }, 'Add run'))];
+}
+function tbDiff(f) {
+  const side = s => h('div', { class: 'tb-side' }, h('button', { class: 'linkbtn small', onclick: () => fbOpenIssue(s.point) }, s.reviewer + ' ' + s.label), h('div', { class: 'tb-q' }, trunc(s.quote, 220)));
+  return h('div', { class: 'tb-diff' + (f.seen ? ' dim' : '') }, h('div', { class: 'small' }, f.kind === 'claude' ? h('span', { class: 'tag' }, 'Claude') : null, ' ', h('b', null, f.text)), h('div', { class: 'tb-sides' }, side(f.a), side(f.b)),
+    READONLY ? null : h('div', { class: 'btnrow' }, h('button', { class: 'btn sm', onclick: () => tbPost({ op: 'seen', key: f.key, undo: f.seen }) }, f.seen ? 'Look at it again' : 'Both are right as they are')));
+}
+function tbPromise(p, short) {
+  return h('div', { class: 'tb-pr' }, h('div', { class: 'small' }, p.point ? h('button', { class: 'linkbtn small', onclick: () => fbOpenIssue(p.point) }, p.reviewer + ' ' + p.label) : h('b', null, p.reviewer), ' ', rxMathText(p.text), !short && p.where.length ? h('div', { class: 'muted' }, 'Names ' + p.where.join(', ')) : null),
+    READONLY ? null : h('label', { class: 'small tb-chk' }, h('input', { type: 'checkbox', checked: p.seen ? '' : null, onchange: () => tbPost({ op: 'seen', key: p.key, undo: p.seen }) }), ' in the paper'));
+}
+function tbConsistent(B, t) {
+  const fs = B.differences.filter(f => t.findings.includes(f.key)), cs = B.promises.filter(p => t.claims_done.includes(p.key));
+  return [fs.length ? fs.map(tbDiff) : h('p', { class: 'muted small' }, 'No difference found between these replies and the others. Rules compare lists and counts; “Compare my replies” above asks your Claude to look for the rest.'),
+    cs.length ? [h('div', { class: 'tb-l' }, 'You say this is already done. Is it in the paper?'), cs.map(p => tbPromise(p, true))] : null];
+}
+function tbDetail(D, B, t) {
+  const others = B.topics.filter(x => x.id !== t.id);
+  return h('div', { class: 'tb-det' }, READONLY ? null : h('div', { class: 'btnrow' }, h('div', { class: 'grow' }, tbInput('Topic title', t.title, 'Topic', v => v && tbPost({ op: 'topic', id: t.id, title: v }))),
+    others.length ? tbSelect('Merge this topic into another', [[null, 'Merge into…']].concat(others.map(o => [o.id, trunc(o.title, 50)])), null, v => { if (v) { RX.tbOpen = v; tbPost({ op: 'merge', id: t.id, into: v }, 'Merged.'); } }) : null,
+    h('button', { class: 'linkbtn small', title: t.worked ? 'Its comments go back to “not in a topic”. Your position and runs in it are lost.' : 'Its comments go back to “not in a topic”', onclick: ev => { if (t.worked && !ev.target.dataset.sure) { ev.target.dataset.sure = '1'; ev.target.textContent = 'Remove with my work?'; return; } tbPost({ op: 'remove', id: t.id }); } }, 'Remove topic')),
+  t.exceptions.length ? h('div', { class: 'tb-exc small' }, t.exceptions.map(e => h('div', null, h('b', null, 'Exception to keep in every reply on this topic: '), e.text))) : null,
+  tbStep(t, B, 0, tbAsks(D, B, t)), tbStep(t, B, 1, tbPosition(B, t)), tbStep(t, B, 2, tbAnswers(B, t)), tbStep(t, B, 3, tbProof(B, t)), tbStep(t, B, 4, tbConsistent(B, t)));
+}
+function fbBoard(D) {
+  const B = D.board; if (!B) return null;
+  if (B.error) return h('section', { class: 'dsec' }, h('h3', null, 'Topics across reviewers'), h('p', { class: 'small fb-warn' }, 'Lemmata could not build the topic board: ' + B.error));
+  const C = B.coverage, has = B.topics.length, left = C.missing, will = B.promises.filter(p => p.kind === 'will'), done = B.promises.filter(p => p.kind === 'done');
+  const cov = h('div', { class: 'tb-cov small' }, h('span', null, h('b', null, C.placed + ' of ' + C.total), ' comments in a topic'), h('span', null, h('b', null, C.answered + ' of ' + C.total), ' answered'), has ? h('span', null, h('b', null, B.ready + ' of ' + has), ' topics ready to post') : null);
+  const claude = agRun('topics', {}, has ? 'Ask Claude to sort the comments again' : 'Ask Claude to sort the comments into topics');
+  const cmp = Object.keys(B.answers).length > 1 ? agRun('topics', { target: 'differences' }, 'Compare my replies') : null;
+  const nt = h('input', { type: 'text', class: 'fb-in tb-new', 'aria-label': 'New topic', placeholder: 'New topic' });
+  const add = () => { if (nt.value.trim()) tbPost({ op: 'new', title: nt.value.trim() }); };
+  nt.addEventListener('keydown', ev => { if (ev.key === 'Enter') add(); });
+  const P = B.proposal;
+  const prop = P && !READONLY ? h('div', { class: 'tb-prop' }, h('b', null, 'Claude suggests ' + P.topics.length + ' topics'), h('ul', { class: 'small' }, P.topics.map(g => h('li', null, g.title, h('span', { class: 'muted' }, ' · ' + g.reviewers.join(', ') + ' · ' + g.asks + ' ask' + (g.asks === 1 ? '' : 's'))))),
+    h('div', { class: 'btnrow' }, h('button', { class: 'btn sm primary', onclick: () => tbPost({ op: 'use_proposal' }, 'Topics added. Confirm what each comment asks.') }, 'Use these topics'), h('button', { class: 'btn sm', onclick: () => tbPost({ op: 'drop_proposal' }) }, 'No, thanks'), h('span', { class: 'muted small' }, 'Topics you worked on stay as they are.'))) : null;
+  const rows = B.topics.flatMap(t => { const open = RX.tbOpen === t.id;
+    return [h('div', { class: 'tb-row' + (open ? ' open' : ''), role: 'row' }, h('button', { class: 'tb-t', 'aria-expanded': open ? 'true' : 'false', onclick: () => { RX.tbOpen = open ? null : t.id; renderPage(true); } }, h('span', { class: 'tb-car', 'aria-hidden': 'true' }, open ? '▾' : '▸'), t.title),
+      h('span', { class: 'tb-rv' }, t.reviewers.map(x => h('span', { class: 'fb-tag' }, x.replace(/^Reviewer\s+/i, '')))), tbSelect('Significance of ' + t.title, TB_SIG, t.significance, v => tbPost({ op: 'topic', id: t.id, significance: v }), 'tb-sig ' + t.significance),
+      tbDots(B, t), h('span', { class: 'small tb-st' + (t.at_check ? '' : ' ok') }, t.status)), open ? tbDetail(D, B, t) : null]; });
+  return h('section', { class: 'dsec tb', id: 'fb-topics' }, h('h3', null, 'Topics across reviewers', has ? h('span', { class: 'hm-n' }, String(has)) : null),
+    h('p', { class: 'muted small' }, 'Reviewers often share a topic and ask different things about it. Each topic passes five checks before you post: you understand every ask, you know your position, every ask has its sentence, every fact has something behind it, and your replies agree.'),
+    cov, READONLY ? null : h('div', { class: 'btnrow' }, claude, cmp, left.length ? h('button', { class: 'btn sm', onclick: () => tbPost({ op: 'start' }, 'One topic per issue. Merge the ones that belong together.') }, has ? 'Add the ' + left.length + ' left as topics' : 'Start with one topic per issue') : null, h('span', { class: 'grow' }), nt, h('button', { class: 'btn sm', onclick: add }, 'Add')),
+    prop, has ? h('div', { class: 'tb-tab' }, h('div', { class: 'tb-row head', 'aria-hidden': 'true' }, h('span', null, 'Topic'), h('span', null, 'Reviewer'), h('span', null, 'Significance'), h('span', null, 'Checks'), h('span', null, 'What is missing')), rows) : null,
+    has && left.length ? h('div', { class: 'tb-left' }, h('b', { class: 'small' }, left.length + ' comment' + (left.length === 1 ? ' is' : 's are') + ' in no topic'), left.map(x => h('div', { class: 'small' }, h('span', { class: 'fb-tag' }, x.reviewer.replace(/^Reviewer\s+/i, '') + ' ' + x.label), ' ', trunc(x.text, 130)))) : null,
+    B.differences.length ? h('details', { class: 'fb-weak', open: RX.tbD ? '' : null, ontoggle: ev => { RX.tbD = ev.target.open; } }, h('summary', null, h('b', null, 'Differences between replies'), ' · ' + B.differences.filter(f => !f.seen).length + ' to look at'), B.differences.map(tbDiff)) : null,
+    B.promises.length ? h('details', { class: 'fb-weak', open: RX.tbP ? '' : null, ontoggle: ev => { RX.tbP = ev.target.open; } }, h('summary', null, h('b', null, 'What you promised'), ' · ' + will.length + ' to do, ' + done.length + ' you say are done · ' + B.promises.filter(p => p.seen).length + ' ticked'),
+      done.length ? [h('div', { class: 'tb-l' }, 'You say these are done'), done.map(p => tbPromise(p))] : null, will.length ? [h('div', { class: 'tb-l' }, 'You say you will do these'), will.map(p => tbPromise(p))] : null) : null);
+}
 function rvIssue(it) {
   const st = it.state;
   return h('div', { class: 'hm-row rv2-is' + (st !== 'open' ? ' done' : '') },
@@ -621,6 +740,8 @@ function pageReviews() {
     const tr = agRun('trace', {}, 'Ask Claude to read the review');
     root.append(h('div', { class: 'btnrow rv2-claude' }, tr, run, h('span', { class: 'muted small' }, c.proposed ? c.proposed + ' open point' + (c.proposed === 1 ? ' has' : 's have') + ' a suggestion from Claude. ' : '', 'Claude groups the review into issues, says in plain words what each asks, checks the criticism against your research, and adds evidence the rules missed, with quotes Lemmata checks. It never writes your answer or your to-dos.')));
   }
+  const board = fbBoard(D);      // S74
+  if (board) root.append(board);
   D.reviews.slice().reverse().forEach(r => root.append(rvReview(D, r)));
   const comp = fbCompile(D);      // S71: replaces the S49 rebuttal draft
   if (comp) root.append(comp);

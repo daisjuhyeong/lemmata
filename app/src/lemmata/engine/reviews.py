@@ -13,6 +13,7 @@ task until the researcher accepts the point, and a reply draft goes into the reb
 import re
 
 from . import process as processmod
+from . import topics as topicsmod
 from .errors import BadRequest, NotFound
 
 SCHEMA = "lemmata.reviews/1"
@@ -327,7 +328,7 @@ def todos_from_answer(p):
     by = {c["name"]: c for c in a.get("cites") or []}
     have = {s["text"] for s in ((p.get("plan") or {}).get("steps") or [])}
     out = []
-    for sent in re.split(r"(?<=[.!?;])\s+|\n+", text):
+    for sent in [s for ln in text.split("\n") for s in topicsmod.split_sentences(ln, "!?;.")]:      # S74: "in Sec. 5.4" is one sentence
         if not WILL_RE.search(sent):
             continue
         places = [by[m.group(1).strip()]["id"] for m in CITE_RE.finditer(sent) if m.group(1).strip() in by and not by[m.group(1).strip()]["id"].startswith("w:")]

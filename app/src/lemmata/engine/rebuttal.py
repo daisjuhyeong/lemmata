@@ -642,12 +642,8 @@ def _label(p):
     return p.get("label") or ("W" if p.get("part") == "weakness" else "Q" if p.get("part") == "question" else "") + str(p.get("n") or "")
 
 
-def compile_all(store, P, bib_entries, numbers, project, todos_of, now=None):
-    """Every reviewer's answers as OpenReview Markdown, split to the limit at issue boundaries, with the changes Lemmata made and
-    the checks that need the researcher. Issues come in the page's order; an issue without an answer is left out and listed."""
-    sett = settings(store)
-    bib = {e["key"]: e for e in (bib_entries or []) if e.get("key")}
-    ctx = {"macros": macros(P), "labels": _labels(P), "bib": bib, "escape": sett.get("escape", True)}
+def number_pool(P, numbers):
+    """Every number the project holds: its results, and what the paper prints."""
     pool = set(numbers or ())
     if P is not None:
         for ln in P.lines:
@@ -656,6 +652,16 @@ def compile_all(store, P, bib_entries, numbers, project, todos_of, now=None):
                     pool.add(float(lit))
                 except ValueError:
                     pass
+    return pool
+
+
+def compile_all(store, P, bib_entries, numbers, project, todos_of, now=None):
+    """Every reviewer's answers as OpenReview Markdown, split to the limit at issue boundaries, with the changes Lemmata made and
+    the checks that need the researcher. Issues come in the page's order; an issue without an answer is left out and listed."""
+    sett = settings(store)
+    bib = {e["key"]: e for e in (bib_entries or []) if e.get("key")}
+    ctx = {"macros": macros(P), "labels": _labels(P), "bib": bib, "escape": sett.get("escape", True)}
+    pool = number_pool(P, numbers)
     limit = int(sett.get("limit") or LIMIT)
     changes, checks, blocks = {}, [], []
 
