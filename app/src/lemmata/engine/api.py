@@ -31,6 +31,7 @@ from . import review as reviewmod
 from . import reviews as reviewsmod
 from . import trace as tracemod
 from . import rebuttal as rebuttalmod
+from . import topics as topicsmod
 from . import plans as plansmod
 from . import runs as runsmod
 from . import sessions as sessionsmod
@@ -2220,15 +2221,40 @@ class Engine:
             d["rebuttal"] = self._compile_rebuttal(st)
         except Exception as e:
             d["rebuttal"] = {"error": "%s: %s" % (type(e).__name__, e), "settings": sett}
+        try:        # S74: the topic board across reviewers
+            d["board"] = topicsmod.view(st, rebuttalmod.number_pool(s["G"].paper, self._result_numbers()))
+        except Exception as e:
+            d["board"] = {"error": "%s: %s" % (type(e).__name__, e)}
         return d
+
+    def _result_numbers(self):
+        try:
+            return self._latex_ctx()[2]
+        except Exception:
+            return set()
+
+    # S74: one change to the topic board, what Claude reads to sort the comments, and its proposal
+    def set_topics(self, body):
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        topicsmod.change(st, body, now_iso())
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
+    def topics_brief(self):
+        self._ensure()
+        return topicsmod.brief(reviewsmod.load(self.hub))
+
+    def propose_topics(self, groups=None, differences=None):
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        notes = topicsmod.propose(st, groups, differences, now_iso())
+        self.hub.write_json(reviewsmod.STORE, st)
+        return {"notes": notes}
 
     def _compile_rebuttal(self, st):
         s = self._ensure()
-        try:
-            _setup, _claims, numbers, _bib = self._latex_ctx()
-        except Exception:
-            numbers = set()
-        return rebuttalmod.compile_all(st, s["G"].paper, getattr(s["G"], "bib_entries", None), numbers, s["man"].get("name", self.root.name),
+        return rebuttalmod.compile_all(st, s["G"].paper, getattr(s["G"], "bib_entries", None), self._result_numbers(), s["man"].get("name", self.root.name),
                                        reviewsmod.todos_from_answer, now_iso())
 
     # S71: the researcher's notes on an issue, the rebuttal settings, Challenge my reply
@@ -2385,6 +2411,7 @@ class Engine:
     def remove_review(self, review_id):
         st = reviewsmod.load(self.hub)
         reviewsmod.remove_review(st, review_id)
+        topicsmod.prune(st)
         self.hub.write_json(reviewsmod.STORE, st)
         return self.reviews()
 
