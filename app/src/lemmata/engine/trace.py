@@ -159,6 +159,13 @@ class Ctx:
             self._files = out
         return self._files
 
+    def code_index(self):
+        """The words of the code, kept with the scan it was read in: a new scan makes a new graph, so also a new index."""
+        ix = getattr(self.G, "_code_index", None)
+        if ix is None:
+            ix = self.G._code_index = CodeIndex(self.files())
+        return ix
+
     def unit_of(self, path, line):
         """The smallest paper unit (table, figure, section) whose lines hold path:line."""
         best = None
@@ -246,32 +253,64 @@ def _ident_stems(line):
     return out
 
 
+_KEYNUM = re.compile(r"[A-Za-z_]\s*[:=]\s*\d")
+
+
+class CodeIndex:
+    """S77: the words of every code and settings line, read once. Each comment then looks its words up instead of reading the
+    whole code again (a page with 16 comments on a large project took over a minute)."""
+
+    def __init__(self, files):
+        self.rows, self.word, self.numbered = [], {}, []      # rows: (repo, path, line, text, stems); word: stem -> row numbers in order
+        for repo, path, lines in files:
+            if re.search(r"\.(csv|tsv|jsonl?)$", path):
+                continue
+            for i, ln in enumerate(lines):
+                s = ln.strip()
+                if not s or len(s) > 240:
+                    continue
+                st, n = _ident_stems(s), len(self.rows)
+                keyed = bool(_KEYNUM.search(s))
+                if not st and not keyed:
+                    continue
+                self.rows.append((repo, path, i + 1, s, st))
+                for w in set(st):
+                    self.word.setdefault(w, []).append(n)
+                if keyed:
+                    self.numbered.append(n)
+
+    def hits(self, singles, pairs, nums):
+        """{row number: what it shares}: long words, pairs of words side by side, and numbers with a key beside them."""
+        out = {}
+        for w in singles:
+            for n in self.word.get(w, ()):
+                out.setdefault(n, set()).add(w)
+        for a, b in pairs:
+            few, many = sorted((self.word.get(a, ()), self.word.get(b, ())), key=len)
+            for n in set(few).intersection(many) if few else ():
+                st = self.rows[n][4]
+                if any(st[j] == a and st[j + 1] == b for j in range(len(st) - 1)):
+                    out.setdefault(n, set()).add(a + " " + b)
+        for num in nums:
+            rx = re.compile(r"[A-Za-z_]\s*[:=]\s*%s\b" % re.escape(num))
+            for n in self.numbered:
+                if rx.search(self.rows[n][3]):
+                    out.setdefault(n, set()).add(num)
+        return out
+
+
 def code_hits(c, text, k=6):
     """Lines of code and settings that name what the point names: a pair of words (point adjusted -> point_adjust), a long
     rare word (threshold), or a number with a key beside it (threshold: 0.5)."""
     singles, pairs, nums = _tokens(text)
     if not (singles or pairs or nums):
         return []
+    ix = c.code_index()
     scored = []
-    for repo, path, lines in c.files():
-        if re.search(r"\.(csv|tsv|jsonl?)$", path):
-            continue
-        for i, ln in enumerate(lines):
-            s = ln.strip()
-            if not s or len(s) > 240:
-                continue
-            st = _ident_stems(s)
-            hit = set()
-            for a, b in pairs:
-                if any(st[j] == a and st[j + 1] == b for j in range(len(st) - 1)):
-                    hit.add(a + " " + b)
-            hit |= {w for w in singles if w in st}
-            for num in nums:
-                if re.search(r"[A-Za-z_]\s*[:=]\s*%s\b" % re.escape(num), s):
-                    hit.add(num)
-            if hit:
-                score = 2 * sum(" " in h for h in hit) + sum(" " not in h for h in hit) + (1 if s.startswith(("def ", "class ")) or ":" in s[:40] else 0)
-                scored.append((score, repo, path, i + 1, s, sorted(hit)))
+    for n, hit in ix.hits(singles, pairs, nums).items():
+        repo, path, line, s, _st = ix.rows[n]
+        score = 2 * sum(" " in h for h in hit) + sum(" " not in h for h in hit) + (1 if s.startswith(("def ", "class ")) or ":" in s[:40] else 0)
+        scored.append((score, repo, path, line, s, sorted(hit)))
     scored.sort(key=lambda x: (-x[0], x[2], x[3]))
     out, per = [], {}
     for score, repo, path, line, s, hit in scored:
