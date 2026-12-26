@@ -29,6 +29,12 @@ class Page(unittest.TestCase):
         g3 = (HUB_WEB / "garden3d.js").read_text()
         self.assertIn("(now - growAt) / GROW_MS", g3)
 
+    def test_the_idle_turn_is_slow_and_stops_after_one_second(self):
+        """S79: measured in seconds, not frames, so a fast screen does not turn the garden faster."""
+        g3 = (HUB_WEB / "garden3d.js").read_text()
+        self.assertIn("const MOTION = 1000, TURN = 0.01;", g3)
+        self.assertIn("TURN * Math.min(50, now - frameAt) / 1000", g3)
+
     def test_the_garden_stands_in_open_land_that_opens_to_the_roots(self):
         """S78: land on every side; closed in front until a plant or a root is looked at, and nothing under it can be picked meanwhile."""
         self.assertIn("land(grp, w, d)", (HUB_WEB / "garden-roots.js").read_text())
