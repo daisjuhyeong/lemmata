@@ -451,9 +451,9 @@ export function createGarden(canvas, labels, hooks, opts) {
   const starSoon = new THREE.MeshStandardMaterial({ color: 0xf0c75e, emissive: 0xf0c75e, emissiveIntensity: 0.45, side: THREE.DoubleSide });
   const starUrgent = new THREE.MeshStandardMaterial({ color: 0xf0a23c, emissive: 0xf0a23c, emissiveIntensity: 0.7, side: THREE.DoubleSide });
   // The garden moves (sway, a slow turn) for MOTION ms after something happens, then settles and stops drawing.
-  // S79 (founder: the turn was "way too fast", then "actually 1 second"): it stops after 1 s, and TURN is per second, not per frame,
+  // S79 (founder: the turn was "way too fast", then "the panning should stop in 0.3 seconds"): it stops after 0.3 s, and TURN is per second, not per frame,
   // so a 120 Hz screen no longer turns twice as fast.
-  const MOTION = 1000, TURN = 0.01;
+  const MOTION = 300, TURN = 0.01, GLIDE = 60;      // GLIDE: the camera covers all but 1% of what is left to go in 0.3 s (S80)
   let frameAt = 0;
   let motionAt = performance.now(), renderUntil = 0, effects = [], raf = 0, visible = true;
   function wake(motion) { const n = performance.now(); if (motion) motionAt = n; else renderUntil = Math.max(renderUntil, n + 400); if (!raf && visible) raf = requestAnimationFrame(frame); }
@@ -832,8 +832,8 @@ export function createGarden(canvas, labels, hooks, opts) {
     const t = (now - t0) / 1000;
     if (nightNow > 0.01) sky.flies.material.opacity = nightNow * (0.55 + 0.45 * Math.sin(t * 2.7));      // S69: fireflies glow and fade
     const idle = now - motionAt;
-    const amp = reduce ? 0 : clamp((MOTION - idle) / 400, 0, 1);      // sway and turn ease out over the last 0.4 s
-    const k = reduce ? 1 : 0.09;
+    const amp = reduce ? 0 : clamp((MOTION - idle) / 150, 0, 1);      // sway and turn ease out over the last 0.15 s
+    const k = reduce ? 1 : 1 - Math.exp(-Math.min(50, now - frameAt) / GLIDE);
     view.az += (goal.az - view.az) * k; view.el += (goal.el - view.el) * k; view.dist += (goal.dist - view.dist) * k;
     view.target.lerp(goal.target, k);
     if (!drag && !focus && !reduce) goal.az += TURN * Math.min(50, now - frameAt) / 1000 * amp;      // a slow turn, only for a moment
