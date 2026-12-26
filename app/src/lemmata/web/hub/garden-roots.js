@@ -10,6 +10,7 @@
    Everything is seeded, so a garden keeps its shape between visits. The project page's pot (pot3d.js) keeps its own
    look: on() is false there. */
 import * as THREE from '../vendor/three-garden.min.js';
+import { cover, horizon, land } from './garden-cover.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -213,7 +214,7 @@ function knotGeo(R, size, stretch) {
   return g;
 }
 
-function strataTexture(colors, R, wide) {
+export function strataTexture(colors, R, wide) {
   const W = 1024, H = 512, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const x = cv.getContext('2d');
   // wavy layers, top (humus) to bottom
@@ -258,7 +259,7 @@ export function ground(grp, w, d, wallZ) {
   const cut = d / 2 - wallZ;
   const R = rng(14), depth = 4.2;
   const tb = strataTexture(PAL.soil, R, w / 8), ts = strataTexture(PAL.soil, R, d / 8);
-  const wall = tex => new THREE.MeshStandardMaterial({ map: tex, roughness: 1, side: THREE.DoubleSide });
+  const wall = tex => new THREE.MeshStandardMaterial({ map: tex, roughness: 1, side: THREE.DoubleSide, polygonOffset: !!grp.userData.land, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });      // S78: a wall seen edge-on must not bleed through the land above it
   const back = new THREE.Mesh(new THREE.PlaneGeometry(w, depth), wall(tb)); back.position.set(0, -depth / 2, wallZ); grp.add(back);
   for (const sx of [-1, 1]) { const s = new THREE.Mesh(new THREE.PlaneGeometry(d, depth), wall(ts)); s.rotation.y = Math.PI / 2; s.position.set(sx * w / 2, -depth / 2, 0); grp.add(s); }
   // the back of the bed, closed (seen only when the garden is turned round)
@@ -269,8 +270,9 @@ export function ground(grp, w, d, wallZ) {
   const slabH = 0.12;
   const edge = new THREE.MeshStandardMaterial({ color: PAL.soil[0], roughness: 1 });
   const top = new THREE.MeshStandardMaterial({ map: gt, roughness: 0.95 });
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(w, slabH, d), [edge, edge, top, edge, edge, edge]);
-  slab.position.y = -slabH / 2; slab.receiveShadow = true; slab.userData = { type: 'lawn' }; grp.add(slab);
+  const off = new THREE.MeshBasicMaterial({ visible: false });
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(w, slabH, d), grp.userData.land ? [off, off, top, edge, edge, off] : [edge, edge, top, edge, edge, edge]);
+  slab.position.y = -slabH / 2 - (grp.userData.land ? 0.02 : 0); slab.receiveShadow = true; slab.userData = { type: 'lawn' }; grp.add(slab);
   // grass blades along the front edge, so the cut reads as a lawn seen from the side
   const blade = new THREE.ConeGeometry(0.012, 0.11, 3); blade.translate(0, 0.055, 0);
   const nb = Math.round(w * 70);
@@ -285,7 +287,7 @@ export function ground(grp, w, d, wallZ) {
   const SG = GROW.grass, gh = 0.12 * SG[3];
   const gb = new THREE.PlaneGeometry(0.035, gh, 1, 3); gb.translate(0, gh / 2, 0);
   { const q2 = gb.attributes.position; for (let i = 0; i < q2.count; i++) { const y = q2.getY(i), t = y / gh; q2.setX(i, q2.getX(i) * (1 - t * 0.9)); q2.setZ(i, t * t * 0.05); } gb.computeVertexNormals(); }
-  const nG = Math.min(26000, Math.round(w * d * 150));
+  const nG = grp.userData.land ? 1 : Math.min(26000, Math.round(w * d * 150));
   const grass = new THREE.InstancedMesh(gb, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide }), nG);
   const gc = new THREE.Color(), tufts = Array.from({ length: Math.round(w * d * 1.2) }, () => [(R() - 0.5) * w, (R() - 0.5) * d, 0.4 + R() * 0.9]);
   let ng = 0;
@@ -301,7 +303,7 @@ export function ground(grp, w, d, wallZ) {
   }
   grass.count = ng; grass.instanceMatrix.needsUpdate = true; if (grass.instanceColor) grass.instanceColor.needsUpdate = true;
   grp.add(grass);
-  if (GROW.flowers) {      // clover and small wildflowers in the lawn
+  if (GROW.flowers && !grp.userData.land) {      // clover and small wildflowers in the lawn
     const fl = new THREE.SphereGeometry(0.034, 7, 5); fl.scale(1, 0.55, 1);
     const nf = Math.round(w * d * 9);
     const fm = new THREE.InstancedMesh(fl, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }), nf);
@@ -315,12 +317,15 @@ export function ground(grp, w, d, wallZ) {
     }
     fm.count = nn; grp.add(fm);
   }
+  if (grp.userData.land) { grp.children.forEach(o => { if (o.geometry && o.geometry.type === 'PlaneGeometry') o.position.y -= 0.08; }); Object.assign(grp.userData, land(grp, w, d, grp.userData.land)); im.visible = grp.userData.land !== 'world'; grass.visible = false; }
+  if (grp.userData.cover) cover(grp, w, d, grp.userData.cover);
+  if (grp.userData.horizon) horizon(grp, w, d, grassTexture(R, false));
   const shadowCatch = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.ShadowMaterial({ opacity: 0.22 }));
-  shadowCatch.rotation.x = -Math.PI / 2; shadowCatch.position.y = 0.003; shadowCatch.receiveShadow = true; grp.add(shadowCatch);
+  shadowCatch.rotation.x = -Math.PI / 2; shadowCatch.position.y = 0.003; shadowCatch.receiveShadow = true; if (!grp.userData.land) grp.add(shadowCatch);
   const glass = new THREE.Mesh(new THREE.PlaneGeometry(w, depth + slabH), new THREE.MeshStandardMaterial({ color: 0xdfefff, transparent: true, opacity: 0.08, roughness: 0.05, metalness: 0.1, depthWrite: false }));
   glass.position.set(0, -(depth + slabH) / 2 + slabH, d / 2); grp.add(glass);
   const fr = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w, depth + slabH, d)), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }));
-  fr.position.y = -(depth + slabH) / 2 + slabH; grp.add(fr);
+  fr.position.y = -(depth + slabH) / 2 + slabH; if (!grp.userData.horizon && !grp.userData.land) grp.add(fr);
 }
 
 /* ------------------------------------------------------------------ the plant's pot and own roots */

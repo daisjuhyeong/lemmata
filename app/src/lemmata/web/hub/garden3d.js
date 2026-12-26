@@ -412,6 +412,7 @@ export function createGarden(canvas, labels, hooks, opts) {
   const sun = new THREE.DirectionalLight(0xfff4e0, 1.9);
   sun.position.set(5, 9, 6); sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048); sun.shadow.camera.left = -16; sun.shadow.camera.right = 16; sun.shadow.camera.top = 10; sun.shadow.camera.bottom = -6; sun.shadow.bias = -0.0008; sun.shadow.radius = 4;
+  if (opts && opts.land) { camera.near = 0.4; Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: -30, far: 70 }); sun.shadow.mapSize.set(4096, 4096); }      // S78: the edge of the shadow map stays out in the woods
   scene.add(sun);
   const fill = new THREE.DirectionalLight(0xd8e6ff, 0.45); fill.position.set(-6, 3, -4); scene.add(fill);
   // S69: day, golden hour and a moonlit night blend by the local time; the light is set again every five minutes
@@ -426,6 +427,8 @@ export function createGarden(canvas, labels, hooks, opts) {
     fill.color.set(L.night > 0.5 ? 0xb8ccff : 0xd8e6ff); fill.position.set(...(L.night > 0.5 ? [-4, 5, -9] : [-6, 3, -4]));      // at night: moonlight rims the plants from behind
     renderer.toneMappingExposure = L.exposure;
     scene.fog.color.set(L.fog[0]); scene.fog.near = L.fog[1]; scene.fog.far = L.fog[2];
+    if (opts && opts.land) { scene.fog.near = 34; scene.fog.far = 120; if (L.night < 0.5) scene.fog.color.lerp(new THREE.Color(0xdcebe4), 0.6); }
+    if (opts && opts.horizon) { scene.fog.near = 16; scene.fog.far = 62; if (L.night < 0.5) scene.fog.color.lerp(new THREE.Color(0xdcebe4), 0.6); }
     nightNow = L.night;
     sky.set(L.night, sun.position, bed.cx, bed.cz, bed.w, bed.d);
     hooks.onLight && hooks.onLight(L.night);
@@ -435,6 +438,7 @@ export function createGarden(canvas, labels, hooks, opts) {
 
   const world = new THREE.Group(); scene.add(world);
   const groundGrp = new THREE.Group(); world.add(groundGrp);
+  Object.assign(groundGrp.userData, { cover: opts && opts.cover, horizon: opts && opts.horizon, land: opts && opts.land });      // S78
   let plants = [], rootNodes = [], picks = [], labelEls = [], data = null, focus = null, hover = null, stars = [];
   let hl = { rids: new Set(), roots: new Set() };     // what the table below points at (S51)
   // S68: the watering can. Click it for the to-dos (hooks.onCanClick); drag it onto a plant to work on that research
@@ -658,7 +662,8 @@ export function createGarden(canvas, labels, hooks, opts) {
     goal.target.set(plants.length ? (Math.max(...xs) + Math.min(...xs)) / 2 : 0, look() ? -0.15 : 0.2, plants.length ? plants.reduce((a, p) => a + p.base.z, 0) / n : 0);
     const half = Math.tan((camera.fov * Math.PI / 180) / 2) * Math.max(0.35, width / height);      // tan of half the horizontal field of view
     goal.dist = clamp((span / 2 + (look() ? 2.9 : 2.4)) / half, 7, 40);
-    goal.el = look() ? 0.36 : 0.26; goal.az = -0.32;      // S68: higher, so more of the lawn shows
+    goal.el = look() ? 0.36 : 0.26; goal.az = -0.32;
+    if (opts && opts.land) { goal.dist = Math.min(40, goal.dist * (opts.land === 'world' ? 1.6 : 1.4)); goal.el = opts.land === 'world' ? 0.52 : 0.46; goal.az = -0.3; goal.target.z -= opts.land === 'world' ? 2.2 : 1.8; }      // S78: from higher up, over the open land      // S68: higher, so more of the lawn shows
     if (now) { Object.assign(view, { az: goal.az, el: goal.el, dist: goal.dist }); view.target.copy(goal.target); }
     hooks.onFocus && hooks.onFocus(null);
   }
@@ -841,8 +846,11 @@ export function createGarden(canvas, labels, hooks, opts) {
     }
     // labels follow their objects; a label that would cover one placed before it moves (plants up, roots down), and a
     // suggested root or branch label that still has no room is hidden until the view changes
+    const shut = !!(opts && opts.land === 'world') && !focus;      // S78: land in front of the garden; it opens to the roots when a plant is selected
+    if (groundGrp.userData.front) { groundGrp.userData.front.visible = shut; groundGrp.userData.cutaway.visible = !shut; }
     const vis = [], placed = [];
     for (const L of labelEls) {
+      if (shut && L.kind === 'root') { L.el.style.display = 'none'; continue; }
       if (L.kind === 'branch' && (!focus || L.p.r.id !== focus)) { L.el.style.display = 'none'; continue; }
       v.copy(L.at()).project(camera);
       if (v.z > 1) { L.el.style.display = 'none'; continue; }
