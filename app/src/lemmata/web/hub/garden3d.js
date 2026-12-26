@@ -451,7 +451,10 @@ export function createGarden(canvas, labels, hooks, opts) {
   const starSoon = new THREE.MeshStandardMaterial({ color: 0xf0c75e, emissive: 0xf0c75e, emissiveIntensity: 0.45, side: THREE.DoubleSide });
   const starUrgent = new THREE.MeshStandardMaterial({ color: 0xf0a23c, emissive: 0xf0a23c, emissiveIntensity: 0.7, side: THREE.DoubleSide });
   // The garden moves (sway, a slow turn) for MOTION ms after something happens, then settles and stops drawing.
-  const MOTION = 5000;
+  // S79 (founder: the turn was "way too fast", then "actually 1 second"): it stops after 1 s, and TURN is per second, not per frame,
+  // so a 120 Hz screen no longer turns twice as fast.
+  const MOTION = 1000, TURN = 0.01;
+  let frameAt = 0;
   let motionAt = performance.now(), renderUntil = 0, effects = [], raf = 0, visible = true;
   function wake(motion) { const n = performance.now(); if (motion) motionAt = n; else renderUntil = Math.max(renderUntil, n + 400); if (!raf && visible) raf = requestAnimationFrame(frame); }
   const view = { az: -0.35, el: 0.32, dist: 14, target: new THREE.Vector3(0, 0.6, 0) };
@@ -506,7 +509,7 @@ export function createGarden(canvas, labels, hooks, opts) {
   // again and the camera stays where it is.
   function build(d, opts) {
     const quiet = !!(opts && opts.quiet) && plants.length > 0;
-    data = d; wake(true);
+    data = d; wake(!quiet);
     for (const p of plants) world.remove(p.group);
     for (const n of rootNodes) world.remove(n.mesh);
     world.children.filter(o => o.userData && o.userData.shared).forEach(o => world.remove(o));
@@ -829,12 +832,13 @@ export function createGarden(canvas, labels, hooks, opts) {
     const t = (now - t0) / 1000;
     if (nightNow > 0.01) sky.flies.material.opacity = nightNow * (0.55 + 0.45 * Math.sin(t * 2.7));      // S69: fireflies glow and fade
     const idle = now - motionAt;
-    const amp = reduce ? 0 : clamp((MOTION - idle) / 1200, 0, 1);      // sway and turn ease out over the last 1.2 s
+    const amp = reduce ? 0 : clamp((MOTION - idle) / 400, 0, 1);      // sway and turn ease out over the last 0.4 s
     const k = reduce ? 1 : 0.09;
     view.az += (goal.az - view.az) * k; view.el += (goal.el - view.el) * k; view.dist += (goal.dist - view.dist) * k;
     view.target.lerp(goal.target, k);
-    if (!drag && !focus && !reduce) goal.az += 0.0006 * amp;      // a slow turn, only for a few seconds
+    if (!drag && !focus && !reduce) goal.az += TURN * Math.min(50, now - frameAt) / 1000 * amp;      // a slow turn, only for a moment
     camera.position.set(view.target.x + view.dist * Math.cos(view.el) * Math.sin(view.az), view.target.y + view.dist * Math.sin(view.el), view.target.z + view.dist * Math.cos(view.el) * Math.cos(view.az));
+    frameAt = now;
     camera.lookAt(view.target);
     if (nightNow > 0.01) sky.placeMoon(camera);
     if (grow < 1) grow = Math.min(1, (now - growAt) / GROW_MS);
