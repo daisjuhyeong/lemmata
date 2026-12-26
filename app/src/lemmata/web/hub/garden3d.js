@@ -453,7 +453,8 @@ export function createGarden(canvas, labels, hooks, opts) {
   // The garden moves (sway, a slow turn) for MOTION ms after something happens, then settles and stops drawing.
   // S79 (founder: the turn was "way too fast", then "the panning should stop in 0.3 seconds"): it stops after 0.3 s, and TURN is per second, not per frame,
   // so a 120 Hz screen no longer turns twice as fast.
-  const MOTION = 300, TURN = 0.01, GLIDE = 60;      // GLIDE: the camera covers all but 1% of what is left to go in 0.3 s (S80)
+  const MOTION = 300, TURN = 0.01, GLIDE = 60, FLY = 400;      // ms. GLIDE: after a drag or zoom the camera rests in 0.3 s (S80). FLY: to a plant and back it takes about 2 s (S81: "much slower")
+  let pace = GLIDE;
   let frameAt = 0;
   let motionAt = performance.now(), renderUntil = 0, effects = [], raf = 0, visible = true;
   function wake(motion) { const n = performance.now(); if (motion) motionAt = n; else renderUntil = Math.max(renderUntil, n + 400); if (!raf && visible) raf = requestAnimationFrame(frame); }
@@ -657,7 +658,7 @@ export function createGarden(canvas, labels, hooks, opts) {
   }
 
   function overview(now) {
-    focus = null; wake(true);
+    focus = null; pace = FLY; wake(true);
     const n = plants.length || 1;
     const xs = plants.map(p => p.base.x);
     if (look() && plants.length) xs.push(canHome.x);      // S68: keep the watering can in view
@@ -674,7 +675,7 @@ export function createGarden(canvas, labels, hooks, opts) {
   function select(rid) {
     const p = plants.find(q => q.r.id === rid);
     if (!p) return;
-    focus = rid; wake(true);
+    focus = rid; pace = FLY; wake(true);
     goal.dist = clamp(p.height * 2.6 + 3.2, 5.5, 11);
     goal.el = 0.2;
     // the details open beside the garden (over the table), so the plant goes in the middle of the view (S52)
@@ -731,7 +732,7 @@ export function createGarden(canvas, labels, hooks, opts) {
       }
     }
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    drag = { x: ev.clientX, y: ev.clientY, az: goal.az, el: goal.el }; moved = 0; wake(true);
+    drag = { x: ev.clientX, y: ev.clientY, az: view.az, el: view.el }; goal.az = view.az; goal.el = view.el; pace = GLIDE; moved = 0; wake(true);
     canvas.classList.add('dragging');
     hooks.onInteract && hooks.onInteract();
   });
@@ -767,8 +768,8 @@ export function createGarden(canvas, labels, hooks, opts) {
       moved += Math.abs(ev.clientX - prev.x) + Math.abs(ev.clientY - prev.y);
     }
     if (drag && pointers.size === 1) {
-      goal.az = drag.az - (ev.clientX - drag.x) * 0.006;
-      goal.el = clamp(drag.el + (ev.clientY - drag.y) * 0.004, isShut() ? 0.16 : -0.12, 1.25);
+      goal.az = drag.az - (ev.clientX - drag.x) * 0.002;      // S81: a third of the old speed
+      goal.el = clamp(drag.el + (ev.clientY - drag.y) * 0.0015, isShut() ? 0.16 : -0.12, 1.25);
       return;
     }
     const u = pick(ev);
@@ -808,7 +809,7 @@ export function createGarden(canvas, labels, hooks, opts) {
   // S78: the land lies closed in front of the garden, and opens to the roots while a plant or a root is looked at
   function isShut() { return !focus && !hl.roots.size; }
   function zoom(f) {
-    wake(true);
+    wake(true); pace = GLIDE;
     goal.dist = clamp(goal.dist * f, 1.3, far);
     if (focus && goal.dist > 12) overview();
   }
@@ -833,7 +834,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     if (nightNow > 0.01) sky.flies.material.opacity = nightNow * (0.55 + 0.45 * Math.sin(t * 2.7));      // S69: fireflies glow and fade
     const idle = now - motionAt;
     const amp = reduce ? 0 : clamp((MOTION - idle) / 150, 0, 1);      // sway and turn ease out over the last 0.15 s
-    const k = reduce ? 1 : 1 - Math.exp(-Math.min(50, now - frameAt) / GLIDE);
+    const k = reduce ? 1 : 1 - Math.exp(-Math.min(50, now - frameAt) / pace);
     view.az += (goal.az - view.az) * k; view.el += (goal.el - view.el) * k; view.dist += (goal.dist - view.dist) * k;
     view.target.lerp(goal.target, k);
     if (!drag && !focus && !reduce) goal.az += TURN * Math.min(50, now - frameAt) / 1000 * amp;      // a slow turn, only for a moment
