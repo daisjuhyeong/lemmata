@@ -94,3 +94,4 @@ last_reviewed: 2026-11-02
 - [S78-01 handoff: the garden stands in open land](sprints/S78/S78-01-handoff.md)
 - [S82-01 handoff: five wrong results in the rebuttal flow](sprints/S82/S82-01-handoff.md)
 - [S83-01 handoff: what needs to be fixed, as a Markdown file](sprints/S83/S83-01-handoff.md)
+- [S84-01 handoff: more space between the plants](sprints/S84/S84-01-handoff.md)
