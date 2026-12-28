@@ -32,9 +32,10 @@ class Page(unittest.TestCase):
     def test_the_idle_turn_is_slow_and_stops_at_once(self):
         """S79: measured in seconds, not frames, so a fast screen does not turn the garden faster."""
         g3 = (HUB_WEB / "garden3d.js").read_text()
-        self.assertIn("const MOTION = 300, TURN = 0.01, GLIDE = 60;", g3)
+        self.assertIn("const MOTION = 300, TURN = 0.01, GLIDE = 60, FLY = 400;", g3)
         self.assertIn("TURN * Math.min(50, now - frameAt) / 1000", g3)
-        self.assertIn("1 - Math.exp(-Math.min(50, now - frameAt) / GLIDE)", g3)      # the glide after a drag too (S80)
+        self.assertIn("1 - Math.exp(-Math.min(50, now - frameAt) / pace)", g3)      # the glide after a drag too (S80)
+        self.assertNotIn("goal.az += dt", (HUB_WEB / "pot3d.js").read_text())      # the pot beside a project page rests too (S81)
 
     def test_the_garden_stands_in_open_land_that_opens_to_the_roots(self):
         """S78: land on every side; closed in front until a plant or a root is looked at, and nothing under it can be picked meanwhile."""
