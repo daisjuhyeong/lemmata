@@ -561,6 +561,10 @@ def view(store, tasks, nodes):
             v["targets"] = [x for x in p["targets"] if x["node_id"] in nodes]
             v["task_state"] = tstate.get(p.get("task"))
             v["done"] = p["state"] == "dismissed" or (p["state"] == "accepted" and (p.get("action") == "none" or v["task_state"] == "done"))
+            steps = (p.get("plan") or {}).get("steps") or []
+            states = [tstate.get(s.get("task")) for s in steps]
+            if (p.get("plan") or {}).get("accepted") and "done" in states and all(x in ("done", "dropped") for x in states):      # S82: its to-dos are settled in Tasks
+                v["done"] = True
             pts.append(v)
         c = {"points": len(pts), "open": sum(p["state"] == "open" for p in pts), "accepted": sum(p["state"] == "accepted" for p in pts),
              "proposed": sum(bool(p["proposal"]) and p["state"] == "open" for p in pts),

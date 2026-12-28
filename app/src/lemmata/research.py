@@ -309,12 +309,6 @@ def _p_latex(a):
         " Copy every number exactly."
 
 
-def _p_reviews(a):
-    return ("Call review_points with page=1 and read every page until next_page is empty; open the paper files themselves when you "
-            "can. Then, following its guide, call propose_review_plan with a kind, an action, the places in the paper and a short reply "
-            "draft for every open point. Fix whatever the checker drops and propose again.")
-
-
 def _p_sound(a):
     return ("Call soundness_brief with page=1 and read every page until next_page is empty; open the paper files themselves when you "
             "can. Then, following its guide, report statements that contradict each other and places where the argument does not follow "
@@ -322,7 +316,7 @@ def _p_sound(a):
 
 
 def _p_trace(a):
-    return ("First group each review's parts into issues (see the guide's last section) and send them with propose_trace's 'issues'; "
+    return ("Call feedback_trace with page=1, then every further page that holds points. First group each review's parts into issues (see the guide's last section) and send them with propose_trace's 'issues'; "
             "then call feedback_trace with page=1 again (point ids change) and read every page until next_page is empty; open the code and settings files it lists "
             "and the paper files themselves, and read the research wiki pages listed under each point with wiki_page. Then, following "
             "its guide, call propose_trace with a verdict on each point's premises (from the wiki and the files behind it), the places the rules missed for each "
@@ -360,7 +354,6 @@ TASKS = {      # id -> (what the page calls it, proposal tool, needs the web, pr
     "map": ("Project map", "propose_map", False, _p_map, None),
     "plan": ("Next experiment", "propose_experiments", False, _p_plan, "target"),
     "latex": ("LaTeX", "submit_latex", False, _p_latex, None),
-    "reviews": ("Plan for the reviews", "propose_review_plan", False, _p_reviews, None),        # S49
     "soundness": ("Contradictions and flow", "propose_soundness", False, _p_sound, None),       # S49
     "trace": ("Where the feedback lands", "propose_trace", False, _p_trace, None),               # S58
     "wiki": ("Research wiki", "propose_wiki_pages", False, _p_wiki, None),                     # S59

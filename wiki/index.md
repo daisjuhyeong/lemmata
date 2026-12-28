@@ -92,3 +92,4 @@ last_reviewed: 2026-11-02
 - [S76-01 handoff: the survey atlas, one taxonomy from the table, the notes and the model list](sprints/S76/S76-01-handoff.md)
 - [S77-01 handoff: Feedback opens fast on a large project](sprints/S77/S77-01-handoff.md)
 - [S78-01 handoff: the garden stands in open land](sprints/S78/S78-01-handoff.md)
+- [S82-01 handoff: five wrong results in the rebuttal flow](sprints/S82/S82-01-handoff.md)

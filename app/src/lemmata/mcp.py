@@ -860,17 +860,18 @@ def t_propose_review_plan(ctx, args):
         raise _Fail("Argument 'points' must be a list. Call review_points for the format.")
     with getattr(ctx, "write_lock", None) or threading.RLock():
         d = eng.propose_review_plan(args["points"])
-    return "\n".join(d["notes"]) + "\nStored as proposals. The researcher accepts, changes or dismisses each point on the Reviews page.", d, "Nothing to narrow."
+    return "\n".join(d["notes"]) + "\nStored. The Feedback page does not show these suggestions: tell the researcher what you suggest.", d, "Nothing to narrow."
 
 
 # ------------------------------------------------------------------ S58: feedback traced to the places it touches
 def t_feedback_trace(ctx, args):
     pid, eng = _project(ctx, args)
     b = eng.trace_brief(_page(args))
-    head = [b["guide"], "Points (%d):" % len(b["points"]) if b["page"] == 1 else "",
-            json.dumps(b["points"], ensure_ascii=False, indent=1) if b["page"] == 1 else "",
+    n, k = b["points_pages"], b["page"]
+    head = [b["guide"], ("Points, page %d of %d (%d here, %d in all):" % (k, n, len(b["points"]), b["points_total"])) if k <= n else "Paper, page %d." % (k - n),
+            json.dumps(b["points"], ensure_ascii=False, indent=1) if k <= n else "",
             ("Code and settings files: " + ", ".join(b["code_files"])) if b["code_files"] else "",
-            "Paper, page %d.%s" % (b["page"], (" Call feedback_trace with page=%d next." % b["next_page"]) if b["next_page"] else " This is the last page.")]
+            ("Call feedback_trace with page=%d next%s." % (b["next_page"], " for more points" if k < n else " for the paper" if k == n else "")) if b["next_page"] else "This is the last page."]
     return "\n".join(x for x in head if x) + "\n\n" + b["paper"], {k: v for k, v in b.items() if k != "paper"}, \
         ("Read page %d next." % b["next_page"]) if b["next_page"] else "Now call propose_trace."
 

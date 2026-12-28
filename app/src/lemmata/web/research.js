@@ -1000,7 +1000,7 @@ function rxLedgerList() {
 /* ---------- Tasks (feedback) ---------- */
 function rxTaskCard(t) {
   const done = t.state !== 'open';
-  const set = async body => { const r = await rxPost('/api/tasks', Object.assign({ id: t.id }, body)); if (r) { RX.tasks = r; if (body.state === 'done') rxTrack('task_done'); renderPage(true); renderLeft(); } };
+  const set = async body => { const r = await rxPost('/api/tasks', Object.assign({ id: t.id }, body)); if (r) { RX.tasks = r; if (body.state === 'done') rxTrack('task_done'); renderPage(true); renderLeft(); if (t.point) rvRefresh(); } };
   return h('article', { class: 'card rx-task' + (done ? ' done' : '') },
     h('div', { class: 'rx-task-h' },
       h('input', { type: 'checkbox', checked: t.state === 'done', disabled: READONLY, 'aria-label': 'Done', onchange: ev => set({ state: ev.target.checked ? 'done' : 'open' }) }),
@@ -1193,7 +1193,7 @@ async function rxSettle(it) {
   if (a.do === 'confirm_claim') { r = await rxPost('/api/claims', { id: a.id, state: 'confirmed' }, 'Confirmed.'); if (r) rxTrack('claim_confirmed'); }
   else if (a.do === 'confirm_map') r = await rxPost('/api/map/confirm', {}, 'Confirmed.');
   else if (a.do === 'confirm_hypothesis') r = await rxPost('/api/hypothesis', { action: 'confirm', target: a.target }, 'Confirmed.');
-  else if (a.do === 'task_done') { r = await rxPost('/api/tasks', { id: a.id, state: 'done' }, 'Marked done.'); if (r) rxTrack('task_done'); }
+  else if (a.do === 'task_done') { r = await rxPost('/api/tasks', { id: a.id, state: 'done' }, 'Marked done.'); if (r) { rxTrack('task_done'); rvRefresh(); } }
   else if (a.do === 'confirm_baseline') r = await rxPost('/api/baselines', { action: 'confirm', name: a.name }, 'Confirmed.');
   else if (a.do === 'confirm_link') { await decideLink(a.id, 'approved', 'Linked.'); renderPage(true); return; }      // app.js reloads the graph; the suggestion is then no longer proposed
   if (r) await rxRefresh(); else renderPage(true);      // the row leaves the list because the rule that made it stopped firing

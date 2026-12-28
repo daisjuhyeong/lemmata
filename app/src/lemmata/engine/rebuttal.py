@@ -16,8 +16,10 @@ mode only); in Markdown fields backslashes and word-edge underscores in math mus
 it; the default comment field takes 5,000 characters.
 """
 import hashlib
+import math
 import re
 
+from . import reviews as reviewsmod
 from . import texout
 from .errors import BadRequest, NotFound
 
@@ -447,19 +449,24 @@ def _author_year(e):
     return who, yr
 
 
+def _join(a, b):
+    """a then b, with a space where a command at the end of a would otherwise swallow a letter: \\max + F is \\max F, not \\maxF."""
+    return a + (" " if b[:1].isalpha() and re.search(r"\\[A-Za-z]+$", a) else "") + b
+
+
 def _expand(s, mac, changes, depth=0):
     """Write the paper's macros out (up to three levels deep)."""
     if not mac or depth > 3:
         return s
     names = sorted(mac, key=len, reverse=True)
     rx = re.compile(r"\\(%s)(?![A-Za-z])" % "|".join(re.escape(n) for n in names))
-    out, i, hit = [], 0, False
+    out, i, hit = "", 0, False
     while True:
         m = rx.search(s, i)
         if not m:
-            out.append(s[i:])
+            out = _join(out, s[i:])
             break
-        out.append(s[i:m.start()])
+        out = _join(out, s[i:m.start()])
         n, body = mac[m.group(1)]
         j = m.end()
         args = []
@@ -472,17 +479,16 @@ def _expand(s, mac, changes, depth=0):
             args.append(a)
             j = j2
         if len(args) < n:
-            out.append(m.group(0))
+            out += m.group(0)
             i = m.end()
             continue
-        b = body
-        for k, a in enumerate(args, 1):
-            b = b.replace("#%d" % k, a)
-        out.append(b)
+        b = ""
+        for x in re.split(r"(#[1-9])", body):
+            b = _join(b, args[int(x[1]) - 1] if re.fullmatch(r"#[1-9]", x) and int(x[1]) <= len(args) else x)
+        out = _join(out, b)
         changes.append(("macro", "\\" + m.group(1), _clean(b, 60)))
         i, hit = j, True
-    s = "".join(out)
-    return _expand(s, mac, changes, depth + 1) if hit else s
+    return _expand(out, mac, changes, depth + 1) if hit else out
 
 
 _TEXT_CMDS = [("emph", "*%s*"), ("textit", "*%s*"), ("textbf", "**%s**"), ("texttt", "`%s`"), ("underline", "%s"), ("textsc", "%s"),
@@ -490,7 +496,17 @@ _TEXT_CMDS = [("emph", "*%s*"), ("textit", "*%s*"), ("textbf", "**%s**"), ("text
 _MATH_SPLIT = re.compile(r"(\$\$.+?\$\$|(?<!\\)\$[^$\n]+?(?<!\\)\$|\\\(.+?\\\)|\\\[.+?\\\]|\\begin\{(equation|align|gather|multline)\*?\}.+?\\end\{\2\*?\})", re.S)
 
 
-def _math(seg, mac, changes, escape):
+def _math_problems(body):
+    """What would show as an error or as raw text on OpenReview: a command it does not know, braces that do not pair up."""
+    known = reviewsmod._katex_names()
+    out = [("math", "\\" + n) for n in dict.fromkeys(re.findall(r"(?<!\\)(?:\\\\)*\\([A-Za-z]+)", body)) if known and n not in known]
+    bare = re.sub(r"\\.", "", body, flags=re.S)
+    if bare.count("{") != bare.count("}"):
+        out.append(("braces", _clean(body, 60)))
+    return out
+
+
+def _math(seg, mac, changes, escape, problems):
     if seg.startswith("$$"):
         body, disp = seg[2:-2], True
     elif seg.startswith("$"):
@@ -507,6 +523,7 @@ def _math(seg, mac, changes, escape):
         disp = True
         changes.append(("math", "\\begin{%s}" % env, "$$ … $$"))
     body = _expand(body, mac, changes)
+    problems += [x for x in _math_problems(body) if x not in problems]
     if escape:
         b2 = body.replace("\\", "\\\\").replace("_", "\\_").replace("*", "\\*")
         if b2 != body:
@@ -617,7 +634,7 @@ def to_markdown(text, ctx):
     pos = 0
     for m in _MATH_SPLIT.finditer(text):
         out.append(_text(text[pos:m.start()], ctx, changes, problems))
-        out.append(_math(m.group(0), ctx["macros"], changes, ctx.get("escape", True)))
+        out.append(_math(m.group(0), ctx["macros"], changes, ctx.get("escape", True), problems))
         pos = m.end()
     out.append(_text(text[pos:], ctx, changes, problems))
     md = "".join(out)
@@ -646,14 +663,74 @@ def _label(p):
     return p.get("label") or ("W" if p.get("part") == "weakness" else "Q" if p.get("part") == "question" else "") + str(p.get("n") or "")
 
 
+class NumberPool(set):
+    """The numbers the project holds, each with the places it was read from. The same digits can stand anywhere, so a number found
+    here is a place to look at, never a proof."""
+
+    def __init__(self, numbers=()):
+        super().__init__(numbers)
+        self.at = list(getattr(numbers, "at", ()))       # [(value, {src, repo, path, line, name, quote})]
+        self._by = {}
+
+    def put(self, value, place):
+        self.add(value)
+        self.at.append((value, place))
+
+    def _hits(self, lit):
+        """The places that hold this printed number, compared at its printed precision; a percentage may be a share."""
+        dec = len(lit.partition(".")[2])
+        if dec not in self._by:
+            d = self._by[dec] = {}
+            for i, (v, _p) in enumerate(self.at):
+                for x in {"%.*f" % (dec, abs(v)), "%.*f" % (dec, abs(v * 100))}:
+                    d.setdefault(x, []).append(i)
+        return self._by[dec].get(lit, [])
+
+    def where(self, nums, text):
+        """For each number of one sentence, the likeliest place it comes from and how many other places hold it. The place that
+        holds most of the sentence's numbers comes first, then the one that shares most words with the sentence, then the paper."""
+        nums, words = list(dict.fromkeys(nums)), {w for w in re.findall(r"[a-z]{4,}", text.lower())}
+        spots = {n: {} for n in nums}
+        for n in nums:
+            for i in self._hits(n):
+                p = self.at[i][1]
+                spots[n].setdefault((p.get("path"), p.get("line") or p["name"]), p)
+        many = {}
+        for d in spots.values():
+            for k in d:
+                many[k] = many.get(k, 0) + 1
+        out = []
+        for n in nums:
+            d = spots[n]
+            if not d:
+                out.append({"n": n, "place": None, "others": 0})
+                continue
+            top = max(many[k] for k in d)
+            best = max((k for k in d if many[k] == top), key=lambda k: (len(words & set(re.findall(r"[a-z]{4,}", (d[k]["name"] + " " + d[k]["quote"]).lower()))), d[k]["src"] == "paper"))
+            out.append({"n": n, "place": d[best], "others": len(d) - 1})
+        return out
+
+
+def result_places(setup):
+    """(value, place) for every cell of the result files Lemmata read into tables."""
+    for x in (setup or {}).get("experiments") or []:
+        repo, _s, path = (x["id"][5:] if str(x.get("id")).startswith("file:") else "").partition("/")
+        for row in ((x.get("grid") or {}).get("rows")) or []:
+            for col, v in (row.get("values") or {}).items():
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                    yield float(v), {"src": "result", "repo": repo or None, "path": path or None, "line": None,
+                                     "name": x.get("name") or path or x.get("id") or "result", "quote": "%s, %s: %.6g" % (row.get("label"), col, v)}
+
+
 def number_pool(P, numbers):
     """Every number the project holds: its results, and what the paper prints."""
-    pool = set(numbers or ())
+    pool = NumberPool(numbers or ())
     if P is not None:
         for ln in P.lines:
             for lit in texout.literals(ln.code):
                 try:
-                    pool.add(float(lit))
+                    pool.put(float(lit), {"src": "paper", "repo": "paper", "path": ln.path, "line": ln.no,
+                                          "name": "%s:%d" % (ln.path.rsplit("/", 1)[-1], ln.no), "quote": _clean(ln.code, 160)})
                 except ValueError:
                     pass
     return pool
@@ -682,6 +759,10 @@ def compile_all(store, P, bib_entries, numbers, project, todos_of, now=None):
                 checks.append({"level": "warn", "kind": "ref", "point": p and p["id"], "review": r and r["id"], "text": "%s: no label %s in the paper. Left as written." % (label, x)})
             elif kind == "command":
                 checks.append({"level": "warn", "kind": "command", "point": p and p["id"], "review": r and r["id"], "text": "%s: OpenReview shows %s as written (it is not math)." % (label, x)})
+            elif kind == "math":
+                checks.append({"level": "err", "kind": "math", "point": p and p["id"], "review": r and r["id"], "text": "%s: a formula uses %s, which OpenReview does not know. Write it out." % (label, x)})
+            elif kind == "braces":
+                checks.append({"level": "err", "kind": "math", "point": p and p["id"], "review": r and r["id"], "text": "%s: the { and } of the formula %s do not pair up." % (label, x)})
 
     gen = None
     if sett.get("general"):
@@ -721,6 +802,9 @@ def compile_all(store, P, bib_entries, numbers, project, todos_of, now=None):
             for t in (todos_of(p) or [])[:3]:
                 said = to_markdown(t["text"], dict(ctx, escape=False))[0]
                 checks.append({"level": "warn", "kind": "promise", "point": p["id"], "review": r["id"], "text": "%s: you promise “%s” but it is not a to-do yet." % (label, _clean(said, 140))})
+            loose = sum(not s.get("task") for s in (p.get("plan") or {}).get("steps") or [])
+            if loose:
+                checks.append({"level": "warn", "kind": "promise", "point": p["id"], "review": r["id"], "text": "%s: %d to-do%s not in Tasks yet." % (label, loose, " is" if loose == 1 else "s are")})
             quote = _clean((p.get("parts") or [{"text": p.get("text")}])[0].get("text"), 300)
             head = "**%s. %s**" % (label, _clean(p.get("title") or "", 140)) if p.get("title") else "**%s.**" % label
             piece = "%s\n\n> %s\n\n%s" % (head, quote + ("…" if len(quote) >= 300 else ""), md.strip())
