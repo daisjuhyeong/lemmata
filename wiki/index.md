@@ -93,3 +93,4 @@ last_reviewed: 2026-11-02
 - [S77-01 handoff: Feedback opens fast on a large project](sprints/S77/S77-01-handoff.md)
 - [S78-01 handoff: the garden stands in open land](sprints/S78/S78-01-handoff.md)
 - [S82-01 handoff: five wrong results in the rebuttal flow](sprints/S82/S82-01-handoff.md)
+- [S83-01 handoff: what needs to be fixed, as a Markdown file](sprints/S83/S83-01-handoff.md)

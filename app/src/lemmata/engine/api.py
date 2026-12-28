@@ -12,6 +12,7 @@ from . import analyze as analyzemod
 from . import checks as checksmod
 from . import claims as claimsmod
 from . import experiments as expmod
+from . import fixes as fixesmod
 from . import notation as notationmod
 from . import notion as notionsrc
 from . import numbers as numbersmod
@@ -2472,6 +2473,12 @@ class Engine:
         notes = reviewsmod.propose(st, s["G"].paper, points, by, now_iso())
         self.hub.write_json(reviewsmod.STORE, st)
         return {"notes": notes}
+
+    def fix_list(self):
+        """S83: what needs to be fixed, as Markdown for the researcher and their Claude Code (fixes.md)."""
+        s, d = self._ensure(), self.reviews()
+        repos = [{"id": r["id"], "head": s["infos"][r["id"]]["head"], "dirty": s["infos"][r["id"]]["dirty"]} for r in s["repos"]]
+        return fixesmod.markdown(d, s["man"].get("name", self.root.name), repos, now_iso())
 
     def rebuttal(self):
         """S71: the answers compiled for OpenReview (was: confirmed replies only, as written)."""

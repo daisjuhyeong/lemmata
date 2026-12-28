@@ -131,6 +131,33 @@ class FeedbackTrace(unittest.TestCase):
         self.e.set_feedback_plan(pid, [])
         self.assertEqual(point()["state"], "open")
 
+    def test_fix_list_markdown(self):
+        """S83: fixes.md says what to fix, where and what else to check, and never holds the private notes."""
+        pid = self.p["id"]
+        md = self.e.fix_list()["markdown"]
+        self.assertIn("no answer yet", md)
+        self.assertNotIn("## To fix, in short", md)
+        self.e.set_feedback_notes(pid, "secret-note")
+        self.e.set_feedback_answer(pid, "The order holds.\n\n# not a heading [@Table 3]")
+        self.assertIn("nothing to change so far: 1", self.e.fix_list()["markdown"])
+        self.e.set_feedback_answer(pid, "The order holds. We will add plain F1 to the appendix.")
+        self.assertIn("you promised “Add plain F1 to the appendix”, not a to-do yet", self.e.fix_list()["markdown"])
+        self.e.set_feedback_plan(pid, STEPS)
+        self.e.accept_feedback_plan(pid)
+        self.e.set_task(self.e.tasks()["tasks"][1]["id"], state="done")
+        d = self.e.fix_list()
+        md = d["markdown"]
+        self.assertEqual((d["open"], d["done"]), (3, 1))
+        self.assertIn("- [ ] **1.1 Code:** Add plain F1 (no point adjustment)", md)
+        self.assertIn("  - Where: `metrics.py:27` (code)", md)
+        self.assertIn("  - Then also check: ", md)
+        self.assertIn("- [x] **1.2 Experiment:** Re-run RQ2", md)
+        self.assertNotIn("**1.2** Experiment", md)                         # done: not in the short list
+        self.assertNotIn("secret-note", md)
+        self.assertTrue(all(ln.startswith(">") for ln in md.split("\n") if "The order holds" in ln))
+        with mock.patch.object(mcp, "_project", return_value=("this", self.e)):
+            self.assertEqual(mcp.t_fix_list(None, {})[0].split("\n")[4:], md.split("\n")[4:])
+
     def test_brief_holds_every_review_in_full(self):
         """S82: long reviews take as many pages as they need; none is cut, and files that are only imported are counted, not listed."""
         words = " ".join("word%d" % i for i in range(380))
@@ -205,10 +232,6 @@ class CodeWords(unittest.TestCase):
             self.assertIsNot(e._s["G"]._code_index, ix)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FeedbackWiki(unittest.TestCase):
     """S61: the premise check and decisions from the research wiki (S59)."""
 
@@ -267,6 +290,27 @@ class FeedbackWiki(unittest.TestCase):
         self.assertEqual(pr[0]["verdict"], "stale")
         self.assertEqual(pr[0]["was"], "holds")
         self.assertEqual(pr[1]["verdict"], "addressed")
+
+    def test_fix_list_says_what_the_wiki_says(self):
+        """S83: fixes.md names the wiki pages of a comment and what they rest on, an uploaded note included; a stale page's text is left out."""
+        self.e.wiki_notes_act("add", "Meeting.md", "# Meeting\n\nPoint-adjusted F1 stays the main metric for RQ2.\n")
+        self.e.propose_wiki([{"type": "note", "name": "metric-meeting", "title": "Point-adjusted F1 meeting", "sources": [],
+                              "summary": "RQ2 keeps point-adjusted F1 as the main metric and its ranking per dataset.",
+                              "body": "The team said \"Point-adjusted F1 stays the main metric\" [src:loc:notes/meeting.md]."}], "agent")
+        self.e.propose_trace([{"point": self.p["id"], "premises": [
+            {"premise": "RQ2 rests on point-adjusted F1", "verdict": "holds", "pages": ["claims/rq2-ranking-stable.md"],
+             "where": [{"path": "main.tex", "line": 59, "quote": "reports point-adjusted F1 per dataset"}]},
+            {"premise": "Unchecked premise", "verdict": "conflicts", "pages": ["claims/nope.md"], "where": []}]}])
+        md = self.e.fix_list()["markdown"]
+        self.assertIn("**What your research wiki says**", md)
+        self.assertIn("RQ2 keeps point-adjusted F1 as the main metric", md)
+        self.assertIn("  - Rests on: your note `meeting.md`", md)
+        self.assertIn("checked by Claude: “RQ2 rests on point-adjusted F1”", md)
+        self.assertNotIn("Unchecked premise", md)
+        self.e.wiki_notes_act("add", "Meeting.md", "# Meeting\n\nWe now report plain F1.\n")
+        md = self.e.fix_list()["markdown"]
+        self.assertIn("`notes/metric-meeting.md`): out of date", md)
+        self.assertNotIn("RQ2 keeps point-adjusted F1 as the main metric", md)
 
     def test_decision_comes_from_the_wiki(self):
         d = self.e.set_feedback_plan(self.p["id"], STEPS)
@@ -416,3 +460,7 @@ class FeedbackResplit(unittest.TestCase):
         labels = [p["label"] for p in e.reviews()["reviews"][0]["points"]]
         self.assertEqual(labels, ["S1", "S2", "W1", "W2", "Q1", "Q2"])
         tmp.cleanup()
+
+
+if __name__ == "__main__":
+    unittest.main()

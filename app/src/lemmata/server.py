@@ -502,6 +502,10 @@ class Handler(BaseHTTPRequestHandler):
                 with self.app.lock:
                     md = need("rebuttal")()["markdown"]
                 return self._send(200, md.encode("utf-8"), "text/markdown; charset=utf-8", {"Content-Disposition": 'attachment; filename="rebuttal.md"'})
+            if r == "/fixes.md":      # S83: what needs to be fixed, for the researcher and their Claude Code
+                with self.app.lock:
+                    md = need("fix_list")()["markdown"]
+                return self._send(200, md.encode("utf-8"), "text/markdown; charset=utf-8", {"Content-Disposition": 'attachment; filename="fixes.md"'})
             if r == "/claims.md":
                 with self.app.lock:
                     md = need("claims_markdown")()
