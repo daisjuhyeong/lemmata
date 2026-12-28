@@ -348,6 +348,23 @@ if HubBase is not None:
                 self.assertEqual(s, 200, g)
             self.assertFalse([x for x in g["roots"] if x["name"] in ("Streams", "Drift")])
 
+        def test_drag_a_root_to_another_level(self):
+            """S72: dropping a root in the Arrange tree sends only its new parent; its own roots move with it, no loops."""
+            self.signin()
+            ids = {}
+            for name, par in (("Anomaly", None), ("Streams", "Anomaly"), ("Drift", "Streams"), ("Metrics", "Anomaly")):
+                s, g = self.api("POST", "/api/hub/garden", {"action": "root_new", "name": name, "projects": [], "parent": ids.get(par)})
+                ids[name] = next(x for x in g["roots"] if x["name"] == name)["id"]
+            par = lambda g, n: next(x for x in g["roots"] if x["id"] == ids[n])["parent"]
+            s, g = self.api("POST", "/api/hub/garden", {"action": "root_edit", "id": ids["Streams"], "parent": ids["Metrics"]})
+            self.assertEqual((s, par(g, "Streams"), par(g, "Drift")), (200, ids["Metrics"], ids["Streams"]))
+            s, g = self.api("POST", "/api/hub/garden", {"action": "root_edit", "id": ids["Streams"], "parent": None})
+            self.assertEqual((s, par(g, "Streams")), (200, None))
+            self.assertEqual(self.api("POST", "/api/hub/garden", {"action": "root_edit", "id": ids["Streams"], "parent": ids["Drift"]})[0], 400)
+            self.assertEqual(self.api("POST", "/api/hub/garden", {"action": "root_edit", "id": ids["Streams"], "parent": ids["Streams"]})[0], 400)
+            for n in ("Drift", "Streams", "Metrics", "Anomaly"):
+                self.api("POST", "/api/hub/garden", {"action": "root_remove", "id": ids[n]})
+
         def test_a_calendar_change_does_not_read_the_research_again(self):
             from unittest import mock
             self.signin()
