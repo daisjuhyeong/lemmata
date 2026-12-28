@@ -9,7 +9,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from lemmata import mcp, research  # noqa: E402
+from lemmata.engine import rebuttal as rb  # noqa: E402
 from lemmata.engine import reviews as rv  # noqa: E402
+from lemmata.engine import texout  # noqa: E402
 from lemmata.engine import topics as tp  # noqa: E402
 from lemmata.engine.api import Engine  # noqa: E402
 from lemmata.engine.errors import BadRequest, NotFound  # noqa: E402
@@ -70,6 +72,30 @@ class Board(unittest.TestCase):
         b = next(t for t in B["topics"] if any(x["review"] == self.rb and x["part"] == "W1" for x in t["asks"]))
         B = self.op(op="merge", id=b["id"], into=a["id"])
         return B, a["id"]
+
+    def test_a_found_number_waits_for_you(self):
+        """The digits of a sentence may stand anywhere in the project: Lemmata shows where, the researcher says whether it is the one."""
+        ln, lit = next((ln, lit) for ln in self.e._ensure()["G"].paper.lines for lit in texout.literals(ln.code) if len(lit.partition(".")[2]) >= 2)
+        B, tid = self.merged()
+        self.e.set_feedback_answer(self.pid(self.rb, "W1"), "We sweep the threshold up to %s in this study." % lit)
+        row = self.topic(self.e.reviews()["board"], tid)["proof"][0]
+        self.assertIsNone(row["label"])
+        self.assertIn(row["suggest"], ("paper", "result"))
+        self.assertEqual(row["at"][0]["n"], lit)
+        place = row["at"][0]["place"]
+        self.assertTrue(place["name"] and place["quote"])
+        B = self.op(op="proof", point=row["point"], key=row["key"], label=row["suggest"])
+        self.assertEqual(self.topic(B, tid)["proof"][0]["label"], row["suggest"])
+
+    def test_places_prefer_the_line_with_all_the_numbers(self):
+        pool = rb.NumberPool()
+        pool.put(0.15, {"src": "paper", "path": "a.tex", "line": 1, "name": "a.tex:1", "quote": "the window is 0.15"})
+        pool.put(-0.1512, {"src": "result", "path": "r.csv", "line": None, "name": "r.csv", "quote": "A, f1: -0.1512"})
+        for v in (0.15, 0.80):
+            pool.put(v, {"src": "paper", "path": "b.tex", "line": 9, "name": "b.tex:9", "quote": "from 0.15 to 0.80"})
+        got = pool.where(["0.15", "0.80", "0.33"], "We sweep from 0.15 to 0.80")
+        self.assertEqual([(x["place"] or {}).get("name") for x in got], ["b.tex:9", "b.tex:9", None])
+        self.assertEqual([x["others"] for x in got], [2, 0, 0])
 
     def topic(self, B, tid):
         return next(t for t in B["topics"] if t["id"] == tid)

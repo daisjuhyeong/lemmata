@@ -143,6 +143,17 @@ class Convert(unittest.TestCase):
         kinds = {c[0] for c in ch}
         self.assertTrue({"macro", "cite", "ref", "text", "escape"} <= kinds)
 
+    def test_macro_after_a_command_keeps_the_formula(self):
+        ctx = {"macros": {"Fone": (0, "F_{\\mathrm{one}}"), "eps": (0, "\\varepsilon"), "of": (1, "\\max#1"), "alg": (1, "#1\\alpha")}, "labels": {}, "bib": {}, "escape": False}
+        md, _ch, pr = rb.to_markdown(r"$\max_\tau\Fone$, $\log\Fone+\eps x$, $\of{y}$, $\alg{2}b$, $2\Fone$", ctx)
+        self.assertEqual(md, r"$\max_\tau F_{\mathrm{one}}$, $\log F_{\mathrm{one}}+\varepsilon x$, $\max y$, $2\alpha b$, $2F_{\mathrm{one}}$")
+        self.assertEqual(pr, [])
+
+    def test_formula_openreview_cannot_show_is_reported(self):
+        _md, _ch, pr = rb.to_markdown(r"$\tauF$ and $\frac{1}{2$ and $\left\{ a \right\}\\ b$ and $\mathbb{R}\begin{aligned}x\end{aligned}$", dict(self.CTX, escape=True))
+        self.assertEqual([k for k, _x in pr], ["math", "braces"])
+        self.assertEqual(pr[0][1], "\\tauF")
+
     def test_problems_and_lists(self):
         md, ch, pr = rb.to_markdown("\\begin{itemize}\n\\item one \\cite{nobody}\n\\item see \\ref{tab:none} \\foo\n\\end{itemize}", self.CTX)
         self.assertIn("- one", md)

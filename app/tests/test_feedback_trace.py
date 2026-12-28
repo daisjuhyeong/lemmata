@@ -5,9 +5,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from lemmata import mcp  # noqa: E402
 from lemmata.engine import trace  # noqa: E402
 from lemmata.engine.api import Engine  # noqa: E402
 from lemmata.samples.make_feedback_demo import PROFESSOR, build  # noqa: E402
@@ -90,6 +93,64 @@ class FeedbackTrace(unittest.TestCase):
         prog = {x["step"]: x for x in p["trace"]["progress"]}
         self.assertEqual(prog[s1]["state"], "changed")
         self.assertEqual(prog[s1]["changed"], ["metrics.py"])
+
+    def test_todos_and_tasks_are_one_list(self):
+        """S82: after the to-dos are accepted, adding, changing, removing or ticking one shows in both places."""
+        pid = self.p["id"]
+
+        def point(d=None):
+            return next(p for r in (d or self.e.reviews())["reviews"] for p in r["points"] if p["id"] == pid)
+
+        def steps():
+            return [dict(s) for s in point()["plan"]["steps"]]
+
+        def states():
+            return {x["step"]: x["state"] for x in point()["trace"]["progress"]}
+        self.e.set_feedback_plan(pid, STEPS[:2])
+        self.assertEqual(self.e.tasks()["tasks"], [])                      # nothing is a task before you accept
+        self.e.accept_feedback_plan(pid)
+        self.e.set_feedback_answer(pid, "We will add plain F1 to the appendix.")
+        self.e.feedback_todos(pid)                                         # a new promise, after accepting
+        T = self.e.tasks()["tasks"]
+        self.assertEqual(len(T), 3)
+        self.assertIn("step 3 of 3): Add plain F1", T[2]["text"])
+        ss = steps()
+        ss[0]["text"] = "Report plain F1 too"
+        self.e.set_feedback_plan(pid, ss)
+        self.assertTrue(self.e.tasks()["tasks"][0]["text"].endswith("Report plain F1 too"))
+        self.e.set_task(T[1]["id"], state="dropped")                       # dropped in Tasks: Feedback says so, and an edit does not bring it back
+        self.assertEqual(states()[ss[1]["id"]], "dropped")
+        self.e.set_feedback_plan(pid, steps())
+        self.assertEqual([t["state"] for t in self.e.tasks()["tasks"]], ["open", "dropped", "open"])
+        self.e.set_feedback_plan(pid, steps()[:2])                         # removed in Feedback: its task is dropped
+        self.assertEqual([t["state"] for t in self.e.tasks()["tasks"]], ["open", "dropped", "dropped"])
+        self.assertFalse(point()["done"])
+        self.e.set_task(T[0]["id"], state="done")
+        self.assertEqual(states()[ss[0]["id"]], "done")
+        self.assertTrue(point()["done"])
+        self.e.set_feedback_plan(pid, [])
+        self.assertEqual(point()["state"], "open")
+
+    def test_brief_holds_every_review_in_full(self):
+        """S82: long reviews take as many pages as they need; none is cut, and files that are only imported are counted, not listed."""
+        words = " ".join("word%d" % i for i in range(380))
+        for k in range(4):
+            self.e.add_review("Weaknesses:\n" + "\n".join("%d. Point %d-%d about metrics.py and Table 3: %s end%d-%d." % (i + 1, k, i, words, k, i) for i in range(10)), "R%d" % k, "reviewer")
+        ctx = SimpleNamespace(engines={}, write_lock=None)
+        text, page, seen = "", 1, 0
+        while page:
+            b = self.e.trace_brief(page)
+            with mock.patch.object(mcp, "_project", return_value=("this", self.e)):
+                out = mcp.t_feedback_trace(ctx, {"project": "this", "page": page})[0]
+            self.assertLess(len(out), 59000)
+            text, page, seen = text + out, b["next_page"], seen + len(b["points"])
+            self.assertLess(b["page"], 60)
+        self.assertEqual(seen, self.e.trace_brief(1)["points_total"])
+        for k in range(4):
+            for i in range(10):
+                self.assertIn("end%d-%d." % (k, i), text)
+        self.assertIn("main.tex:10:", text)                                # the paper still follows
+        self.assertNotIn(" imports ", "".join(r for n in range(1, 4) for p in self.e.trace_brief(n)["points"] for r in p["rules_found"]))
 
     def test_claude_places_and_notes_are_checked(self):
         self.e.set_feedback_plan(self.p["id"], STEPS)

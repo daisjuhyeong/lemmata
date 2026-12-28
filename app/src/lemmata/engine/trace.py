@@ -16,6 +16,7 @@ Founder, 2026-12-15: "whenever a question or feedback is there, Lemmata can iden
 that has been so far." ADR-016: rules find, the researcher decides, Claude only proposes. No language model runs here.
 """
 import hashlib
+import json
 import re
 
 from .errors import BadRequest, NotFound
@@ -49,7 +50,7 @@ GUIDE = """How to trace feedback for Lemmata.
 The researcher pasted feedback (from a professor, a lab meeting, a co-author or a reviewer) and wants to know every place in
 the research it touches: the writing, the tables and figures, the experiments (result files and runs), the code and settings,
 and the claims. Lemmata's rules already found the places listed under each point; add the ones they missed. Open the code and
-settings files yourself (Read/Grep), and read the paper text below.
+settings files yourself (Read/Grep), and read the paper text, which follows the points page by page.
 
 Where the researcher has written a plan for a point, also read it and say, with evidence, where it falls short:
   "gap"           the plan does not answer part of what was asked
@@ -83,7 +84,7 @@ authors to do or show, and a kind: "justify" | "experiment" | "correctness" | "c
 "issues": [{"review": "<review id>", "groups": [{"parts": ["W2", "Q3", "Q4"], "title": "...", "ask": "...", "kind": "experiment"}]}]
 Every part of the review goes in exactly one group. Lemmata regroups the points; the researcher can move parts afterwards.
 Point ids change when parts are regrouped, so send issues in one call and the per-point places and premises in the next call,
-after reading feedback_trace page 1 again.
+after reading the pages with points again (from page 1).
 
 Rules Lemmata enforces: the point id must exist; every quote must really be in that file at or near that line (otherwise the
 place is dropped); a note needs a place that passes unless it is a "gap". Report only what you are sure of.
@@ -453,7 +454,7 @@ def where_it_lands(c, point):
                 continue
             word = {"traces_to": "reads", "generated_by": "is drawn by", "produced_by": "is written by", "executes": "runs",
                     "reads": "reads", "imports": "imports", "includes": "includes"}.get(kind, kind)
-            add(_node_place(c, nxt, "%s %s %s." % (c.nodes[cur]["name"], word, n["name"]), via + [n["name"]], depth=d + 1))
+            add(dict(_node_place(c, nxt, "%s %s %s." % (c.nodes[cur]["name"], word, n["name"]), via + [n["name"]], depth=d + 1), edge=kind))
             if n["kind"] == "result":
                 results.add(nxt)
             frontier.append((nxt, d + 1, via + [n["name"]]))
@@ -1008,14 +1009,10 @@ def digest(c, p, places_list, chk):
 
 
 # ------------------------------------------------------------------ accepting the plan and following it
-def accept_plan(store, tasks, c, pid, at):
-    """Every step becomes a task, in the plan's order; each step's files are fingerprinted so later scans can tell what changed."""
-    p = next((x for x in store["points"] if x["id"] == pid), None)
-    if p is None:
-        raise NotFound("unknown point %r" % pid)
-    plan = p.get("plan") or {}
-    if not plan.get("steps"):
-        raise BadRequest("write at least one step before accepting the plan")
+def _write_tasks(store, tasks, c, p, at, reopen=False):
+    """One task per step, in the plan's order. A step keeps its task; the files of a step are fingerprinted once, when they enter the
+    plan. reopen: accepting again brings back a dropped task; editing the plan does not."""
+    plan = p["plan"]
     places = {x["id"]: x for x in where_it_lands(c, p) + ((p.get("trace_claude") or {}).get("places") or [])}
     rv = next((r for r in store["reviews"] if r["id"] == p["review"]), {})
     who = rv.get("reviewer") or "Feedback"
@@ -1023,7 +1020,9 @@ def accept_plan(store, tasks, c, pid, at):
     if not any(b["id"] == bid for b in tasks["batches"]):
         tasks["batches"].append({"id": bid, "source": who, "created": at, "text": ""})
     for k, s in enumerate(plan["steps"]):
-        s["prints"] = {"%s:%s" % f: c.fingerprint(*f) for f in _files_of(c, s, places)}
+        old = {} if reopen else s.get("prints") or {}
+        keys = ["%s:%s" % f for f in _files_of(c, s, places)]
+        s["prints"] = {key: old[key] if key in old else c.fingerprint(*key.split(":", 1)) for key in keys}
         t = next((x for x in tasks["tasks"] if x["id"] == s.get("task")), None)
         text = ("%s %s (step %d of %d): %s" % (who, _label(p), k + 1, len(plan["steps"]), s["text"]))[:1000]
         targets, tseen = [], set()
@@ -1038,12 +1037,40 @@ def accept_plan(store, tasks, c, pid, at):
         if t is None:
             tid = "t%d" % (1 + max([int(x["id"][1:]) for x in tasks["tasks"] if x["id"][1:].isdigit()] or [0]))
             tasks["tasks"].append({"id": tid, "batch": bid, "text": text, "state": "open", "created": at, "done_at": None, "note": "",
-                                   "targets": targets, "claims": [], "point": pid, "step": s["id"]})
+                                   "targets": targets, "claims": [], "point": p["id"], "step": s["id"]})
             s["task"] = tid
         else:
-            t["text"], t["targets"] = text, targets
-            if t["state"] == "dropped":
+            t["text"] = text
+            t["targets"] = targets if reopen else targets + [x for x in t["targets"] if x.get("why") != "plan" and x["node_id"] not in tseen]
+            if reopen and t["state"] == "dropped":
                 t["state"], t["done_at"] = "open", None
+
+
+def sync_tasks(store, tasks, ctx, p, at):
+    """S82: once a plan is accepted, its steps and Tasks are one list. A new step becomes a task, a changed step changes its task, and
+    the open task of a removed step is dropped. ctx: a function that gives the Ctx. Returns True when the tasks changed."""
+    plan = p.get("plan") or {}
+    kept = {s.get("task") for s in plan.get("steps") or []}
+    gone = [t for t in tasks["tasks"] if t.get("point") == p["id"] and t.get("step") and t["state"] == "open" and t["id"] not in kept]
+    for t in gone:
+        t["state"], t["done_at"] = "dropped", at
+    if plan.get("accepted"):
+        _write_tasks(store, tasks, ctx(), p, at)
+        return True
+    if p["state"] == "accepted" and not p.get("reply_ok") and any(t.get("point") == p["id"] and t.get("step") for t in tasks["tasks"]):       # the last to-do was removed: the issue waits for an answer again
+        p["state"], p["decided"], p["action"] = "open", None, None
+    return bool(gone)
+
+
+def accept_plan(store, tasks, c, pid, at):
+    """Every step becomes a task, in the plan's order; each step's files are fingerprinted so later scans can tell what changed."""
+    p = next((x for x in store["points"] if x["id"] == pid), None)
+    if p is None:
+        raise NotFound("unknown point %r" % pid)
+    plan = p.get("plan") or {}
+    if not plan.get("steps"):
+        raise BadRequest("write at least one step before accepting the plan")
+    _write_tasks(store, tasks, c, p, at, reopen=not plan.get("accepted"))
     plan["accepted"] = at
     p["state"], p["decided"] = "accepted", at
     if not p.get("action"):
@@ -1068,8 +1095,9 @@ def progress(c, p, tstate):
             repo, _, path = key.partition(":")
             now = c.fingerprint(repo, path)
             (changed if now != fp else same).append(path)
-        out.append({"step": s["id"], "changed": changed, "same": same, "task": s.get("task"), "task_state": tstate.get(s.get("task")),
-                    "state": "done" if tstate.get(s.get("task")) == "done" else ("changed" if changed else ("reply" if s["lane"] == "reply" else "not yet"))})
+        ts = tstate.get(s.get("task"))
+        out.append({"step": s["id"], "changed": changed, "same": same, "task": s.get("task"), "task_state": ts,
+                    "state": ts if ts in ("done", "dropped") else "no task" if ts is None else ("changed" if changed else ("reply" if s["lane"] == "reply" else "not yet"))})
     return out
 
 
@@ -1138,20 +1166,49 @@ def evidence(c, places, wpages, prem):
     return out[:40]
 
 
-def brief(store, c, page=1, per=24000):
+BRIEF_PAGE = 45000        # characters of one page of the brief: under the 60,000 one MCP answer may hold
+RULES_SHOWN = 30
+
+
+def _brief_points(store, c):
+    """Every open point as Claude reads it. The review's words are whole; the files a script merely imports are only counted, and a long
+    list of places says how many it leaves out."""
     from . import reviews as rv
-    pts = []
-    if page == 1:
-        for p in store["points"]:
-            if p["state"] == "dismissed" or p["part"] in ("summary", "strength"):
-                continue
-            pl = where_it_lands(c, p)
-            pts.append({"id": p["id"], "review": p["review"], "from": next((r["reviewer"] for r in store["reviews"] if r["id"] == p["review"]), ""), "text": p["text"],
-                        "parts": [{"label": x["label"], "text": x["text"]} for x in rv.point_parts(p)], "title": p.get("title"), "issue_by": p.get("issue_by"),
-                        "rules_found": ["%s: %s%s" % (LANE_WORD[x["lane"]], x["name"], (" (%s)" % x["why"]) if x["why"] else "") for x in pl],
-                        "plan": [{"lane": s["lane"], "text": s["text"]} for s in (p.get("plan") or {}).get("steps") or []],
-                        "wiki_pages": [{"path": w["path"], "type": w["type"], "title": w["title"], "summary": w["summary"], "state": w["state"]}
-                                       for w in wiki_pages_for(c, p, pl)]})
-    files = ["%s:%s" % (r, f) for r, f, _ in c.files()] if page == 1 else []
-    text, nxt = rv.paper_text(c.P, page, per)
-    return {"guide": GUIDE if page == 1 else "", "points": pts, "code_files": files[:300], "paper": text, "page": page, "next_page": nxt}
+    who = {r["id"]: r["reviewer"] for r in store["reviews"]}
+    for p in store["points"]:
+        if p["state"] == "dismissed" or p["part"] in ("summary", "strength"):
+            continue
+        pl = where_it_lands(c, p)
+        found = [x for x in pl if x.get("edge") != "imports"]
+        more = [w for n, w in ((len(pl) - len(found), "files only imported by the scripts above"), (max(0, len(found) - RULES_SHOWN), "more places")) if n for w in ["%d %s" % (n, w)]]
+        yield {"id": p["id"], "review": p["review"], "from": who.get(p["review"], ""),
+               "parts": [{"label": x["label"], "text": x["text"]} for x in rv.point_parts(p)], "title": p.get("title"), "issue_by": p.get("issue_by"),
+               "rules_found": ["%s: %s%s" % (LANE_WORD[x["lane"]], x["name"], (" (%s)" % x["why"]) if x["why"] else "") for x in found[:RULES_SHOWN]],
+               "rules_not_listed": ", ".join(more),
+               "plan": [{"lane": s["lane"], "text": s["text"]} for s in (p.get("plan") or {}).get("steps") or []],
+               "wiki_pages": [{"path": w["path"], "type": w["type"], "title": w["title"], "summary": w["summary"], "state": w["state"]}
+                              for w in wiki_pages_for(c, p, pl)]}
+
+
+def brief(store, c, page=1, per=24000):
+    """What Claude reads, in pages: the guide and every point of every review first (as many pages as they need), then the paper."""
+    from . import reviews as rv
+    files = ["%s:%s" % (r, f) for r, f, _ in c.files()][:300]
+    pages, size = [[]], len(GUIDE) + sum(len(f) + 2 for f in files)
+    for pt in _brief_points(store, c):
+        n = len(json.dumps(pt, ensure_ascii=False, indent=1)) + 60
+        if size + n > BRIEF_PAGE:
+            pages.append([])
+            size = 0
+        pages[-1].append(pt)
+        size += n
+    page, total = max(1, int(page or 1)), sum(len(x) for x in pages)
+    first = page == 1
+    out = {"guide": GUIDE if first else "", "points": pages[page - 1] if page <= len(pages) else [], "points_total": total, "points_pages": len(pages),
+           "code_files": files if first else [], "paper": "", "page": page, "next_page": page + 1}
+    if page < len(pages):
+        return out
+    if page > len(pages):
+        text, nxt = rv.paper_text(c.P, page - len(pages), per)
+        return dict(out, paper=text, next_page=nxt and len(pages) + nxt)
+    return dict(out, next_page=page + 1 if rv.paper_text(c.P, 1, per)[0] else None)

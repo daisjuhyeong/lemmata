@@ -2257,10 +2257,15 @@ class Engine:
         return d
 
     def _result_numbers(self):
+        """Every number of the results, with the cell it stands in where there is one."""
         try:
-            return self._latex_ctx()[2]
+            setup, _claims, nums, _bib = self._latex_ctx()
         except Exception:
-            return set()
+            return rebuttalmod.NumberPool()
+        pool = rebuttalmod.NumberPool(nums)
+        for v, place in rebuttalmod.result_places(setup):
+            pool.put(v, place)
+        return pool
 
     # S74: one change to the topic board, what Claude reads to sort the comments, and its proposal
     def set_topics(self, body):
@@ -2351,9 +2356,15 @@ class Engine:
     def set_feedback_plan(self, point_id, steps):
         self._ensure()
         st = reviewsmod.load(self.hub)
-        tracemod.set_plan(st, point_id, steps, now_iso())
-        self.hub.write_json(reviewsmod.STORE, st)
+        self._save_plan(st, point_id, steps)
         return self.reviews()
+
+    def _save_plan(self, st, point_id, steps):
+        """S82: the to-dos of an accepted issue and Tasks are one list, so a change to the first is written to both."""
+        p, tasks = tracemod.set_plan(st, point_id, steps, now_iso()), processmod.load_tasks(self.hub)
+        if tracemod.sync_tasks(st, tasks, self._trace_ctx, p, now_iso()):
+            self.hub.write_json("tasks.json", tasks)
+        self.hub.write_json(reviewsmod.STORE, st)
 
     def leave_feedback_place(self, point_id, place, note=None, undo=False):
         self._ensure()
@@ -2412,8 +2423,7 @@ class Engine:
         if not new:
             raise BadRequest("no sentence in your answer says what you will do (e.g. “We will add …”); add to-dos by hand")
         old = [dict(x) for x in ((p.get("plan") or {}).get("steps") or [])]
-        tracemod.set_plan(st, point_id, old + new, now_iso())
-        self.hub.write_json(reviewsmod.STORE, st)
+        self._save_plan(st, point_id, old + new)
         return self.reviews()
 
     def trace_brief(self, page=1):

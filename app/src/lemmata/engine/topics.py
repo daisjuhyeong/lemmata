@@ -3,7 +3,7 @@ several reviewers; each topic passes five checks before its answers are posted:
   1 understood   every ask is restated in plain words and the researcher confirmed it
   2 position     the researcher wrote their own position, in a sentence
   3 answers      every ask points at the sentence of the reply that answers it
-  4 proven       every factual sentence of the replies says what it rests on; every run needed has a verdict
+  4 proven       every factual sentence of the replies says what it rests on (a number found somewhere is shown, you confirm it); every run needed has a verdict
   5 consistent   the replies agree with each other, and what they say is already done is done
 and every weakness and question of every reviewer is in a topic (coverage).
 
@@ -27,6 +27,7 @@ VERDICTS = {"holds": "The conclusion holds", "exception": "It holds, with an exc
 PROOF = {"paper": "In the paper", "code": "In the code", "result": "In a result file", "run": "Needs a run", "opinion": "Opinion or argument"}
 CHECKS = (("understood", "Understood"), ("position", "My position"), ("answers", "Answers the ask"), ("proven", "Proven"), ("consistent", "Consistent"))
 MAX_TOPICS, MAX_ASKS, MAX_RUNS = 60, 40, 20
+AT_SHOWN = 6                                             # places shown for the numbers of one sentence
 MAX_LOGGED, LOG_SHOWN, LOG_SEARCHED = 20, 60, 400       # logged runs tied to one entry; offered on the page; searched for a number
 
 
@@ -424,7 +425,7 @@ class LogIndex:
 def proof_rows(p, pool, linked=(), index=None):
     """Every unit of a reply that states a fact, with what it rests on. Thanks, plain agreement, questions and promises are left
     out (promises have their own list). A cited [@evidence] proves its sentence; numbers found in the project's results or paper
-    are said to be found there; a sentence whose numbers are all in a table of the same reply rests on that table; a sentence that
+    are shown with the place, and the researcher says whether it is the same number; a sentence whose numbers are all in a table of the same reply rests on that table; a sentence that
     states nothing checkable is an argument. The rest needs the researcher to say."""
     labels, tables = p.get("proof") or {}, set()
     cites = {c["name"]: c for c in (p.get("answer") or {}).get("cites") or []}
@@ -454,11 +455,13 @@ def proof_rows(p, pool, linked=(), index=None):
             row.update(label=src if src in PROOF else "paper", auto=True, why="cites " + ", ".join(c["name"] for c in got[:3]))
         elif nums and any(len(n.partition(".")[2]) >= 2 for n in nums) and from_run:
             row.update(label="result", auto=True, why="from your log: " + ", ".join("%s is the %s" % x for x in from_run[:3]))
-        elif nums and not missing and any(len(n.split(".")[-1]) >= 2 for n in nums if "." in n):
-            row.update(label="result", auto=True, why="its numbers are in your results or the paper")
         elif u["kind"] == "sentence" and nums and all(n in tables for n in nums):
             row.update(label="result", auto=True, why="its numbers are in the table of this reply")
             row["missing"] = missing = []
+        elif nums and not missing and any(len(n.split(".")[-1]) >= 2 for n in nums if "." in n):
+            at = pool.where(nums, t) if hasattr(pool, "where") else []
+            row.update(at=at[:AT_SHOWN], at_more=max(0, len(at) - AT_SHOWN), suggest="paper" if at and all((x["place"] or {}).get("src") == "paper" for x in at) else "result",
+                       why="the same digits are in your project; is this where %s from?" % ("the number comes" if len(nums) == 1 else "the numbers come"))
         elif u["kind"] == "sentence" and not is_fact(t):
             row.update(label="opinion", auto=True, why="names no number, result or setting; change this if it states one")
         hit = index.holding(missing) if index and missing else None
@@ -515,9 +518,11 @@ def check_topic(t, have, pool, findings, claims_done, by_run=None, index=None):
                            and (x.get("time") or "") != cmds[x["command"]] and runsmod.newer(x.get("time"), cmds[x["command"]])), None)
     failed = [r for r in runs if r["log"] and all(x["state"] in ("failed", "gone") for x in r["log"]) and any(x["state"] == "failed" for x in r["log"])]
     need = [r for r in rows if not r["label"]]
+    bare = [r for r in need if not r.get("suggest")]
     open_runs = [r for r in t["runs"] if not r.get("verdict")]
     wants_run = [r for r in rows if r["label"] == "run"]
-    todo = ("no reply to prove yet" if no_reply and not rows else "%d sentence%s with nothing behind %s" % (len(need), "" if len(need) == 1 else "s", "it" if len(need) == 1 else "them") if need else
+    todo = ("no reply to prove yet" if no_reply and not rows else "%d sentence%s with nothing behind %s" % (len(bare), "" if len(bare) == 1 else "s", "it" if len(bare) == 1 else "them") if bare else
+            "%d sentence%s whose numbers you have not confirmed" % (len(need), "" if len(need) == 1 else "s") if need else
             "%d linked run%s failed: link one that finished" % (len(failed), "" if len(failed) == 1 else "s") if failed else
             "%d run%s without a verdict" % (len(open_runs), "" if len(open_runs) == 1 else "s") if open_runs else
             "%d sentence%s a run: add it" % (len(wants_run), " needs" if len(wants_run) == 1 else "s need") if wants_run and not t["runs"] else "")
