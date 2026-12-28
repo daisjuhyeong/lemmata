@@ -518,7 +518,7 @@ def wiki_pages_for(c, point, places, k=6):
         why = ("Cites %s, which the comment touches." % ", ".join((c.nodes.get(h) or {}).get("name") or label.get(h) or h for h in hit[:2])) if hit else \
             "Shares words with the comment (%s)." % ", ".join(sorted(common)[:4])
         out.append({"path": path, "type": pg.get("type"), "title": pg.get("title"), "summary": pg.get("summary") or "", "state": pg.get("state"),
-                    "why": why, "score": 2 * len(hit) + len(common)})
+                    "why": why, "score": 2 * len(hit) + len(common), "sources": cited[:12]})
     out.sort(key=lambda x: (-x["score"], x["path"]))
     return out[:k]
 
