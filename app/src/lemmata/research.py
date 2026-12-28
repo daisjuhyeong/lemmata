@@ -265,7 +265,7 @@ def start(app, backend):
 # task. Proposals still go through the engine's rules and wait for the researcher to confirm, as when pasted by hand.
 READ_TOOLS = ("explain", "findings", "node", "search", "claims", "timeline", "experiments", "setup", "todo", "trail", "sessions", "runs",
               "tasks", "notation", "project_brief", "project_map", "study", "key_numbers", "survey_brief", "venue_brief", "baselines",
-              "latex", "hypotheses", "confound_brief", "experiment_brief", "review_points", "soundness_brief", "feedback_trace", "wiki_brief", "wiki_page", "challenge_brief")
+              "latex", "hypotheses", "confound_brief", "experiment_brief", "review_points", "soundness_brief", "feedback_trace", "wiki_brief", "wiki_page", "challenge_brief", "topics_brief")
 AUTONOMY = ("\n\nYou run inside Lemmata with no person watching: do not ask questions, and do not edit or run anything. Use the "
             "project name \"this\" in every Lemmata tool call. When you are done, answer with two or three sentences: what you "
             "proposed, and what the researcher should check before confirming it.")
@@ -337,6 +337,14 @@ def _p_challenge(a):
             "Questions only: never rewrite the answer or suggest wording." % ((" with point=%s" % one) if one else ""))
 
 
+def _p_topics(a):
+    return ("Call topics_brief. Following its guide, " + ("compare the replies with each other and call propose_topics with 'differences' only. "
+            if a.get("target") == "differences" else "sort every reviewer comment into topics, restate each ask in one plain sentence, and call propose_topics; add "
+            "'differences' too when replies are listed. ") +
+            "Open the paper or code only when a comment cannot be understood without it. Restate and compare only: never write a position, a "
+            "reply or wording for one. Fix whatever the checker drops and propose again.")
+
+
 def _p_wiki(a):
     return ("Keep this project's research wiki. Call wiki_brief with page=1, then every further page until next_page is empty. "
             "Open the files the stale pages and candidates point at (absolute paths; also the source location folders) and read them. "
@@ -357,6 +365,7 @@ TASKS = {      # id -> (what the page calls it, proposal tool, needs the web, pr
     "trace": ("Where the feedback lands", "propose_trace", False, _p_trace, None),               # S58
     "wiki": ("Research wiki", "propose_wiki_pages", False, _p_wiki, None),                     # S59
     "challenge": ("Questions on your reply", "propose_challenge", False, _p_challenge, None),     # S71
+    "topics": ("Topics across reviewers", "propose_topics", False, _p_topics, None),             # S74
 }
 
 

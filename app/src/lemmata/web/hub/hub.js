@@ -70,7 +70,8 @@
   }
 
   async function boot() {
-    try { S.status = await api('GET', '/api/hub/status'); }
+    keepInvite();
+    try { S.status = await api('GET', '/api/hub/status' + inviteQuery()); }
     catch (e) { return showFatal(e); }
     route();
   }
@@ -164,7 +165,7 @@
           : 'Signing in lets Lemmata see your GitHub repositories, so you can pick your code and your paper from a list.')),
         errBox(err || loginError()),
         h('div', { class: 'acts' },
-          h('a', { class: 'btn primary', id: 'gh-web', href: '/api/hub/login/github' + (opts.reconnect ? '?reconnect=1' : '') }, opts.button || 'Sign in with GitHub'),
+          h('a', { class: 'btn primary', id: 'gh-web', href: '/api/hub/login/github' + (opts.reconnect ? '?reconnect=1' : inviteQuery()) }, opts.button || 'Sign in with GitHub'),
           h('button', { class: 'linkbtn small', id: 'gh-code', onclick: () => signInCard(box, null, Object.assign({}, opts, { codeInstead: true })) }, 'Use a sign-in code instead'))));
       return;
     }
@@ -181,6 +182,21 @@
       errBox(err),
       h('div', { class: 'acts' }, h('button', { class: 'btn primary', id: 'gh-start', onclick: () => startFlow(box) }, opts.button || 'Sign in with GitHub'))));
   }
+  /* S73: the owner's invite link is /?invite=<code>. The code leaves the address bar at once and stays in this tab, so it
+     survives the trip to GitHub and a failed attempt. The server decides whether it is valid. */
+  function keepInvite() {
+    const q = new URLSearchParams(location.search), code = q.get('invite');
+    if (!code) return;
+    S.invite = code;
+    try { sessionStorage.setItem('lemmata.invite', code); } catch (e) { /* kept in S for this page */ }
+    q.delete('invite');
+    history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+  }
+  function inviteCode() {
+    if (S.invite) return S.invite;
+    try { return sessionStorage.getItem('lemmata.invite'); } catch (e) { return null; }
+  }
+  function inviteQuery() { const c = inviteCode(); return c ? '?invite=' + encodeURIComponent(c) : ''; }
   function loginError() {      // S56: why the GitHub round trip came back without a session (?login_error=<code>)
     const c = new URLSearchParams(location.search).get('login_error');
     if (!c) return null;
@@ -196,7 +212,7 @@
   }
   async function startFlow(box) {
     const o = S.flowOpts || {};
-    try { S.flow = await api('POST', o.kind === 'login' ? '/api/hub/login/start' : '/api/hub/github/start', { private_repos: !!S.privateRepos }); }
+    try { S.flow = await api('POST', o.kind === 'login' ? '/api/hub/login/start' : '/api/hub/github/start', { private_repos: !!S.privateRepos, invite: inviteCode() || undefined }); }
     catch (e) { return signInCard(box, e.code === 'no_client_id' || e.status === 412 ? 'GitHub sign-in is not set up on the server yet. Run lemmata hub config --github-client-id <id> on the Mac mini.' : e.message); }
     S.flow.t0 = Date.now();
     flowCard(box);
@@ -683,8 +699,8 @@
       signin,
       h('h2', null, 'Four ways it can help'), waysGrid(),
       h('h2', null, 'Before you sign in'), privacyList(),
-      h('p', { class: 'muted small', style: 'margin-top:24px' }, S.status.signup === 'invite' ? 'This site is invite-only for now. If GitHub sign-in is refused, ask the person who sent you the link to add your GitHub name.' : ''));
-    signInCard(signin, null, { kind: 'login', title: 'Start with GitHub', button: 'Sign in with GitHub',
+      h('p', { class: 'muted small', style: 'margin-top:24px' }, S.status.signup === 'invite' && !S.status.invited ? 'This site is invite-only for now. If GitHub sign-in is refused, ask the person who sent you the link to add your GitHub name.' : ''));
+    signInCard(signin, null, { kind: 'login', title: S.status.invited ? 'You’re invited. Start with GitHub' : 'Start with GitHub', button: 'Sign in with GitHub',
       text: 'No separate account or password. Choose how much Lemmata may see:' });
   }
 

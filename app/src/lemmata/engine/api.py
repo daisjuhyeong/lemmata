@@ -31,6 +31,7 @@ from . import review as reviewmod
 from . import reviews as reviewsmod
 from . import trace as tracemod
 from . import rebuttal as rebuttalmod
+from . import topics as topicsmod
 from . import plans as plansmod
 from . import runs as runsmod
 from . import sessions as sessionsmod
@@ -39,6 +40,7 @@ from . import since as sincemod
 from . import study as studymod
 from . import survey as surveymod
 from . import taxcheck as taxmod
+from . import atlas as atlasmod
 from . import csur as csurmod
 from . import venue as venuemod
 from . import board as boardmod
@@ -1275,6 +1277,33 @@ class Engine:
             return self.survey_taxonomy()
         raise BadRequest("action must be look or mark")
 
+    # ---- the survey atlas (S76): the taxonomy as every source tells it (notes, table exports, model lists, the confirmed map)
+    def survey_atlas(self):
+        notes = {}
+        d = wikimod.notes_dir(self.hub)
+        for p in sorted(d.iterdir()) if d.is_dir() else []:
+            if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in wikimod.NOTE_EXT:
+                text = self._read_small(p)
+                if text:
+                    notes[p.name] = text
+        lists, _ = self._survey_lists(self._ensure())
+        out = atlasmod.build(notes, lists, surveymod.load_map(self.hub)["confirmed"])
+        marks = (self.hub.read_json(atlasmod.MARKS_STORE, None) or {}).get("marks") or {}
+        for k in ("unwritten", "unplaced", "differs", "recheck", "flags"):
+            surveymod.apply_marks(out[k], marks)
+        return dict(out, counts=atlasmod.counts(out))
+
+    def survey_atlas_act(self, action, row=None, state=None):
+        """mark: a row fixed (dealt with), leave (right as it is), or open again."""
+        if action != "mark":
+            raise BadRequest("action must be mark")
+        mk = self.hub.read_json(atlasmod.MARKS_STORE, None)
+        if not isinstance(mk, dict) or not isinstance(mk.get("marks"), dict):
+            mk = {"schema": "lemmata.survey.atlas.marks/1", "marks": {}}
+        surveymod.mark(mk, row, state, now_iso())
+        self.hub.write_json(atlasmod.MARKS_STORE, mk)
+        return self.survey_atlas()
+
     def survey_act(self, action, rev=None, row=None, state=None):
         """baseline (compare with this version) | mark (a row fixed, leave or open) | confirm (this version is right)."""
         core, st = self._survey_core()
@@ -2216,19 +2245,45 @@ class Engine:
                     p["rebuttal"] = rebuttalmod.point_view(c, raw[p["id"]], places, T.get("evidence") or [], sett, similar.get(p["id"], []), now)
                 except Exception as e:      # the rebuttal side of one issue must not take the page down
                     p["rebuttal"] = {"error": "%s: %s" % (type(e).__name__, e)}
+        nums = self._result_numbers()      # read once for the compiled replies and the topic board
         try:
-            d["rebuttal"] = self._compile_rebuttal(st)
+            d["rebuttal"] = self._compile_rebuttal(st, nums)
         except Exception as e:
             d["rebuttal"] = {"error": "%s: %s" % (type(e).__name__, e), "settings": sett}
+        try:        # S74: the topic board across reviewers
+            d["board"] = topicsmod.view(st, rebuttalmod.number_pool(s["G"].paper, nums), self.runs(1000)["runs"])
+        except Exception as e:
+            d["board"] = {"error": "%s: %s" % (type(e).__name__, e)}
         return d
 
-    def _compile_rebuttal(self, st):
-        s = self._ensure()
+    def _result_numbers(self):
         try:
-            _setup, _claims, numbers, _bib = self._latex_ctx()
+            return self._latex_ctx()[2]
         except Exception:
-            numbers = set()
-        return rebuttalmod.compile_all(st, s["G"].paper, getattr(s["G"], "bib_entries", None), numbers, s["man"].get("name", self.root.name),
+            return set()
+
+    # S74: one change to the topic board, what Claude reads to sort the comments, and its proposal
+    def set_topics(self, body):
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        topicsmod.change(st, body, now_iso(), self.runs(1000)["runs"])
+        self.hub.write_json(reviewsmod.STORE, st)
+        return self.reviews()
+
+    def topics_brief(self):
+        self._ensure()
+        return topicsmod.brief(reviewsmod.load(self.hub))
+
+    def propose_topics(self, groups=None, differences=None):
+        self._ensure()
+        st = reviewsmod.load(self.hub)
+        notes = topicsmod.propose(st, groups, differences, now_iso())
+        self.hub.write_json(reviewsmod.STORE, st)
+        return {"notes": notes}
+
+    def _compile_rebuttal(self, st, nums=None):
+        s = self._ensure()
+        return rebuttalmod.compile_all(st, s["G"].paper, getattr(s["G"], "bib_entries", None), self._result_numbers() if nums is None else nums, s["man"].get("name", self.root.name),
                                        reviewsmod.todos_from_answer, now_iso())
 
     # S71: the researcher's notes on an issue, the rebuttal settings, Challenge my reply
@@ -2385,6 +2440,7 @@ class Engine:
     def remove_review(self, review_id):
         st = reviewsmod.load(self.hub)
         reviewsmod.remove_review(st, review_id)
+        topicsmod.prune(st)
         self.hub.write_json(reviewsmod.STORE, st)
         return self.reviews()
 
@@ -2504,7 +2560,7 @@ class Engine:
         def stamp(name):
             p = self.hub.path(name)
             return p.stat().st_mtime_ns if p.is_file() else 0
-        key = (id(s["G"]), s["scanned_at"], stamp("runs.json"), stamp("claims.json"), stamp(wikimod.LOCATIONS))
+        key = (id(s["G"]), s["scanned_at"], stamp("runs.json"), stamp("claims.json"), stamp(wikimod.LOCATIONS), stamp(wikimod.NOTES_META))
         c = getattr(self, "_wiki_cache", None)
         if c and c[0] == key and time.time() - c[1] < 120:
             return c[2], c[3]
@@ -2600,7 +2656,18 @@ class Engine:
 
     def wiki_dirs(self):
         """Folders the researcher's Claude may read during a wiki run besides the project: the source locations."""
-        return [str(wikimod.location_root(self.hub, l)) for l in wikimod.load_locations(self.hub)["locations"]]
+        return [str(wikimod.location_root(self.hub, l)) for l in wikimod.all_locations(self.hub)]
+
+    # S72: Markdown notes the researcher adds in Lemmata; the next wiki run reads them into the pages they are about
+    def wiki_notes_act(self, action, name=None, text=None, by="you"):
+        if action == "add":
+            fn = wikimod.add_note(self.hub, name, text, by)
+        elif action == "remove":
+            fn = wikimod.remove_note(self.hub, name)
+        else:
+            raise BadRequest("action must be add or remove")
+        self._wiki_cache = None
+        return dict(self.wiki(), result={"action": action, "file": fn})
 
     def wiki_locations(self):
         return wikimod.load_locations(self.hub)

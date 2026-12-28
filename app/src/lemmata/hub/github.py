@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import secrets as _secrets
 import re
@@ -280,7 +281,7 @@ class GitHub:
     def web_ready(self):
         return bool(self.cfg.load().get("github_client_id")) and bool(self.client_secret())
 
-    def web_start(self, redirect, expect=None):
+    def web_start(self, redirect, expect=None, invite=None):
         """-> (state, the GitHub URL to send the browser to). PKCE (S256) plus a one-time state bound to the browser."""
         if not self.web_ready():
             raise GitHubError(404, "no_web_login", "This site has no GitHub App secret set. Use the sign-in code instead.")
@@ -292,7 +293,7 @@ class GitHub:
                 raise GitHubError(429, "busy", "Too many sign-ins are in progress. Try again in a minute.")
             state = _secrets.token_urlsafe(24)
             verifier = _secrets.token_urlsafe(48)
-            self.web_flows[state] = {"verifier": verifier, "redirect": redirect, "expires": now + WEB_FLOW_TTL, "expect": expect}
+            self.web_flows[state] = {"verifier": verifier, "redirect": redirect, "expires": now + WEB_FLOW_TTL, "expect": expect, "invite": invite}
         c = self.cfg.load()
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
         q = {"client_id": c["github_client_id"], "redirect_uri": redirect, "state": state,
@@ -324,7 +325,7 @@ class GitHub:
             raise GitHubError(502, "github_error", "GitHub did not return a user name")
         if p.get("expect") and p["expect"].lower() != login.lower():
             raise GitHubError(403, "wrong_account", "You approved as %s, but this session belongs to %s." % (login, p["expect"]))
-        self._admit(login, c)
+        self._admit(login, c, p.get("invite"))
         if not c.get("owner"):
             self.cfg.update(owner=login)
         life = self._lifetime(r)
@@ -357,7 +358,7 @@ class GitHub:
         return uniq
 
     # --- device flow
-    def start(self, flow="owner", private=True, expect=None):
+    def start(self, flow="owner", private=True, expect=None, invite=None):
         c = self.cfg.load()
         if not c.get("github_client_id"):
             raise GitHubError(409, "no_client_id", "No GitHub client id configured (lemmata hub config --github-client-id).")
@@ -372,12 +373,20 @@ class GitHub:
         if "device_code" not in r:
             raise GitHubError(502, "github_error", "GitHub did not return a device code: %s" % scrub(r.get("error_description") or r.get("error") or ""))
         self.flows[flow] = {"device_code": r["device_code"], "interval": int(r.get("interval", 5)), "expires": time.time() + int(r.get("expires_in", 900)),
-                            "scope": scope, "expect": expect}
+                            "scope": scope, "expect": expect, "invite": invite}
         return {"user_code": r["user_code"], "verification_uri": r["verification_uri"],
                 "expires_in": int(r.get("expires_in", 900)), "interval": int(r.get("interval", 5))}
 
-    def _admit(self, login, c):
-        """Who may have an account. owner: only the hub owner (private hub). invite: owner + allowed_users. open: anyone, up to max_users."""
+    def invited(self, code):
+        """True when `code` is the one in the owner's invite link (S73), and the site takes invited people at all."""
+        c = self.cfg.load()
+        want = c.get("invite_code")
+        return bool(c.get("signup") == "invite" and isinstance(want, str) and want and isinstance(code, str)
+                    and hmac.compare_digest(code.encode("utf-8"), want.encode("utf-8")))
+
+    def _admit(self, login, c, invite=None):
+        """Who may have an account. owner: only the hub owner (private hub). invite: owner + allowed_users + whoever came
+        through the invite link. open: anyone. New accounts stop at max_users."""
         owner, mode = c.get("owner"), c.get("signup", "owner")
         if not owner or owner.lower() == login.lower():
             return
@@ -385,7 +394,7 @@ class GitHub:
             raise GitHubError(403, "not_owner", "This hub belongs to GitHub user %s." % owner)
         if self.stored(login):
             return
-        if mode == "invite" and login.lower() not in [u.lower() for u in c.get("allowed_users") or []]:
+        if mode == "invite" and login.lower() not in [u.lower() for u in c.get("allowed_users") or []] and not self.invited(invite):
             raise GitHubError(403, "not_invited", "This Lemmata site is invite-only. Ask %s to add your GitHub name (%s)." % (owner, login))
         if len(self.logins()) >= int(c.get("max_users", 50)):
             raise GitHubError(403, "site_full", "This Lemmata site has reached its user limit. Ask %s for a place." % owner)
@@ -428,7 +437,7 @@ class GitHub:
         if p.get("expect") and p["expect"].lower() != login.lower():
             raise GitHubError(403, "wrong_account", "You approved as %s, but this session belongs to %s. Sign in to GitHub as %s and try again."
                               % (login, p["expect"], p["expect"]))
-        self._admit(login, c)
+        self._admit(login, c, p.get("invite"))
         if not c.get("owner"):
             self.cfg.update(owner=login)
         self.save(token, u, scope=SCOPE_APP if self.app_slug() else p.get("scope"), login=login, life=dict(self._lifetime(r), via="device"))

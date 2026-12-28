@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from lemmata.engine import trace  # noqa: E402
 from lemmata.engine.api import Engine  # noqa: E402
 from lemmata.samples.make_feedback_demo import PROFESSOR, build  # noqa: E402
 from lemmata.samples.make_sample import commit  # noqa: E402
@@ -115,6 +116,32 @@ class FeedbackTrace(unittest.TestCase):
         self.e.set_feedback_plan(self.p["id"], STEPS[:2])          # the plan changed after Claude read it
         p = self.e.reviews()["reviews"][0]["points"][0]
         self.assertTrue(all(x["stale"] for x in p["trace"]["check"]["clashes"] if x["kind"].startswith("claude:")))
+
+
+class CodeWords(unittest.TestCase):
+    """S77: the code's words are read once per scan, and each comment looks its words up."""
+
+    FILES = [("code", "score.py", ["def point_adjust(pred, label):", "    threshold = 0.5", "x = 1", "    # adjust each point", "y" * 300 + " threshold"]),
+             ("code", "conf.yaml", ["threshold: 0.5", "threshold: 0.55", "window: 64"]),
+             ("code", "out.csv", ["threshold,0.5"])]
+
+    def test_words_pairs_and_numbers(self):
+        ix = trace.CodeIndex(self.FILES)
+        got = {(ix.rows[n][1], ix.rows[n][2]): hit for n, hit in ix.hits(*trace._tokens("Is point adjusted scoring at a threshold of 0.5 fair?")).items()}
+        self.assertEqual(got, {("score.py", 1): {"point adjust"}, ("score.py", 2): {"threshold", "0.5"},
+                               ("conf.yaml", 1): {"threshold", "0.5"}, ("conf.yaml", 2): {"threshold"}})
+
+    def test_read_once_per_scan(self):
+        with tempfile.TemporaryDirectory() as d:
+            e = Engine(build(Path(d) / "demo"))
+            e.scan()
+            e.add_review(PROFESSOR, "Prof. Kim", "professor")
+            ix = e._s["G"]._code_index
+            e.reviews()
+            self.assertIs(e._s["G"]._code_index, ix)
+            e.scan()
+            e.reviews()
+            self.assertIsNot(e._s["G"]._code_index, ix)
 
 
 if __name__ == "__main__":

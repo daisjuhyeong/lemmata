@@ -1,5 +1,5 @@
 /* The pot beside every project page (S47). The same plant the research garden draws (garden3d.js growPlant), alone in
-   its pot, turning slowly. Each page of the project is a part of the plant (roots = design logic, stem and branches =
+   its pot. Each page of the project is a part of the plant (roots = design logic, stem and branches =
    experiments, leaves and flowers = writing; see SPOTS in app.js), and focus() turns the camera to that part and puts a
    pulsing marker on it: "you are here". The founder asked for it "for fun", so it stays light: one small canvas, drawn
    only while something moves, and still when the computer asks for less motion.
@@ -79,7 +79,7 @@ export function createPot(canvas, row, hooks) {
 
   const view = { az: -0.5, el: 0.26, dist: 5.2 + H * 1.1, ty: H * 0.36 };
   const goal = Object.assign({}, view);
-  let mark = null, spot = { part: 'plant' }, width = 1, height = 1, raf = 0, alive = true, visible = true, lastUser = 0;
+  let mark = null, spot = { part: 'plant' }, width = 1, height = 1, raf = 0, alive = true, visible = true;
   let drag = null;
 
   function place() {
@@ -101,11 +101,10 @@ export function createPot(canvas, row, hooks) {
   function frame(now) {
     raf = 0; if (!alive) return;
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    const k = reduce ? 1 : 1 - Math.pow(0.0015, dt);
+    const k = reduce ? 1 : 1 - Math.exp(-dt / 0.4);      // S81: about 2 s to turn to a part (was under 1 s)
     let moving = false;
     for (const key of ['az', 'el', 'dist', 'ty']) { const d = goal[key] - view[key]; if (Math.abs(d) > 1e-4) { view[key] += d * k; moving = true; } else view[key] = goal[key]; }
-    const idle = !drag && now - lastUser > 2500;
-    if (!reduce && idle) { goal.az += dt * 0.12; view.az += dt * 0.12; moving = true; }   // a slow turn, like a plant on a turntable
+    // S81: no turntable. It turned 7 degrees a second for as long as the page was open; the founder wants the view to rest.
     if (!reduce) for (const w of P.sway) w.g.rotation.z = Math.sin(now / 1000 * 1.3 + w.phase) * w.amp;
     if (!reduce) for (const g of glow.children) if (g.userData.pulse) g.scale.setScalar(1 + 0.25 * Math.sin(now / 260));
     place(); renderer.render(scene, camera); reportMark();
@@ -123,22 +122,21 @@ export function createPot(canvas, row, hooks) {
       let d = a - goal.az; d = Math.atan2(Math.sin(d), Math.cos(d));
       goal.az += d * 0.85;
     }
-    lastUser = performance.now();      // hold still a moment on arrival
     kick();
   }
 
   // drag to turn, click a branch to open its claim
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-  function onDown(ev) { drag = { x: ev.clientX, y: ev.clientY, az: goal.az, el: goal.el, moved: false }; canvas.setPointerCapture(ev.pointerId); lastUser = performance.now(); kick(); }
+  function onDown(ev) { drag = { x: ev.clientX, y: ev.clientY, az: goal.az, el: goal.el, moved: false }; canvas.setPointerCapture(ev.pointerId); kick(); }
   function onMove(ev) {
     if (!drag) return;
     const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
-    goal.az = drag.az - dx * 0.012; goal.el = Math.max(-0.1, Math.min(1.1, drag.el + dy * 0.008)); view.az = goal.az; view.el = goal.el;
-    lastUser = performance.now(); kick();
+    goal.az = drag.az - dx * 0.004; goal.el = Math.max(-0.1, Math.min(1.1, drag.el + dy * 0.003)); view.az = goal.az; view.el = goal.el;
+    kick();
   }
   function onUp(ev) {
-    const d = drag; drag = null; lastUser = performance.now();
+    const d = drag; drag = null;
     if (!d || d.moved || !hooks.onBranch) return;
     const r = canvas.getBoundingClientRect();
     ndc.set((ev.clientX - r.left) / r.width * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);

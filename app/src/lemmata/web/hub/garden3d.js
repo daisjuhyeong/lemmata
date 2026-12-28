@@ -412,6 +412,7 @@ export function createGarden(canvas, labels, hooks, opts) {
   const sun = new THREE.DirectionalLight(0xfff4e0, 1.9);
   sun.position.set(5, 9, 6); sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048); sun.shadow.camera.left = -16; sun.shadow.camera.right = 16; sun.shadow.camera.top = 10; sun.shadow.camera.bottom = -6; sun.shadow.bias = -0.0008; sun.shadow.radius = 4;
+  { camera.near = 0.4; Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: -30, far: 70 }); sun.shadow.mapSize.set(4096, 4096); }      // S78: the edge of the shadow map stays out in the woods
   scene.add(sun);
   const fill = new THREE.DirectionalLight(0xd8e6ff, 0.45); fill.position.set(-6, 3, -4); scene.add(fill);
   // S69: day, golden hour and a moonlit night blend by the local time; the light is set again every five minutes
@@ -426,6 +427,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     fill.color.set(L.night > 0.5 ? 0xb8ccff : 0xd8e6ff); fill.position.set(...(L.night > 0.5 ? [-4, 5, -9] : [-6, 3, -4]));      // at night: moonlight rims the plants from behind
     renderer.toneMappingExposure = L.exposure;
     scene.fog.color.set(L.fog[0]); scene.fog.near = L.fog[1]; scene.fog.far = L.fog[2];
+    scene.fog.near = 34; scene.fog.far = 120; if (L.night < 0.5) scene.fog.color.lerp(new THREE.Color(0xdcebe4), 0.6);      // S78: the land is deeper than the bed was
     nightNow = L.night;
     sky.set(L.night, sun.position, bed.cx, bed.cz, bed.w, bed.d);
     hooks.onLight && hooks.onLight(L.night);
@@ -449,16 +451,23 @@ export function createGarden(canvas, labels, hooks, opts) {
   const starSoon = new THREE.MeshStandardMaterial({ color: 0xf0c75e, emissive: 0xf0c75e, emissiveIntensity: 0.45, side: THREE.DoubleSide });
   const starUrgent = new THREE.MeshStandardMaterial({ color: 0xf0a23c, emissive: 0xf0a23c, emissiveIntensity: 0.7, side: THREE.DoubleSide });
   // The garden moves (sway, a slow turn) for MOTION ms after something happens, then settles and stops drawing.
-  const MOTION = 5000;
+  // S79 (founder: the turn was "way too fast", then "the panning should stop in 0.3 seconds"): it stops after 0.3 s, and TURN is per second, not per frame,
+  // so a 120 Hz screen no longer turns twice as fast.
+  const MOTION = 300, TURN = 0.01, GLIDE = 60, FLY = 400;      // ms. GLIDE: after a drag or zoom the camera rests in 0.3 s (S80). FLY: to a plant and back it takes about 2 s (S81: "much slower")
+  let pace = GLIDE;
+  let frameAt = 0;
   let motionAt = performance.now(), renderUntil = 0, effects = [], raf = 0, visible = true;
   function wake(motion) { const n = performance.now(); if (motion) motionAt = n; else renderUntil = Math.max(renderUntil, n + 400); if (!raf && visible) raf = requestAnimationFrame(frame); }
   const view = { az: -0.35, el: 0.32, dist: 14, target: new THREE.Vector3(0, 0.6, 0) };
   const goal = { az: view.az, el: view.el, dist: view.dist, target: view.target.clone() };
   // S53: the grow-in takes GROW_MS whatever the frame rate (it was a step per frame: about 0.9 s at 60 fps, twice that on a busy machine)
   const GROW_MS = 900;
+  let far = 36;      // how far out the wheel goes (S78: over the land, not into the woods; farther when many plants need it)
   let width = 1, height = 1, t0 = performance.now(), grow = reduce ? 1 : 0, growAt = performance.now();
 
   function ground(w, d, wallZ) {
+    const key = [w, d, wallZ].join(); if (look() && groundGrp.userData.key === key) return;      // S78: new data for the same plants keeps the land
+    groundGrp.userData.key = key;
     while (groundGrp.children.length) groundGrp.remove(groundGrp.children[0]);
     if (look()) return groundLook(groundGrp, w, d, wallZ);
     const depth = 4.2;
@@ -501,7 +510,7 @@ export function createGarden(canvas, labels, hooks, opts) {
   // again and the camera stays where it is.
   function build(d, opts) {
     const quiet = !!(opts && opts.quiet) && plants.length > 0;
-    data = d; wake(true);
+    data = d; wake(!quiet);
     for (const p of plants) world.remove(p.group);
     for (const n of rootNodes) world.remove(n.mesh);
     world.children.filter(o => o.userData && o.userData.shared).forEach(o => world.remove(o));
@@ -515,7 +524,6 @@ export function createGarden(canvas, labels, hooks, opts) {
     if (look()) {      // S68: a wider lawn (room for the watering can on the right); the cut sits just in front of the front row,
       // so each plant's own roots show in the cross-section
       const zf = Math.max(...zs, 0) + 1.0, zb = Math.min(...zs, 0) - 5.0, x0 = Math.min(...xs, 0) - 3.2, x1 = Math.max(...xs, 0) + 4.2;
-      groundGrp.userData.keepOut = at.map((q, i) => { const lv = rows[i] && rows[i].stage !== 'seed' ? healthOf(rows[i]).level : 0; return [q.x - (x0 + x1) / 2, q.z - (zf + zb) / 2, lv ? 0.85 + 0.12 * lv : 0]; });      // no grass inside the pots, nor on a dry plant's cracked soil (S69)
       ground(Math.max(10, x1 - x0), zf - zb, Math.min(...zs, 0) - 1.3 - (zf + zb) / 2);
       groundGrp.position.set((x0 + x1) / 2, 0, (zf + zb) / 2);
       Object.assign(bed, { cx: (x0 + x1) / 2, cz: (zf + zb) / 2, w: Math.max(10, x1 - x0) - 0.6, d: zf - zb - 0.6 }); applyLight();
@@ -650,7 +658,7 @@ export function createGarden(canvas, labels, hooks, opts) {
   }
 
   function overview(now) {
-    focus = null; wake(true);
+    focus = null; pace = FLY; wake(true);
     const n = plants.length || 1;
     const xs = plants.map(p => p.base.x);
     if (look() && plants.length) xs.push(canHome.x);      // S68: keep the watering can in view
@@ -658,7 +666,8 @@ export function createGarden(canvas, labels, hooks, opts) {
     goal.target.set(plants.length ? (Math.max(...xs) + Math.min(...xs)) / 2 : 0, look() ? -0.15 : 0.2, plants.length ? plants.reduce((a, p) => a + p.base.z, 0) / n : 0);
     const half = Math.tan((camera.fov * Math.PI / 180) / 2) * Math.max(0.35, width / height);      // tan of half the horizontal field of view
     goal.dist = clamp((span / 2 + (look() ? 2.9 : 2.4)) / half, 7, 40);
-    goal.el = look() ? 0.36 : 0.26; goal.az = -0.32;      // S68: higher, so more of the lawn shows
+    goal.el = look() ? 0.36 : 0.26; goal.az = -0.32;
+    if (look()) { goal.dist = Math.max(goal.dist, Math.min(36, goal.dist * 1.6)); far = Math.max(36, goal.dist); goal.el = 0.52; goal.az = -0.3; goal.target.z -= 2.2; }      // S78: from higher up, over the open land      // S68: higher, so more of the lawn shows
     if (now) { Object.assign(view, { az: goal.az, el: goal.el, dist: goal.dist }); view.target.copy(goal.target); }
     hooks.onFocus && hooks.onFocus(null);
   }
@@ -666,7 +675,7 @@ export function createGarden(canvas, labels, hooks, opts) {
   function select(rid) {
     const p = plants.find(q => q.r.id === rid);
     if (!p) return;
-    focus = rid; wake(true);
+    focus = rid; pace = FLY; wake(true);
     goal.dist = clamp(p.height * 2.6 + 3.2, 5.5, 11);
     goal.el = 0.2;
     // the details open beside the garden (over the table), so the plant goes in the middle of the view (S52)
@@ -684,7 +693,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     const b = canvas.getBoundingClientRect();
     ndc.set(((ev.clientX - b.left) / b.width) * 2 - 1, -((ev.clientY - b.top) / b.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const hit = ray.intersectObjects(picks, false)[0];
+    const hit = ray.intersectObjects(picks, false).find(h => !isShut() || h.point.y > -0.05);      // S78: nothing underground while the land is closed
     if (!hit) return null;
     const u = hit.object.userData;
     if (u.type === 'leaves') return Object.assign({}, u.infos[hit.instanceId] || { type: 'plant', rid: u.rid });
@@ -723,7 +732,7 @@ export function createGarden(canvas, labels, hooks, opts) {
       }
     }
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    drag = { x: ev.clientX, y: ev.clientY, az: goal.az, el: goal.el }; moved = 0; wake(true);
+    drag = { x: ev.clientX, y: ev.clientY, az: view.az, el: view.el }; goal.az = view.az; goal.el = view.el; pace = GLIDE; moved = 0; wake(true);
     canvas.classList.add('dragging');
     hooks.onInteract && hooks.onInteract();
   });
@@ -759,8 +768,8 @@ export function createGarden(canvas, labels, hooks, opts) {
       moved += Math.abs(ev.clientX - prev.x) + Math.abs(ev.clientY - prev.y);
     }
     if (drag && pointers.size === 1) {
-      goal.az = drag.az - (ev.clientX - drag.x) * 0.006;
-      goal.el = clamp(drag.el + (ev.clientY - drag.y) * 0.004, -0.12, 1.25);
+      goal.az = drag.az - (ev.clientX - drag.x) * 0.002;      // S81: a third of the old speed
+      goal.el = clamp(drag.el + (ev.clientY - drag.y) * 0.0015, isShut() ? 0.16 : -0.12, 1.25);
       return;
     }
     const u = pick(ev);
@@ -797,9 +806,11 @@ export function createGarden(canvas, labels, hooks, opts) {
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
   canvas.addEventListener('pointerleave', () => { for (const l of labelEls) l.el.classList.remove('near'); hooks.onHover && hooks.onHover(null); });
+  // S78: the land lies closed in front of the garden, and opens to the roots while a plant or a root is looked at
+  function isShut() { return !focus && !hl.roots.size; }
   function zoom(f) {
-    wake(true);
-    goal.dist = clamp(goal.dist * f, 1.3, 40);
+    wake(true); pace = GLIDE;
+    goal.dist = clamp(goal.dist * f, 1.3, far);
     if (focus && goal.dist > 12) overview();
   }
   canvas.addEventListener('wheel', ev => { ev.preventDefault(); zoom(Math.exp(ev.deltaY * 0.0012)); hooks.onInteract && hooks.onInteract(); }, { passive: false });
@@ -822,12 +833,13 @@ export function createGarden(canvas, labels, hooks, opts) {
     const t = (now - t0) / 1000;
     if (nightNow > 0.01) sky.flies.material.opacity = nightNow * (0.55 + 0.45 * Math.sin(t * 2.7));      // S69: fireflies glow and fade
     const idle = now - motionAt;
-    const amp = reduce ? 0 : clamp((MOTION - idle) / 1200, 0, 1);      // sway and turn ease out over the last 1.2 s
-    const k = reduce ? 1 : 0.09;
+    const amp = reduce ? 0 : clamp((MOTION - idle) / 150, 0, 1);      // sway and turn ease out over the last 0.15 s
+    const k = reduce ? 1 : 1 - Math.exp(-Math.min(50, now - frameAt) / pace);
     view.az += (goal.az - view.az) * k; view.el += (goal.el - view.el) * k; view.dist += (goal.dist - view.dist) * k;
     view.target.lerp(goal.target, k);
-    if (!drag && !focus && !reduce) goal.az += 0.0006 * amp;      // a slow turn, only for a few seconds
+    if (!drag && !focus && !reduce) goal.az += TURN * Math.min(50, now - frameAt) / 1000 * amp;      // a slow turn, only for a moment
     camera.position.set(view.target.x + view.dist * Math.cos(view.el) * Math.sin(view.az), view.target.y + view.dist * Math.sin(view.el), view.target.z + view.dist * Math.cos(view.el) * Math.cos(view.az));
+    frameAt = now;
     camera.lookAt(view.target);
     if (nightNow > 0.01) sky.placeMoon(camera);
     if (grow < 1) grow = Math.min(1, (now - growAt) / GROW_MS);
@@ -841,8 +853,12 @@ export function createGarden(canvas, labels, hooks, opts) {
     }
     // labels follow their objects; a label that would cover one placed before it moves (plants up, roots down), and a
     // suggested root or branch label that still has no room is hidden until the view changes
+    const shut = isShut(), G = groundGrp.userData;
+    if (shut) goal.el = Math.max(goal.el, 0.16 + clamp(goal.dist - 18, 0, 24) * 0.015);      // far out, the view stays above the woods in front
+    if (G.front) { G.front.visible = shut; G.cutaway.visible = !shut; }
     const vis = [], placed = [];
     for (const L of labelEls) {
+      if (shut && L.kind === 'root') { L.el.style.display = 'none'; continue; }
       if (L.kind === 'branch' && (!focus || L.p.r.id !== focus)) { L.el.style.display = 'none'; continue; }
       v.copy(L.at()).project(camera);
       if (v.z > 1) { L.el.style.display = 'none'; continue; }

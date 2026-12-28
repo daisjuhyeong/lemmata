@@ -21,6 +21,7 @@ from lemmata import __version__, research
 
 WEB = Path(__file__).resolve().parent / "web"
 MAX_BODY = 64 * 1024
+MAX_NOTE_BODY = 1200 * 1024     # S72: one Markdown note (up to 1 MB of text) in a JSON body
 BINARY_EXT = {".png", ".jpg", ".jpeg", ".pdf", ".svg", ".eps", ".npz", ".npy", ".pkl", ".gz", ".parquet", ".zip", ".pt", ".ckpt", ".bin"}
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml"}
 MAX_FILE = 1024 * 1024
@@ -262,6 +263,7 @@ class App:
         html = html.replace('<script src="research.js"></script>', "<script>\n%s\n</script>" % esc_script(rjs))
         html = html.replace('<script src="reviews.js"></script>', "<script>\n%s\n</script>" % esc_script((WEB / "reviews.js").read_text(encoding="utf-8")))      # S49
         html = html.replace('<script src="wiki.js"></script>', "<script>\n%s\n</script>" % esc_script((WEB / "wiki.js").read_text(encoding="utf-8")))      # S59
+        html = html.replace('<script src="atlas.js"></script>', "<script>\n%s\n</script>" % esc_script((WEB / "atlas.js").read_text(encoding="utf-8")))      # S76
         html = html.replace('<script src="record.js"></script>', "<script>\n%s\n</script>" % esc_script((WEB / "record.js").read_text(encoding="utf-8")))      # S47-04
         html = html.replace('<script src="app.js"></script>',
                             '<script type="application/json" id="lemmata-snapshot">%s</script>\n<script>\n%s\n</script>' % (data, esc_script(js)))
@@ -418,15 +420,15 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, ctype, extra)
 
     # --- body
-    def _body(self):
+    def _body(self, limit=MAX_BODY):
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if ctype != "application/json":
             raise ApiError(400, "bad_request", "Content-Type must be application/json")
         if not self._origin_ok():
             raise ApiError(403, "forbidden", "origin not allowed")
         n = parse_length(self.headers.get("Content-Length"), default=0)
-        if n > MAX_BODY:
-            raise ApiError(413, "too_large", "request body over 64 KB")
+        if n > limit:
+            raise ApiError(413, "too_large", "request body over %d KB" % (limit // 1024))
         raw = self.rfile.read(n) if n else b""
         try:
             obj = json.loads(raw.decode("utf-8") or "{}")
@@ -452,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/project": eng.project, "/graph": eng.graph, "/findings": eng.findings, "/alarms": eng.alarms,
                 "/checkpoints": eng.checkpoints, "/triage": eng.triage,
                 "/claims": need("claims"), "/timeline": need("timeline"), "/ledger": need("ledger"), "/tasks": need("tasks"), "/reviews": need("reviews"), "/tree": need("tree"), "/notation": need("notation"), "/experiments": need("experiments"), "/setup": need("setup"), "/todo": need("todo"), "/map": need("project_map"), "/brief": need("brief"), "/runs": need("runs"), "/plans": need("plans"), "/bench": need("bench"), "/hypothesis": need("hypothesis"),
-                "/study": need("study"), "/survey": need("survey"), "/survey/map": need("survey_map"), "/survey/taxonomy": need("survey_taxonomy"), "/survey/roadmap": need("survey_roadmap"), "/readiness": lambda: dict(need("venue")(), research=self._research_info()), "/agent": self._agent_info, "/readiness/brief": need("venue_brief"), "/survey/brief": lambda: need("survey_brief")(q.get("page") or 1), "/numbers": need("numbers"), "/numbers/brief": need("numbers_brief"),
+                "/study": need("study"), "/survey": need("survey"), "/survey/map": need("survey_map"), "/survey/taxonomy": need("survey_taxonomy"), "/survey/atlas": need("survey_atlas"), "/survey/roadmap": need("survey_roadmap"), "/readiness": lambda: dict(need("venue")(), research=self._research_info()), "/agent": self._agent_info, "/readiness/brief": need("venue_brief"), "/survey/brief": lambda: need("survey_brief")(q.get("page") or 1), "/numbers": need("numbers"), "/numbers/brief": need("numbers_brief"),
                 "/baselines": need("baselines"), "/baselines/brief": need("baselines_brief"), "/related": need("related"), "/latex": need("latex"), "/notion": need("notion"),
                 "/wiki": need("wiki"), "/wiki/lint": need("wiki_lint")}
         if method == "GET":
@@ -554,14 +556,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method_not_allowed", "use POST")
             raise ApiError(404, "not_found", "unknown route")
         # POST
-        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/reviews/plan", "/reviews/leave", "/reviews/accept", "/reviews/group", "/reviews/answer", "/reviews/todos", "/reviews/notes", "/reviews/rebuttal", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench", "/wiki")
+        RESEARCH = ("/todo", "/since", "/session", "/deadlines", "/venue", "/venue/target", "/calendar", "/claims", "/claims/link", "/claims/add", "/claims/remove", "/feedback", "/tasks", "/reviews", "/reviews/point", "/reviews/remove", "/reviews/sound", "/reviews/plan", "/reviews/leave", "/reviews/accept", "/reviews/group", "/reviews/answer", "/reviews/todos", "/reviews/notes", "/reviews/rebuttal", "/reviews/topics", "/note", "/notation", "/experiment", "/map", "/map/draft", "/map/edit", "/map/confirm", "/map/discard", "/review", "/plans", "/hypothesis", "/hypothesis/submit", "/hypothesis/change", "/study", "/survey", "/survey/map", "/survey/taxonomy", "/readiness", "/readiness/research", "/agent/run", "/agent/mcp", "/numbers", "/baselines", "/related", "/latex", "/bench", "/wiki", "/wiki/notes", "/survey/atlas")
         if r not in ("/scan", "/checkpoints", "/triage", "/links/decide", "/ask", "/runs") + RESEARCH:
             if r in gets or r in ("/events", "/analyze", "/export", "/file", "/raw"):
                 raise ApiError(405, "method_not_allowed", "use GET")
             raise ApiError(404, "not_found", "unknown route")
         if r == "/agent/mcp":       # S42: Lemmata's tools for a running Claude Code job (its one-time token is the only key)
             return self._agent_mcp()
-        body = self._body()
+        body = self._body(MAX_NOTE_BODY if r == "/wiki/notes" else MAX_BODY)
         if r == "/ask":
             with self.app.lock:
                 return self._json(need("ask")(body.get("question")))
@@ -620,6 +622,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(need("venue_act")(txt("action", True), txt("preset"), txt("venue"), txt("track"), txt("row"), txt("state")))
                 if r == "/survey/taxonomy":   # S39: look for recent work on OpenAlex now, or mark a taxonomy row
                     return self._json(need("survey_taxonomy_act")(txt("action", True), txt("row"), txt("state")))
+                if r == "/survey/atlas":      # S76: mark a row of the survey atlas dealt with, right as it is, or open again
+                    return self._json(need("survey_atlas_act")(txt("action", True), txt("row"), txt("state")))
                 if r == "/survey":       # S37: compare with a version, mark a row fixed or leave as is, or confirm this version
                     return self._json(need("survey_act")(txt("action", True), txt("rev"), txt("row"), txt("state")))
                 if r == "/numbers":      # S29: propose a list of key numbers, or confirm / discard the proposal, or remove one
@@ -647,6 +651,9 @@ class Handler(BaseHTTPRequestHandler):
                     act = txt("action", True)
                     by = getattr(self, "triage_by", None) or "you"
                     return self._json(need("wiki_act")(act, txt("path"), txt("body"), by))
+                if r == "/wiki/notes":     # S72: add (or replace) or remove a Markdown note; the next wiki run reads it
+                    by = getattr(self, "triage_by", None) or "you"
+                    return self._json(need("wiki_notes_act")(txt("action", True), txt("name", True), txt("text"), by), 201 if body.get("action") == "add" else 200)
                 if r == "/related":        # S55/S65: set a work's role, tags and note, ignore an uncited one, or accept every proposal
                     act = txt("action", True)
                     if act == "confirm_all":
@@ -770,6 +777,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(need("set_feedback_notes")(txt("id", True), body["text"]))
                 if r == "/reviews/rebuttal":   # S71: rebuttal settings, the general comment, a reviewer's opening lines
                     return self._json(need("set_rebuttal")({k: v for k, v in body.items() if k in ("venue", "closes", "limit", "links", "escape", "general", "opening", "review")}))
+                if r == "/reviews/topics":     # S74: one change to the topic board (body.op says which)
+                    return self._json(need("set_topics")({k: v for k, v in body.items() if k != "project"}))
                 if r == "/reviews/remove":
                     return self._json(need("remove_review")(txt("id", True)))
                 if r == "/reviews/sound":

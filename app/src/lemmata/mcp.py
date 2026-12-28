@@ -902,6 +902,25 @@ def t_propose_challenge(ctx, args):
     return "\n".join(d["notes"]) + "\nStored. The researcher sees the questions beside their answer; their answer is unchanged.", d, "Nothing to narrow."
 
 
+# ------------------------------------------------------------------ S74: topics across reviewers
+def t_topics_brief(ctx, args):
+    pid, eng = _project(ctx, args)
+    b = eng.topics_brief()
+    return b["guide"] + "\nComments (%d):\n" % len(b["comments"]) + json.dumps(b["comments"], ensure_ascii=False, indent=1) + \
+        "\nReplies (%d):\n" % len(b["replies"]) + json.dumps(b["replies"], ensure_ascii=False, indent=1), b, \
+        "Now call propose_topics." if b["comments"] else "No reviewer comments yet."
+
+
+def t_propose_topics(ctx, args):
+    pid, eng = _project(ctx, args)
+    g, d = args.get("topics"), args.get("differences")
+    if not isinstance(g, list) and not isinstance(d, list):
+        raise _Fail("Argument 'topics' (and/or 'differences') must be a list. Call topics_brief for the format.")
+    with getattr(ctx, "write_lock", None) or threading.RLock():
+        out = eng.propose_topics(g if isinstance(g, list) else None, d if isinstance(d, list) else None)
+    return "\n".join(out["notes"]) + "\nStored. The researcher decides whether to use the topics and confirms each ask.", out, "Nothing to narrow."
+
+
 def t_soundness_brief(ctx, args):
     pid, eng = _project(ctx, args)
     b = eng.sound_brief(_page(args))
@@ -1662,6 +1681,18 @@ TOOLS = [
                     "ending with ?. Never wording, a rewrite or a fix: Lemmata drops anything that is not a question. Only call it when the "
                     "user asked for this.",
      "inputSchema": _schema({"project": _PROJECT_PROP, "points": {"type": "array", "items": {"type": "object"}, "description": "One entry per issue; see challenge_brief."}}, ["project", "points"]),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
+    {"name": "topics_brief", "fn": t_topics_brief, "title": "Reviewer comments to sort into topics", "max_text": 200000,
+     "description": "For the Feedback page's topic board: every weakness and question of every reviewer, the topics so far, the "
+                    "researcher's replies, and how to sort comments into topics, restate each ask and find replies that disagree.",
+     "inputSchema": _schema({"project": _PROJECT_PROP}, ["project"]),
+     "annotations": dict(_RO)},
+    {"name": "propose_topics", "fn": t_propose_topics, "title": "Propose topics across reviewers",
+     "description": "Topics that several reviewers share, with what each one asks in plain words, and places where two replies disagree "
+                    "(exact quotes). Never a position or reply wording. The researcher decides whether to use them. Only call it when the "
+                    "user asked for this.",
+     "inputSchema": _schema({"project": _PROJECT_PROP, "topics": {"type": "array", "items": {"type": "object"}, "description": "One entry per topic; see topics_brief."},
+                             "differences": {"type": "array", "items": {"type": "object"}, "description": "Places where two replies disagree; see topics_brief."}}, ["project"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
     {"name": "soundness_brief", "fn": t_soundness_brief, "title": "Brief for checking contradictions and flow", "max_text": 60000,
      "description": "For the Reviews page's soundness checklist: how to report statements that contradict each other and places where the "

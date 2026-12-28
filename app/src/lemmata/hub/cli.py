@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+import secrets
 import signal
 import socket
 import sys
@@ -249,12 +251,23 @@ def cmd_config(args):
         cur |= {u.lower().lstrip("@") for u in getattr(args, "invite", None) or []}
         cur -= {u.lower().lstrip("@") for u in getattr(args, "uninvite", None) or []}
         kw["allowed_users"] = sorted(cur)
+    link = getattr(args, "invite_link", None)
+    if link:
+        if link != "off" and link != "new" and not re.match(r"^[A-Za-z0-9_-]{16,64}$", link):
+            raise SystemExit("lemmata: --invite-link takes 'new', 'off' or a code of 16 to 64 letters, digits, - and _.")
+        kw["invite_code"] = None if link == "off" else secrets.token_urlsafe(16) if link == "new" else link
     if args.allow_host:
         kw["allow_hosts"] = sorted(set(cfg.load().get("allow_hosts") or []) | set(args.allow_host))
     c = cfg.update(**kw) if kw else cfg.load()
     print(json.dumps(c, indent=1))
-    if kw:
-        import sys
+    if link:
+        if not c.get("invite_code"):
+            print("The invite link is off. People who already signed in keep their accounts.", file=sys.stderr)
+        elif not c.get("public_url") or c.get("signup") != "invite":
+            print("Saved, but the link only works on a public site with --signup invite.", file=sys.stderr)
+        else:
+            print("Invite link: %s/?invite=%s\nAnyone with it can sign in, up to %s people in all." % (c["public_url"], c["invite_code"], c.get("max_users", 50)), file=sys.stderr)
+    if set(kw) - {"invite_code"}:      # the code is read at each sign-in, so it needs no restart
         print("Restart the hub for this to take effect (`lemmata hub uninstall && lemmata hub install`, or stop and start `lemmata hub serve`).", file=sys.stderr)
     return 0
 
@@ -457,6 +470,7 @@ def add_parser(sub):
     p.add_argument("--signup", choices=["owner", "invite", "open"], help="who may sign in on the public site (default after --public-url: invite)")
     p.add_argument("--invite", action="append", help="GitHub login to admit when sign-up is invite (repeatable)")
     p.add_argument("--uninvite", action="append", help="remove a GitHub login from the invite list")
+    p.add_argument("--invite-link", metavar="new|off|CODE", help="one link that admits whoever opens it when sign-up is invite; 'new' replaces the old link, 'off' ends it")
     p.add_argument("--max-users", type=int)
     p.set_defaults(fn=cmd_config)
     p = hs.add_parser("location", help="folders besides GitHub that a project's research wiki reads (NAS, GPU server, local)")

@@ -131,22 +131,24 @@ def _value_forms(v):
 
 def _in_paper(c, key, value, cache):
     """-> "yes" (a paper line names the key and states the value), "key" (the key is named, never with this value) or "no"."""
+    if (key, value) in cache:
+        return cache[(key, value)]
     if "lines" not in cache:
-        cache["lines"] = [(_words(ln.code), ln.code.lower()) for ln in _paper_lines(c)]
+        cache["lines"] = [(ws, {_stem(w) for w in ws}, ln.code.lower()) for ln in _paper_lines(c) for ws in [_words(ln.code)]]
     kstems = {_stem(w) for w in _words(key) if w not in _STOPKEY and len(w) > 2}
-    forms = _value_forms(value)
+    forms = [re.compile(r"(?<![\w.])%s(?![\w])" % re.escape(f)) for f in _value_forms(value) if f]
     vwords = _words(value)
-    named = False
-    for ws, low in cache["lines"]:
-        st = {_stem(w) for w in ws}
+    said = "no"
+    for ws, st, low in cache["lines"]:
         if kstems and not (kstems & st):
             continue
-        named = named or bool(kstems)
-        if any(re.search(r"(?<![\w.])%s(?![\w])" % re.escape(f), low) for f in forms if f):
-            return "yes"
-        if len(vwords) > 1 and vwords <= ws:
-            return "yes"
-    return "key" if named else "no"
+        if kstems:
+            said = "key"
+        if any(f.search(low) for f in forms) or (len(vwords) > 1 and vwords <= ws):
+            said = "yes"
+            break
+    cache[(key, value)] = said
+    return said
 
 
 # ------------------------------------------------------------------ evidence: only in the repo
@@ -183,7 +185,9 @@ def repo_only(c, p, places, k=6):
     ask = " ".join([p.get("text") or "", p.get("ask") or "", p.get("title") or ""] + [x.get("text") or "" for x in p.get("parts") or []])
     istems = {_stem(w) for w in _words(ask) if len(w) > 3}
     files = {(x.get("repo"), x.get("path")) for x in places if x.get("path") and x.get("repo") != c.paper_repo}
-    cache, out, seen = {}, [], set()
+    if getattr(c, "_rb_said", None) is None:      # S77: what the paper says about each setting, asked once for all issues
+        c._rb_said = {}
+    cache, out, seen = c._rb_said, [], set()
     for f in config_facts(c):
         kst = {_stem(w) for w in _words(f["key"]) if w not in _STOPKEY and len(w) > 2}
         near = (f["repo"], f["path"]) in files
@@ -642,12 +646,8 @@ def _label(p):
     return p.get("label") or ("W" if p.get("part") == "weakness" else "Q" if p.get("part") == "question" else "") + str(p.get("n") or "")
 
 
-def compile_all(store, P, bib_entries, numbers, project, todos_of, now=None):
-    """Every reviewer's answers as OpenReview Markdown, split to the limit at issue boundaries, with the changes Lemmata made and
-    the checks that need the researcher. Issues come in the page's order; an issue without an answer is left out and listed."""
-    sett = settings(store)
-    bib = {e["key"]: e for e in (bib_entries or []) if e.get("key")}
-    ctx = {"macros": macros(P), "labels": _labels(P), "bib": bib, "escape": sett.get("escape", True)}
+def number_pool(P, numbers):
+    """Every number the project holds: its results, and what the paper prints."""
     pool = set(numbers or ())
     if P is not None:
         for ln in P.lines:
@@ -656,6 +656,16 @@ def compile_all(store, P, bib_entries, numbers, project, todos_of, now=None):
                     pool.add(float(lit))
                 except ValueError:
                     pass
+    return pool
+
+
+def compile_all(store, P, bib_entries, numbers, project, todos_of, now=None):
+    """Every reviewer's answers as OpenReview Markdown, split to the limit at issue boundaries, with the changes Lemmata made and
+    the checks that need the researcher. Issues come in the page's order; an issue without an answer is left out and listed."""
+    sett = settings(store)
+    bib = {e["key"]: e for e in (bib_entries or []) if e.get("key")}
+    ctx = {"macros": macros(P), "labels": _labels(P), "bib": bib, "escape": sett.get("escape", True)}
+    pool = number_pool(P, numbers)
     limit = int(sett.get("limit") or LIMIT)
     changes, checks, blocks = {}, [], []
 
