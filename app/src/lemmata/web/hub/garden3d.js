@@ -492,7 +492,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     const out = [];
     // S68: more lawn between plants; in a narrow garden view four or more research grow in two rows, so the plants stay large
     const two = look() && n >= 4 && width / height < 1.45;
-    const perRow = two ? Math.ceil(n / 2) : n <= 5 ? n : Math.ceil(n / 2), gap = look() ? 3.8 : 3.1, rowGap = look() ? 3.4 : 2.8;
+    const perRow = two ? Math.ceil(n / 2) : n <= 5 ? n : Math.ceil(n / 2), gap = look() ? 5.7 : 3.1, rowGap = look() ? 5.1 : 2.8;      // S84: 1.5 times the S68 spacing (3.8, 3.4)
     for (let i = 0; i < n; i++) {
       const row = Math.floor(i / perRow), col = i % perRow, inRow = Math.min(perRow, n - row * perRow);
       out.push(new THREE.Vector3((col - (inRow - 1) / 2) * gap + (row % 2) * 0.6, 0, -row * rowGap + (col % 2 ? -0.35 : 0.35)));
@@ -667,7 +667,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     const half = Math.tan((camera.fov * Math.PI / 180) / 2) * Math.max(0.35, width / height);      // tan of half the horizontal field of view
     goal.dist = clamp((span / 2 + (look() ? 2.9 : 2.4)) / half, 7, 40);
     goal.el = look() ? 0.36 : 0.26; goal.az = -0.32;
-    if (look()) { goal.dist = Math.max(goal.dist, Math.min(36, goal.dist * 1.6)); far = Math.max(36, goal.dist); goal.el = 0.52; goal.az = -0.3; goal.target.z -= 2.2; }      // S78: from higher up, over the open land      // S68: higher, so more of the lawn shows
+    if (look()) { goal.dist = Math.min(44, Math.max(goal.dist * 1.2, Math.min(36, goal.dist * 1.6))); far = Math.max(36, goal.dist); goal.el = 0.52; goal.az = -0.3; goal.target.z -= 2.2; }      // S78: from higher up, over the open land      // S68: higher, so more of the lawn shows
     if (now) { Object.assign(view, { az: goal.az, el: goal.el, dist: goal.dist }); view.target.copy(goal.target); }
     hooks.onFocus && hooks.onFocus(null);
   }
@@ -681,7 +681,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     // the details open beside the garden (over the table), so the plant goes in the middle of the view (S52)
     const off = 0;
     goal.target.copy(p.base).add(new THREE.Vector3(Math.cos(goal.az) * off, look() ? p.height * 0.15 : p.height * 0.5, -Math.sin(goal.az) * off));
-    if (look()) { goal.dist += 1.5; goal.el = 0.14; }      // S68: keep the plant's own roots in view
+    if (look()) { goal.dist += 3; goal.el = 0.14; }      // S68: keep the plant's own roots in view; S84: and the shared root beside it, now farther off
     hooks.onFocus && hooks.onFocus(rid);
   }
 
