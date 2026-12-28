@@ -415,6 +415,14 @@ function fbSettings(D) {
       h('label', null, 'Evidence citations'), links, h('label', null, 'Math'), h('label', { class: 'small' }, esc, ' escape backslashes and _ inside $…$ (OpenReview’s Markdown fields need it; untick if the preview on OpenReview shows doubled backslashes)')),
     READONLY ? null : h('div', { class: 'btnrow' }, h('button', { class: 'btn sm primary', onclick: save }, 'Save settings')));
 }
+/* S83: what needs to be fixed, as one Markdown file: you read it, and Claude Code works from the same words (engine/fixes.py) */
+async function fbFixText() { const r = await fetch(apiUrl('/api/fixes.md'), { credentials: 'same-origin' }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }
+function fbFixes() {
+  const show = async ev => { const b = ev.currentTarget; b.disabled = true; try { const t = await fbFixText(); modal('fixes.md', h('pre', { class: 'fb-raw fb-fixes' }, t), [{ label: 'Close' }]); } catch (e) { toast('Could not write the file: ' + e.message); } b.disabled = false; };
+  const copy = async ev => { const b = ev.currentTarget; b.disabled = true; try { await fbCopy(await fbFixText(), 'fixes.md'); } catch (e) { toast('Could not write the file: ' + e.message); } b.disabled = false; };
+  return h('div', { class: 'btnrow fb-fixrow', id: 'fb-fixes' }, h('b', { class: 'small' }, 'What needs to be fixed'), h('button', { class: 'btn sm', onclick: show }, 'Read it'), h('button', { class: 'btn sm', onclick: copy }, 'Copy as Markdown'), h('a', { class: 'btn sm', href: apiUrl('/api/fixes.md') }, '↓ fixes.md'),
+    h('span', { class: 'muted small' }, 'Every to-do with its file and line, and what waits for your decision. Give the file to Claude Code and say which item to do, e.g. “Read fixes.md and do 1.1”. Your private notes are not in it.'));
+}
 function fbCompile(D) {
   const C = D.rebuttal; if (!C) return null;
   if (C.error) return rxSection('Compile for OpenReview', null, null, h('p', { class: 'small fb-warn' }, 'Lemmata could not compile the replies: ' + C.error));
@@ -653,6 +661,7 @@ function pageReviews() {
     const tr = agRun('trace', {}, 'Ask Claude to read the review');
     root.append(h('div', { class: 'btnrow rv2-claude' }, tr, h('span', { class: 'muted small' }, 'Claude groups the review into issues, says in plain words what each asks, checks the criticism against your research, and adds evidence the rules missed, with quotes Lemmata checks. It never writes your answer or your to-dos.')));
   }
+  if (c.points && !READONLY) root.append(fbFixes());
   const board = fbBoard(D);      // S74
   if (board) root.append(board);
   D.reviews.slice().reverse().forEach(r => root.append(rvReview(D, r)));

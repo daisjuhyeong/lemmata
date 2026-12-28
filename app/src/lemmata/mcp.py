@@ -749,6 +749,12 @@ def t_tasks(ctx, args):
     return "%d open, %d done.\n%s" % (d["counts"]["open"], d["counts"]["done"], "\n".join(lines) or "No open tasks."), d, "Nothing to narrow."
 
 
+def t_fix_list(ctx, args):
+    pid, eng = _project(ctx, args)
+    d = eng.fix_list()
+    return d["markdown"], {k: v for k, v in d.items() if k != "markdown"}, "Do only the items the researcher names."
+
+
 def t_add_feedback(ctx, args):
     pid, eng = _project(ctx, args)
     text = _need_str(args, "text")
@@ -1513,6 +1519,11 @@ TOOLS = [
      "description": "Open tasks made from advisor or reviewer feedback, with the paper items and files each one points at and what else to "
                     "recheck when it is done. Pass all=true to include finished tasks.",
      "inputSchema": _schema({"project": _PROJECT_PROP, "all": {"type": "boolean", "description": "Include finished tasks."}}, ["project"]), "annotations": dict(_RO)},
+    {"name": "fix_list", "fn": t_fix_list, "title": "What needs to be fixed", "max_text": 200000,
+     "description": "The researcher's fix list as Markdown (the same as fixes.md on the Feedback page): what each reviewer or advisor asked, "
+                    "what the researcher decided to change, the file and line of each to-do, what else to check after it, and what still "
+                    "needs the researcher's decision. Read it before you fix something that came from feedback.",
+     "inputSchema": _schema({"project": _PROJECT_PROP}, ["project"]), "annotations": dict(_RO)},
     {"name": "add_feedback", "fn": t_add_feedback, "title": "Turn feedback into tasks",
      "description": "Store feedback text (meeting notes, review comments) as tasks, one per bullet or sentence, linked to the tables, "
                     "figures, sections, theorems and files it names. Use the user's own words; do not invent feedback.",

@@ -1508,6 +1508,8 @@ button.hm-line { background:none; border:0; padding:0; font:inherit; color:inher
 .tb-tip { border-left:3px solid var(--warning); padding:4px 10px; background:var(--bg); }
 .tb-pr { display:grid; grid-template-columns:1fr auto; gap:12px; align-items:start; background:var(--bg); border:1px solid var(--border); padding:7px 10px; margin-bottom:4px; }
 .tb-pr.need { border-left:3px solid var(--warning); }
+.fb-fixrow { margin:12px 0; }
+.fb-fixes { max-height:65vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 .tb-at ul { margin:4px 0 6px; padding-left:18px; }
 .tb-at li { margin:2px 0; overflow-wrap:anywhere; }
 .fb-todo.dim .fb-tt { color:var(--muted); }

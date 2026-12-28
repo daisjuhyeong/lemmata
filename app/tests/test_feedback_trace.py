@@ -131,6 +131,33 @@ class FeedbackTrace(unittest.TestCase):
         self.e.set_feedback_plan(pid, [])
         self.assertEqual(point()["state"], "open")
 
+    def test_fix_list_markdown(self):
+        """S83: fixes.md says what to fix, where and what else to check, and never holds the private notes."""
+        pid = self.p["id"]
+        md = self.e.fix_list()["markdown"]
+        self.assertIn("no answer yet", md)
+        self.assertNotIn("## To fix, in short", md)
+        self.e.set_feedback_notes(pid, "secret-note")
+        self.e.set_feedback_answer(pid, "The order holds.\n\n# not a heading [@Table 3]")
+        self.assertIn("nothing to change so far: 1", self.e.fix_list()["markdown"])
+        self.e.set_feedback_answer(pid, "The order holds. We will add plain F1 to the appendix.")
+        self.assertIn("you promised “Add plain F1 to the appendix”, not a to-do yet", self.e.fix_list()["markdown"])
+        self.e.set_feedback_plan(pid, STEPS)
+        self.e.accept_feedback_plan(pid)
+        self.e.set_task(self.e.tasks()["tasks"][1]["id"], state="done")
+        d = self.e.fix_list()
+        md = d["markdown"]
+        self.assertEqual((d["open"], d["done"]), (3, 1))
+        self.assertIn("- [ ] **1.1 Code:** Add plain F1 (no point adjustment)", md)
+        self.assertIn("  - Where: `metrics.py:27` (code)", md)
+        self.assertIn("  - Then also check: ", md)
+        self.assertIn("- [x] **1.2 Experiment:** Re-run RQ2", md)
+        self.assertNotIn("**1.2** Experiment", md)                         # done: not in the short list
+        self.assertNotIn("secret-note", md)
+        self.assertTrue(all(ln.startswith(">") for ln in md.split("\n") if "The order holds" in ln))
+        with mock.patch.object(mcp, "_project", return_value=("this", self.e)):
+            self.assertEqual(mcp.t_fix_list(None, {})[0].split("\n")[4:], md.split("\n")[4:])
+
     def test_brief_holds_every_review_in_full(self):
         """S82: long reviews take as many pages as they need; none is cut, and files that are only imported are counted, not listed."""
         words = " ".join("word%d" % i for i in range(380))
