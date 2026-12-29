@@ -20,7 +20,7 @@ from test_hub import HubBase  # noqa: E402
 class Page(unittest.TestCase):
     def test_scripts_are_preloaded_and_3d_loads_beside_the_data(self):
         html = (HUB_WEB / "garden.html").read_text()
-        for f in ("garden.js", "garden3d.js", "garden-table.js", "garden-land.js", "vendor/three-garden.min.js"):
+        for f in ("garden.js", "garden3d.js", "garden-table.js", "garden-land.js", "garden-fence.js", "vendor/three-garden.min.js"):
             self.assertIn('<link rel="modulepreload" href="%s">' % f, html)
         js = (HUB_WEB / "garden.js").read_text()
         self.assertNotIn("from './garden3d.js'", js)      # a static import would hold the data request until three.js is in
@@ -43,7 +43,7 @@ class Page(unittest.TestCase):
         self.assertIn("return { front, cutaway }", (HUB_WEB / "garden-land.js").read_text())
         g3 = (HUB_WEB / "garden3d.js").read_text()
         self.assertIn("return !focus && !hl.roots.size", g3)
-        self.assertIn("!isShut() || h.point.y > -0.05", g3)
+        self.assertIn("isShut() ? h.point.y > -0.05 : h.object.userData.type !== 'sign'", g3)
 
 
 class Speed(HubBase):
