@@ -230,6 +230,8 @@ class HubHandler(Handler):
         """S56: the garden's folder on the hub's disk (it names the Mac's user account) is shown to the owner only."""
         if not self._is_admin(dev):
             out = {k: v for k, v in out.items() if k != "folder"}
+        gh = self.hub.gh.user_public(self._user(dev)) or {}      # S85: the sign says the person's own choice, else their GitHub name
+        out["sign"] = {"name": out.get("sign") or gh.get("name") or gh.get("login") or "My research", "own": bool(out.get("sign"))}
         return self._json(out)
 
     def _via_public(self):

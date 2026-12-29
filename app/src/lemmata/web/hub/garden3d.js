@@ -10,6 +10,7 @@
    Everything is seeded by the research id, so a plant keeps its shape between visits. */
 import * as THREE from '../vendor/three-garden.min.js';
 import { setOn, on as look, ground as groundLook, plantBase, ownRoots, sharedRoots, wateringCan, realLeaf, barkify, style, lightAt, nightSky } from './garden-roots.js';
+import { fence, drop } from './garden-fence.js';
 import { healthOf, dryColor, leafGeometry, decorate, stepFalling, BLIGHT } from './garden-health3d.js';
 
 const TAU = Math.PI * 2;
@@ -488,6 +489,17 @@ export function createGarden(canvas, labels, hooks, opts) {
     groundGrp.add(new THREE.Points(pg, new THREE.PointsMaterial({ color: 0x5a412c, size: 0.03, transparent: true, opacity: 0.45, depthWrite: false })));
   }
 
+  // S85: a fence round the bed and a sign with the researcher's name (d.sign, from the hub); drawn again only when it changes
+  let yard = null;
+  function fenceIn(sign, w, d, x, z) {
+    const key = sign ? [w, d, sign.name].join() : '';
+    if ((yard ? yard.key : '') !== key) {
+      if (yard) { world.remove(yard.group); drop(yard); yard = null; }
+      if (sign) { yard = Object.assign(fence(w, d, sign.name), { key, halfW: w / 2 + 1 }); world.add(yard.group); }
+    }
+    if (yard) { yard.group.position.set(x, 0, z); picks.push(...yard.sign); }
+  }
+
   function layout(n) {
     const out = [];
     // S68: more lawn between plants; in a narrow garden view four or more research grow in two rows, so the plants stay large
@@ -526,6 +538,7 @@ export function createGarden(canvas, labels, hooks, opts) {
       const zf = Math.max(...zs, 0) + 1.0, zb = Math.min(...zs, 0) - 5.0, x0 = Math.min(...xs, 0) - 3.2, x1 = Math.max(...xs, 0) + 4.2;
       ground(Math.max(10, x1 - x0), zf - zb, Math.min(...zs, 0) - 1.3 - (zf + zb) / 2);
       groundGrp.position.set((x0 + x1) / 2, 0, (zf + zb) / 2);
+      fenceIn(d.sign, Math.max(10, x1 - x0), zf - zb, (x0 + x1) / 2, (zf + zb) / 2);
       Object.assign(bed, { cx: (x0 + x1) / 2, cz: (zf + zb) / 2, w: Math.max(10, x1 - x0) - 0.6, d: zf - zb - 0.6 }); applyLight();
       canHome.set(Math.max(...xs, 0) + 2.3, 0, zf - 0.75);
       if (!can.parent) world.add(can);
@@ -667,7 +680,8 @@ export function createGarden(canvas, labels, hooks, opts) {
     const half = Math.tan((camera.fov * Math.PI / 180) / 2) * Math.max(0.35, width / height);      // tan of half the horizontal field of view
     goal.dist = clamp((span / 2 + (look() ? 2.9 : 2.4)) / half, 7, 40);
     goal.el = look() ? 0.36 : 0.26; goal.az = -0.32;
-    if (look()) { goal.dist = Math.min(44, Math.max(goal.dist * 1.2, Math.min(36, goal.dist * 1.6))); far = Math.max(36, goal.dist); goal.el = 0.52; goal.az = -0.3; goal.target.z -= 2.2; }      // S78: from higher up, over the open land      // S68: higher, so more of the lawn shows
+    if (look()) { goal.dist = Math.min(44, Math.max(goal.dist * 1.2, Math.min(36, goal.dist * 1.6))); if (yard) goal.dist = Math.max(goal.dist, Math.min(36, 0.75 * (yard.halfW / half + 4)));      // S85: far enough out to see most of the fence
+      far = Math.max(36, goal.dist); goal.el = 0.52; goal.az = -0.3; goal.target.z -= 2.2; }      // S78: from higher up, over the open land      // S68: higher, so more of the lawn shows
     if (now) { Object.assign(view, { az: goal.az, el: goal.el, dist: goal.dist }); view.target.copy(goal.target); }
     hooks.onFocus && hooks.onFocus(null);
   }
@@ -693,7 +707,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     const b = canvas.getBoundingClientRect();
     ndc.set(((ev.clientX - b.left) / b.width) * 2 - 1, -((ev.clientY - b.top) / b.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const hit = ray.intersectObjects(picks, false).find(h => !isShut() || h.point.y > -0.05);      // S78: nothing underground while the land is closed
+    const hit = ray.intersectObjects(picks, false).find(h => isShut() ? h.point.y > -0.05 : h.object.userData.type !== 'sign');      // S78: nothing underground while the land is closed; S85: no sign while it is open
     if (!hit) return null;
     const u = hit.object.userData;
     if (u.type === 'leaves') return Object.assign({}, u.infos[hit.instanceId] || { type: 'plant', rid: u.rid });
@@ -795,6 +809,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     if (drag && moved < 6 && ev.type === 'pointerup') {
       const u = pick(ev);
       if (!u) { if (focus) overview(); }
+      else if (u.type === 'sign') hooks.onSign && hooks.onSign(ev);
       else if (u.type === 'root') hooks.onRoot && hooks.onRoot(u.root);
       else if (u.type === 'leaf') { select(u.rid); hooks.onLeaf && hooks.onLeaf(u.rid, u.leaf, u.branch); }
       else if (u.type === 'branch' && u.branch && u.branch.id !== '_bud') { select(u.rid); hooks.onBranch && hooks.onBranch(u.rid, u.branch); }
@@ -856,6 +871,7 @@ export function createGarden(canvas, labels, hooks, opts) {
     const shut = isShut(), G = groundGrp.userData;
     if (shut) goal.el = Math.max(goal.el, 0.16 + clamp(goal.dist - 18, 0, 24) * 0.015);      // far out, the view stays above the woods in front
     if (G.front) { G.front.visible = shut; G.cutaway.visible = !shut; }
+    if (yard) yard.front.visible = shut;
     const vis = [], placed = [];
     for (const L of labelEls) {
       if (shut && L.kind === 'root') { L.el.style.display = 'none'; continue; }

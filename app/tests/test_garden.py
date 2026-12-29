@@ -279,6 +279,21 @@ if HubBase is not None:
             self.assertEqual(next(i for i in row["axes"]["design"]["items"] if i["id"] == "d_who")["state"], "done")
             self.assertEqual(self.api("POST", "/api/hub/garden/mark", {"research": pid, "item": "nope", "state": "yes"})[0], 400)
 
+        def test_the_sign_says_your_name(self):
+            """S85: the GitHub name until you choose another; an empty name goes back to it."""
+            self.signin()
+            s, g = self.api("GET", "/api/hub/garden")
+            self.assertEqual(s, 200, g)
+            first = g["sign"]
+            self.assertTrue(first["name"])
+            self.assertFalse(first["own"])
+            s, g = self.api("POST", "/api/hub/garden", {"action": "sign", "name": "  주형   Lee "})
+            self.assertEqual((s, g["sign"]), (200, {"name": "주형 Lee", "own": True}))
+            self.assertEqual(self.api("GET", "/api/hub/garden")[1]["sign"]["name"], "주형 Lee")
+            self.assertEqual(self.api("POST", "/api/hub/garden", {"action": "sign", "name": "x" * 41})[0], 400)
+            s, g = self.api("POST", "/api/hub/garden", {"action": "sign", "name": None})
+            self.assertEqual((s, g["sign"]), (200, first))
+
         def test_target_venue(self):
             """Set a research's target venue from the garden; its dates join the garden's calendar and the pot's row."""
             from unittest import mock

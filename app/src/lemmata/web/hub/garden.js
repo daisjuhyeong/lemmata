@@ -206,6 +206,7 @@ function renderGarden(quiet) {
       onInteract: () => { $('g-hint').style.opacity = 0; },
       onCanClick: () => openWater(),
       onWater: rid => waterPlant(rid),
+      onSign: ev => editSign(ev),
       onCarry: (rid, ev) => carryTip(rid, ev),
       onLight: night => { const st = $('g-stage'); if (st) st.classList.toggle('night', night > 0.5); },
     }, { light: gardenLight() });
@@ -244,6 +245,7 @@ function tip(u, ev) {
   else if (u.type === 'pest') { head = (u.pest.kind === 'check' ? 'Blight: a Lemmata check failed' : 'Pest: a reviewer comment is not answered') + (u.branch && u.branch.label ? ' (' + u.branch.label + ')' : ''); body = (u.pest.from ? u.pest.from + ': ' : '') + (u.pest.text || ''); }
   else if (u.type === 'dry' && r) { const hp = healthOf(r); head = hp.word + ': no change for ' + hp.days + ' days'; body = 'Any change (a run, a commit, new text) waters it again.'; }
   else if (u.type === 'can') { head = 'Watering can'; body = 'Click for your to-dos. Drag it onto a plant to work on that research.'; }
+  else if (u.type === 'sign') { head = 'Your sign'; body = 'Click to change the name on it.'; }
   else if (u.type === 'root') { head = u.root.name; body = u.root.state === 'suggested' ? 'Suggested root, click to confirm' : 'Shared root of ' + (u.root.projects || []).length + ' research'; }
   else if (r) { head = r.name; body = (r.phase_word || stageWord(r.stage)) + ' · writing ' + r.axes.writing.score + ' · experiments ' + r.axes.experiments.score + ' · design ' + r.axes.design.score; }
   if (!head) { t.hidden = true; return; }
@@ -890,6 +892,19 @@ function popAt(anchor, ev, onClose) {
   setTimeout(() => document.addEventListener('pointerdown', function off(ev2) { if (!p.contains(ev2.target)) { p.hidden = true; document.removeEventListener('pointerdown', off); } }), 0);
   return p;
 }
+// S85: the name on the garden's sign. Left empty, it goes back to the name of the GitHub account.
+function editSign(ev) {
+  const now = S.data.sign || {}, p = popAt(null, ev);
+  const name = h('input', { type: 'text', value: now.name || '', maxlength: 40, placeholder: 'Your name' });
+  const f = h('form', null, h('h4', null, 'Your sign'), h('label', null, 'Name on the sign', name), h('p', { class: 'g-note' }, 'Leave it empty to use your GitHub name.'),
+    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'g-btn ghost sm', onclick: () => { p.hidden = true; } }, 'Cancel'), h('button', { type: 'submit', class: 'g-btn primary sm' }, 'Save')));
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); p.hidden = true;
+    try { S.data = await api('POST', '/api/hub/garden', { action: 'sign', name: name.value.trim() || null }); render(true); toast('Saved'); }
+    catch (x) { toast(x.message); }
+  });
+  p.append(f); name.focus(); name.select();
+}
 function researchSelect(val) { return h('select', null, (S.data.research || []).map(r => h('option', { value: r.id, selected: r.id === val }, r.short || r.name))); }
 function newGoal(a, b, ev, onClose) {
   if (!(S.data.research || []).length) { onClose && onClose(); return toast('Add a research first.'); }
@@ -993,6 +1008,7 @@ function palette() {
     ...(S.data.ongoing || []).map(o => ({ label: o.title, hint: o.label + ' · ' + TWORD[o.target], c: o.color, run: () => openLink(o.url) })),
     { label: 'Add a goal', hint: 'Calendar', run: () => newGoal(iso(new Date()), iso(new Date()), { clientX: innerWidth / 2 - 150, clientY: 140 }) },
     { label: 'Roots', hint: 'Shared themes', run: () => openRoots() },
+    { label: 'Change the name on the sign', hint: 'Garden', run: () => editSign({ clientX: innerWidth / 2 - 150, clientY: 140 }) },
     { label: 'Whole garden', hint: 'G', run: () => focusOn(null) },
     { label: 'All projects', hint: 'Projects page', run: () => { location.href = '/?projects=1'; } },
   ];

@@ -95,3 +95,4 @@ last_reviewed: 2026-11-02
 - [S82-01 handoff: five wrong results in the rebuttal flow](sprints/S82/S82-01-handoff.md)
 - [S83-01 handoff: what needs to be fixed, as a Markdown file](sprints/S83/S83-01-handoff.md)
 - [S84-01 handoff: more space between the plants](sprints/S84/S84-01-handoff.md)
+- [S85-01 handoff: a fence and a name sign for the garden](sprints/S85/S85-01-handoff.md)

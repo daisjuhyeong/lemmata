@@ -236,7 +236,7 @@ def build(mgr, user, owner, data, today=None, reuse=MEMO_LOAD):
         r["alert"] = due_soon(cal, r["id"], today)
     out = {"schema": SCHEMA, "today": today, "research": rows, "roots": roots, "suggested": suggest_roots(rows, g),
            "calendar": cal, "ongoing": ongoing(rows, g, today), "goals": g["goals"], "errors": errors, "pending": pending, "refreshing": refreshing,
-           "folder": str(path), "palette": PALETTE}
+           "folder": str(path), "palette": PALETTE, "sign": g["sign"] if isinstance(g.get("sign"), str) else None}
     try:
         changed = mirror(path, out, g)
         if changed:
@@ -561,6 +561,12 @@ def act(data, user, owner, body, research_ids):
                 g["goals"] = g["goals"][-500:]
         elif a == "goal_remove":
             g["goals"] = [x for x in g["goals"] if x["id"] != body.get("id")]
+        elif a == "sign":      # S85: the name on the garden's sign; null goes back to the GitHub account's name
+            name = _text(body.get("name"), 40, "name", False)
+            if name:
+                g["sign"] = " ".join(name.split())
+            else:
+                g.pop("sign", None)
         elif a == "ongoing_add":
             if body.get("research") not in research_ids:
                 raise GardenError("unknown research")
